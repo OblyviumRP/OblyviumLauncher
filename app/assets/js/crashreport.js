@@ -2,6 +2,7 @@ const fs = require('fs-extra')
 const os = require('os')
 const path = require('path')
 const got = require('got')
+const { execFile } = require('child_process')
 const { version } = require('../../../package.json')
 
 const CRASH_URL = process.env.OBLYVIUM_CRASH_URL || 'https://api.oblyvium.com.br/api/launcher/crash'
@@ -143,7 +144,44 @@ async function minecraftHsErr(dir, since){
     return text != null && /KnotClient|net\.minecraft/.test(text) ? file : null
 }
 
-async function collect({ gameDir, crashReport, startedAt, maxRam, secrets = [], gpuDevices = [], tmpDir = os.tmpdir() }){
+const JAVA_EXE = /\bjavaw?\.exe\b/i
+
+function rodarPowerShell(script){
+    return new Promise(resolve => {
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+            { timeout: 20000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+            (err, stdout) => resolve(err ? null : stdout))
+    })
+}
+
+function textoEventos(json){
+    let lista
+    try {
+        lista = JSON.parse(json)
+    } catch {
+        return null
+    }
+    if(!Array.isArray(lista)) lista = lista == null ? [] : [lista]
+    const linhas = lista
+        .filter(e => e != null && typeof e.texto === 'string' && JAVA_EXE.test(e.texto))
+        .slice(0, 8)
+        .map(e => `[${e.hora}] ${e.fonte} (${e.id})\n${e.texto.trim()}\n`)
+    return linhas.length > 0 ? linhas.join('\n') : null
+}
+
+async function eventosWindows(desde, { plataforma = process.platform, rodar = rodarPowerShell, agora = Date.now() } = {}){
+    if(plataforma !== 'win32') return null
+    const minutos = Math.min(24 * 60, Math.ceil((agora - (desde ?? agora - 3600000)) / 60000) + 2)
+    const script = [
+        '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
+        `$ev = Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001,1002; StartTime=(Get-Date).AddMinutes(-${minutos})} -ErrorAction SilentlyContinue`,
+        "@($ev | Select-Object @{n='hora';e={$_.TimeCreated.ToString('o')}}, @{n='id';e={$_.Id}}, @{n='fonte';e={$_.ProviderName}}, @{n='texto';e={$_.Message}}) | ConvertTo-Json -Compress"
+    ].join('; ')
+    const saida = await rodar(script)
+    return saida == null || saida.trim() === '' ? null : textoEventos(saida.trim())
+}
+
+async function collect({ gameDir, crashReport, startedAt, maxRam, secrets = [], gpuDevices = [], tmpDir = os.tmpdir(), eventos = eventosWindows }){
     const redact = redactor(secrets)
     const files = []
     const raw = []
@@ -172,6 +210,10 @@ async function collect({ gameDir, crashReport, startedAt, maxRam, secrets = [], 
     const log = await readIfNewer(path.join(gameDir, 'logs', 'latest.log'), startedAt)
     if(log != null){
         files.push({ name: 'latest.log', content: tailLines(redact(log)) })
+    }
+    const windows = await eventos(startedAt)
+    if(windows != null){
+        files.push({ name: 'eventos-windows.txt', content: head(redact(windows)) })
     }
     return {
         files,
@@ -252,4 +294,4 @@ async function writeSeen(launcherDir, ms = Date.now()){
     }
 }
 
-module.exports = { collect, send, redactor, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }
+module.exports = { collect, send, redactor, eventosWindows, textoEventos, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }

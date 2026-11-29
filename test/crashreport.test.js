@@ -138,3 +138,37 @@ test('linhas repetidas em sequência viram uma só e o começo do log sobrevive'
     assert.deepStrictEqual(out.split('\n'), ['[14:50:01] [Render thread/ERROR]: causa', oom('00'), '[... linha repetida mais 2999 vezes ...]', '[14:53:00] fim'])
     assert.deepStrictEqual(CrashReport.foldRepeats(['a', 'a', '', '', 'b']), ['a', '[... linha repetida mais 1 vezes ...]', '', '', 'b'])
 })
+
+test('eventos do Windows: só os do java entram, e fora do Windows não roda nada', async () => {
+    const json = JSON.stringify([
+        { hora: '2026-11-28T21:28:40-03:00', id: 1002, fonte: 'Application Hang', texto: 'O programa javaw.exe versão 25.0.4.1 parou de interagir com o Windows e foi fechado.' },
+        { hora: '2026-11-28T21:20:00-03:00', id: 1000, fonte: 'Application Error', texto: 'Nome do aplicativo com falha: Discord.exe' }
+    ])
+    const texto = CrashReport.textoEventos(json)
+    assert.match(texto, /Application Hang \(1002\)/)
+    assert.match(texto, /javaw\.exe/)
+    assert.doesNotMatch(texto, /Discord/)
+    assert.strictEqual(CrashReport.textoEventos(JSON.stringify({ hora: 'x', id: 1000, fonte: 'Application Error', texto: 'java.exe falhou' })).includes('java.exe'), true)
+    assert.strictEqual(CrashReport.textoEventos('[]'), null)
+    assert.strictEqual(CrashReport.textoEventos('nada'), null)
+    let rodou = false
+    assert.strictEqual(await CrashReport.eventosWindows(Date.now(), { plataforma: 'linux', rodar: async () => { rodou = true; return json } }), null)
+    assert.strictEqual(rodou, false)
+    assert.match(await CrashReport.eventosWindows(Date.now(), { plataforma: 'win32', rodar: async () => json }), /javaw\.exe/)
+})
+
+test('relatório anexa os eventos do Windows como arquivo próprio', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crash-eventos-'))
+    try {
+        const startedAt = Date.now() - 1000
+        fs.outputFileSync(path.join(dir, 'logs', 'latest.log'), '[21:28:32] [Render thread/INFO]: fim')
+        const r = await CrashReport.collect({ gameDir: dir, crashReport: null, startedAt, maxRam: '4G', tmpDir: path.join(dir, 'tmp'), eventos: async () => '[x] Application Hang (1002)\njavaw.exe parou' })
+        const arquivo = r.files.find(f => f.name === 'eventos-windows.txt')
+        assert.ok(arquivo)
+        assert.match(arquivo.content, /Application Hang/)
+        const sem = await CrashReport.collect({ gameDir: dir, crashReport: null, startedAt, maxRam: '4G', tmpDir: path.join(dir, 'tmp'), eventos: async () => null })
+        assert.strictEqual(sem.files.some(f => f.name === 'eventos-windows.txt'), false)
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+    }
+})
