@@ -226,8 +226,31 @@ function tcpConnect(host, port, timeoutMs = TCP_TIMEOUT_MS){
  * Teste de rede até o servidor na hora do relatório: separa "a internet do jogador caiu" de "o servidor caiu".
  * `status` é o ping de status do Minecraft (injetado: o helios-core vive no renderer).
  */
-async function networkCheck({ host, port, status, connect = tcpConnect, lookup = (h) => dns.lookup(h, { all: true }), site = () => got.head(SITE_URL, { timeout: { request: 4000 }, throwHttpErrors: false, retry: { limit: 0 } }) }){
+// O DNS do sistema pode ser um resolvedor local que o c-ares do Node não alcança (aparece como 127.0.0.1);
+// aí a consulta, que só leva o nosso domínio, vai para resolvedores públicos.
+async function resolveMinecraftSrv(host){
+    const name = `_minecraft._tcp.${host}`
+    try {
+        return await dns.resolveSrv(name)
+    } catch {
+        const resolver = new dns.Resolver({ timeout: 2000, tries: 1 })
+        resolver.setServers(['1.1.1.1', '8.8.8.8'])
+        return resolver.resolveSrv(name)
+    }
+}
+
+async function networkCheck({ host, port, status, connect = tcpConnect, lookup = (h) => dns.lookup(h, { all: true }), srv = resolveMinecraftSrv, site = () => got.head(SITE_URL, { timeout: { request: 4000 }, throwHttpErrors: false, retry: { limit: 0 } }) }){
     const at = new Date()
+    const address = `${host}:${port}`
+    // Sem porta no endereço o Minecraft segue o SRV (jogar.oblyvium.com.br aponta para outra porta).
+    if(port === 25565){
+        const records = await srv(host).catch(() => [])
+        if(records.length){
+            const best = [...records].sort((a, b) => a.priority - b.priority)[0]
+            host = best.name
+            port = best.port
+        }
+    }
     const measure = async (fn) => {
         const started = Date.now()
         try {
@@ -245,11 +268,12 @@ async function networkCheck({ host, port, status, connect = tcpConnect, lookup =
     })()
     const statusWithLimit = () => Promise.race([status(host, port), new Promise((_, reject) => setTimeout(() => reject(new Error('tempo esgotado')), 5000).unref?.())])
     const [tcp, ping, web] = await Promise.all([tcpRun, measure(statusWithLimit), measure(site)])
-    return networkFile({ at, host, port, dns: dnsResult, tcp, ping, web })
+    return networkFile({ at, address, host, port, dns: dnsResult, tcp, ping, web })
 }
 
-function networkFile({ at, host, port, dns: d, tcp, ping, web }){
-    const lines = [`Teste de rede em ${at.toISOString()} até ${host}:${port}`]
+function networkFile({ at, address, host, port, dns: d, tcp, ping, web }){
+    const target = `${host}:${port}`
+    const lines = [`Teste de rede em ${at.toISOString()} até ${address}` + (address === target ? '' : ` (SRV: ${target})`)]
     lines.push(d.ok ? `DNS: ${d.value.map((a) => a.address).join(', ')} (${d.ms} ms)` : `DNS: falhou (${d.error})`)
     const okTcp = tcp.filter((t) => t.ok)
     lines.push(`TCP no proxy: ${okTcp.length}/${tcp.length} conectaram` + (okTcp.length ? `, ${okTcp.map((t) => t.ms).join(' / ')} ms` : ''))

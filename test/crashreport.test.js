@@ -207,12 +207,13 @@ test('networkCheck junta DNS, TCP, ping de status e site no conexao.txt', async 
     const tries = [{ ok: true, ms: 40 }, { ok: false, error: 'ECONNRESET' }, { ok: true, ms: 55 }, { ok: true, ms: 61 }]
     const out = await CrashReport.networkCheck({
         host: 'play.exemplo', port: 25565,
-        lookup: async () => [{ address: '203.0.113.7' }],
+        srv: async () => [{ name: 'b.exemplo', port: 25599, priority: 5 }, { name: 'a.exemplo', port: 25572, priority: 0 }],
+        lookup: async (h) => { assert.strictEqual(h, 'a.exemplo'); return [{ address: '203.0.113.7' }] },
         connect: async () => tries.shift(),
         status: async () => ({ players: { online: 12 }, version: { name: 'Velocity 1.21' } }),
         site: async () => { throw Object.assign(new Error('x'), { code: 'ENOTFOUND' }) },
     })
-    assert.match(out, /^Teste de rede em .* até play\.exemplo:25565\n/)
+    assert.match(out, /^Teste de rede em .* até play\.exemplo:25565 \(SRV: a\.exemplo:25572\)\n/)
     assert.match(out, /DNS: 203\.0\.113\.7 \(\d+ ms\)/)
     assert.match(out, /TCP no proxy: 3\/4 conectaram, 40 \/ 55 \/ 61 ms\n {2}falha: ECONNRESET/)
     assert.match(out, /Ping de status do Minecraft: \d+ ms, 12 online, versão Velocity 1\.21/)
