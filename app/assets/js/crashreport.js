@@ -1,6 +1,8 @@
 const fs = require('fs-extra')
 const os = require('os')
 const path = require('path')
+const net = require('net')
+const dns = require('dns').promises
 const got = require('got')
 const { execFile } = require('child_process')
 const { version } = require('../../../package.json')
@@ -181,6 +183,108 @@ async function eventosWindows(desde, { plataforma = process.platform, rodar = ro
     return saida == null || saida.trim() === '' ? null : textoEventos(saida.trim())
 }
 
+const DROP_LINE = /^\[(\d\d:\d\d:\d\d)\] \[[^\]]*\/WARN\]: Client disconnected with reason: (.*)$/
+// Reinício e desligamento do servidor, whitelist e banimento: o servidor já sabe, não é queda do jogador.
+const NOT_A_DROP = /Server closed|Server is restarting|Proxy shutting down|not whitelisted|banned|banid|Entre pelo Oblyvium Launcher/i
+
+// Sair pelo menu não grava essa linha; ela só aparece quando a conexão cai ou o jogador é expulso.
+function dropsFromLog(log){
+    if(log == null) return []
+    const drops = []
+    for(const line of log.split(/\r?\n/)){
+        const m = DROP_LINE.exec(line)
+        if(m && !NOT_A_DROP.test(m[2])) drops.push(`[${m[1]}] ${m[2].trim().slice(0, 300)}`)
+    }
+    return drops.slice(-50)
+}
+
+// A primeira linha segue o "Description:" do crash report, que o site usa como título do relatório.
+function dropFile(drops){
+    return `Description: Queda do servidor\n${drops.join('\n')}\n`
+}
+
+async function sessionDrops(gameDir, startedAt){
+    return dropsFromLog(await readIfNewer(path.join(gameDir, 'logs', 'latest.log'), startedAt))
+}
+
+const TCP_ATTEMPTS = 4
+const TCP_TIMEOUT_MS = 1500
+const SITE_URL = 'https://api.oblyvium.com.br'
+
+function tcpConnect(host, port, timeoutMs = TCP_TIMEOUT_MS){
+    return new Promise((resolve) => {
+        const started = Date.now()
+        const socket = net.connect({ host, port })
+        const done = (result) => { socket.destroy(); resolve(result) }
+        socket.setTimeout(timeoutMs, () => done({ ok: false, error: 'tempo esgotado' }))
+        socket.once('connect', () => done({ ok: true, ms: Date.now() - started }))
+        socket.once('error', (err) => done({ ok: false, error: err.code || err.message }))
+    })
+}
+
+/**
+ * Teste de rede até o servidor na hora do relatório: separa "a internet do jogador caiu" de "o servidor caiu".
+ * `status` é o ping de status do Minecraft (injetado: o helios-core vive no renderer).
+ */
+// O DNS do sistema pode ser um resolvedor local que o c-ares do Node não alcança (aparece como 127.0.0.1);
+// aí a consulta, que só leva o nosso domínio, vai para resolvedores públicos.
+async function resolveMinecraftSrv(host){
+    const name = `_minecraft._tcp.${host}`
+    try {
+        return await dns.resolveSrv(name)
+    } catch {
+        const resolver = new dns.Resolver({ timeout: 2000, tries: 1 })
+        resolver.setServers(['1.1.1.1', '8.8.8.8'])
+        return resolver.resolveSrv(name)
+    }
+}
+
+async function networkCheck({ host, port, status, connect = tcpConnect, lookup = (h) => dns.lookup(h, { all: true }), srv = resolveMinecraftSrv, site = () => got.head(SITE_URL, { timeout: { request: 4000 }, throwHttpErrors: false, retry: { limit: 0 } }) }){
+    const at = new Date()
+    const address = `${host}:${port}`
+    // Sem porta no endereço o Minecraft segue o SRV (jogar.oblyvium.com.br aponta para outra porta).
+    if(port === 25565){
+        const records = await srv(host).catch(() => [])
+        if(records.length){
+            const best = [...records].sort((a, b) => a.priority - b.priority)[0]
+            host = best.name
+            port = best.port
+        }
+    }
+    const measure = async (fn) => {
+        const started = Date.now()
+        try {
+            const value = await fn()
+            return { ok: true, ms: Date.now() - started, value }
+        } catch (err) {
+            return { ok: false, ms: Date.now() - started, error: String(err?.code || err?.message || err).slice(0, 120) }
+        }
+    }
+    const dnsResult = await measure(() => lookup(host))
+    const tcpRun = (async () => {
+        const out = []
+        for(let i = 0; i < TCP_ATTEMPTS; i++) out.push(await connect(host, port))
+        return out
+    })()
+    const statusWithLimit = () => Promise.race([status(host, port), new Promise((_, reject) => setTimeout(() => reject(new Error('tempo esgotado')), 5000).unref?.())])
+    const [tcp, ping, web] = await Promise.all([tcpRun, measure(statusWithLimit), measure(site)])
+    return networkFile({ at, address, host, port, dns: dnsResult, tcp, ping, web })
+}
+
+function networkFile({ at, address, host, port, dns: d, tcp, ping, web }){
+    const target = `${host}:${port}`
+    const lines = [`Teste de rede em ${at.toISOString()} até ${address}` + (address === target ? '' : ` (SRV: ${target})`)]
+    lines.push(d.ok ? `DNS: ${d.value.map((a) => a.address).join(', ')} (${d.ms} ms)` : `DNS: falhou (${d.error})`)
+    const okTcp = tcp.filter((t) => t.ok)
+    lines.push(`TCP no proxy: ${okTcp.length}/${tcp.length} conectaram` + (okTcp.length ? `, ${okTcp.map((t) => t.ms).join(' / ')} ms` : ''))
+    for(const t of tcp) if(!t.ok) lines.push(`  falha: ${t.error}`)
+    lines.push(ping.ok
+        ? `Ping de status do Minecraft: ${ping.ms} ms, ${ping.value?.players?.online ?? '?'} online, versão ${ping.value?.version?.name ?? '?'}`
+        : `Ping de status do Minecraft: falhou (${ping.error})`)
+    lines.push(web.ok ? `Site (api.oblyvium.com.br): respondeu em ${web.ms} ms` : `Site (api.oblyvium.com.br): falhou (${web.error})`)
+    return lines.join('\n') + '\n'
+}
+
 async function collect({ gameDir, crashReport, startedAt, maxRam, secrets = [], gpuDevices = [], tmpDir = os.tmpdir(), eventos = eventosWindows }){
     const redact = redactor(secrets)
     const files = []
@@ -294,4 +398,4 @@ async function writeSeen(launcherDir, ms = Date.now()){
     }
 }
 
-module.exports = { collect, send, redactor, eventosWindows, textoEventos, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }
+module.exports = { collect, send, dropsFromLog, dropFile, sessionDrops, networkCheck, networkFile, tcpConnect,redactor, eventosWindows, textoEventos, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }
