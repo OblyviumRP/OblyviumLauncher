@@ -202,3 +202,30 @@ test('sessionDrops ignora latest.log de antes da partida', async () => {
     assert.deepStrictEqual(await CrashReport.sessionDrops(dir, Date.now() + 60_000), [])
     await fs.remove(dir)
 })
+
+test('networkCheck junta DNS, TCP, ping de status e site no conexao.txt', async () => {
+    const tries = [{ ok: true, ms: 40 }, { ok: false, error: 'ECONNRESET' }, { ok: true, ms: 55 }, { ok: true, ms: 61 }]
+    const out = await CrashReport.networkCheck({
+        host: 'play.exemplo', port: 25565,
+        lookup: async () => [{ address: '203.0.113.7' }],
+        connect: async () => tries.shift(),
+        status: async () => ({ players: { online: 12 }, version: { name: 'Velocity 1.21' } }),
+        site: async () => { throw Object.assign(new Error('x'), { code: 'ENOTFOUND' }) },
+    })
+    assert.match(out, /^Teste de rede em .* até play\.exemplo:25565\n/)
+    assert.match(out, /DNS: 203\.0\.113\.7 \(\d+ ms\)/)
+    assert.match(out, /TCP no proxy: 3\/4 conectaram, 40 \/ 55 \/ 61 ms\n {2}falha: ECONNRESET/)
+    assert.match(out, /Ping de status do Minecraft: \d+ ms, 12 online, versão Velocity 1\.21/)
+    assert.match(out, /Site \(api\.oblyvium\.com\.br\): falhou \(ENOTFOUND\)/)
+})
+
+test('tcpConnect mede uma conexão real e relata a recusada', async () => {
+    const server = require('net').createServer((s) => s.destroy())
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    const { port } = server.address()
+    const ok = await CrashReport.tcpConnect('127.0.0.1', port)
+    server.close()
+    assert.strictEqual(ok.ok, true)
+    const refused = await CrashReport.tcpConnect('127.0.0.1', port)
+    assert.deepStrictEqual(refused, { ok: false, error: 'ECONNREFUSED' })
+})

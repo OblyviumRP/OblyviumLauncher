@@ -435,15 +435,22 @@ export function createElectronBackend(): Backend {
         maxRam = null
       }
       const gpuDevices = await ipcRenderer.invoke(SHELL_OPCODE.GPU_INFO).catch(() => [])
-      const { files, system } = await CrashReport.collect({
-        gameDir: e.gameDir,
-        crashReport: e.crashReport,
-        startedAt: e.startedAt,
-        maxRam,
-        secrets: [e.accessToken],
-        gpuDevices,
-        ...(drops.length ? { eventos: async () => null } : {}),
-      })
+      const target = distro?.getServerById(e.serverId)
+      const [{ files, system }, network] = await Promise.all([
+        CrashReport.collect({
+          gameDir: e.gameDir,
+          crashReport: e.crashReport,
+          startedAt: e.startedAt,
+          maxRam,
+          secrets: [e.accessToken],
+          gpuDevices,
+          ...(drops.length ? { eventos: async () => null } : {}),
+        }),
+        target?.hostname
+          ? CrashReport.networkCheck({ host: target.hostname, port: target.port, status: (h: string, p: number) => getServerStatus(47, h, p) }).catch(() => null)
+          : null,
+      ])
+      if (network) files.push({ name: 'conexao.txt', content: network })
       if (drops.length) files.unshift({ name: 'queda.txt', content: CrashReport.dropFile(drops) })
       return { serverId: e.serverId, code: e.code, files, system, ...(drops.length ? { drops } : {}) } as CrashDraft
     },
