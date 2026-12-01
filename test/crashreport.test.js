@@ -172,3 +172,33 @@ test('relatório anexa os eventos do Windows como arquivo próprio', async () =>
         fs.rmSync(dir, { recursive: true, force: true })
     }
 })
+
+test('dropsFromLog pega só as quedas, sem reinício, whitelist nem saída pelo menu', () => {
+    const log = [
+        '[23:36:03] [Render thread/WARN]: Client disconnected with reason: You were kicked from lobby: Server is restarting',
+        '[23:39:00] [Render thread/WARN]: Client disconnected with reason: You were kicked from lobby: Server closed',
+        '[23:40:10] [Render thread/WARN]: Client disconnected with reason: Timed out',
+        '[23:41:00] [Render thread/WARN]: Client disconnected with reason: Proxy shutting down.',
+        '[23:42:00] [Render thread/WARN]: Client disconnected with reason: Unable to connect to lobby: You are not whitelisted on this server!',
+        '[23:47:34] [Render thread/WARN]: Client disconnected with reason: Internal Exception: io.netty.handler.codec.EncoderException: x',
+        '[23:50:00] [Render thread/INFO]: [CHAT] Fulano left the game',
+        '[23:52:27] [Render thread/INFO]: Stopping!'
+    ].join('\r\n')
+    assert.deepStrictEqual(CrashReport.dropsFromLog(log), [
+        '[23:40:10] Timed out',
+        '[23:47:34] Internal Exception: io.netty.handler.codec.EncoderException: x'
+    ])
+    assert.deepStrictEqual(CrashReport.dropsFromLog(null), [])
+})
+
+test('dropFile começa com Description para o site usar como título', () => {
+    assert.strictEqual(CrashReport.dropFile(['[23:40:10] Timed out']), 'Description: Queda do servidor\n[23:40:10] Timed out\n')
+})
+
+test('sessionDrops ignora latest.log de antes da partida', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'queda-'))
+    await fs.outputFile(path.join(dir, 'logs', 'latest.log'), '[10:00:00] [Render thread/WARN]: Client disconnected with reason: Timed out\n')
+    assert.deepStrictEqual(await CrashReport.sessionDrops(dir, Date.now() - 60_000), ['[10:00:00] Timed out'])
+    assert.deepStrictEqual(await CrashReport.sessionDrops(dir, Date.now() + 60_000), [])
+    await fs.remove(dir)
+})

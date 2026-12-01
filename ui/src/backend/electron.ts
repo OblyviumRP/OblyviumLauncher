@@ -424,7 +424,10 @@ export function createElectronBackend(): Backend {
     },
     async prepareCrashReport() {
       const e = lastExit
-      if (e == null || e.code === 0 || e.code == null) return null
+      if (e == null || e.code == null) return null
+      // Código 0 é o jogo fechado normalmente: só vira relatório se a conexão caiu durante a partida.
+      const drops: string[] = e.code === 0 ? await CrashReport.sessionDrops(e.gameDir, e.startedAt) : []
+      if (e.code === 0 && drops.length === 0) return null
       let maxRam: string | null = null
       try {
         maxRam = ConfigManager.getMaxRAM(e.configKey)
@@ -432,8 +435,17 @@ export function createElectronBackend(): Backend {
         maxRam = null
       }
       const gpuDevices = await ipcRenderer.invoke(SHELL_OPCODE.GPU_INFO).catch(() => [])
-      const { files, system } = await CrashReport.collect({ gameDir: e.gameDir, crashReport: e.crashReport, startedAt: e.startedAt, maxRam, secrets: [e.accessToken], gpuDevices })
-      return { serverId: e.serverId, code: e.code, files, system } as CrashDraft
+      const { files, system } = await CrashReport.collect({
+        gameDir: e.gameDir,
+        crashReport: e.crashReport,
+        startedAt: e.startedAt,
+        maxRam,
+        secrets: [e.accessToken],
+        gpuDevices,
+        ...(drops.length ? { eventos: async () => null } : {}),
+      })
+      if (drops.length) files.unshift({ name: 'queda.txt', content: CrashReport.dropFile(drops) })
+      return { serverId: e.serverId, code: e.code, files, system, ...(drops.length ? { drops } : {}) } as CrashDraft
     },
     async pendingCrashReport() {
       const dir = ConfigManager.getLauncherDirectory()

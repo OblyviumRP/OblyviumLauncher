@@ -268,10 +268,15 @@ export function createMockBackend(): Backend {
       return true
     },
     async prepareCrashReport() {
+      // O jogo de mentira sempre sai com código 0, então o que aparece é o relatório de queda.
       return {
         serverId: 'oblyvium-26.3',
-        code: 1,
-        files: [{ name: 'latest.log', content: '[main/INFO]: Loading Minecraft 26.3\njava.lang.IllegalStateException: exemplo' }],
+        code: 0,
+        drops: ['[23:40:10] Timed out'],
+        files: [
+          { name: 'queda.txt', content: 'Description: Queda do servidor\n[23:40:10] Timed out\n' },
+          { name: 'latest.log', content: '[main/INFO]: Loading Minecraft 26.3\n[23:40:10] [Render thread/WARN]: Client disconnected with reason: Timed out' },
+        ],
         system: { os: 'Windows 11 Pro 10.0.26300 (x64)', java: '25.0.1', totalRamMb: 16384, maxRamMb: 6144, mods: ['fabric-api 0.130.0', 'sodium 0.7.0'], gpus: [{ name: 'NVIDIA GeForce RTX 3060', vendor: 'NVIDIA', driver: '32.0.15.6094' }] },
       }
     },

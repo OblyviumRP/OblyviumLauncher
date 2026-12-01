@@ -181,6 +181,30 @@ async function eventosWindows(desde, { plataforma = process.platform, rodar = ro
     return saida == null || saida.trim() === '' ? null : textoEventos(saida.trim())
 }
 
+const DROP_LINE = /^\[(\d\d:\d\d:\d\d)\] \[[^\]]*\/WARN\]: Client disconnected with reason: (.*)$/
+// Reinício e desligamento do servidor, whitelist e banimento: o servidor já sabe, não é queda do jogador.
+const NOT_A_DROP = /Server closed|Server is restarting|Proxy shutting down|not whitelisted|banned|banid|Entre pelo Oblyvium Launcher/i
+
+// Sair pelo menu não grava essa linha; ela só aparece quando a conexão cai ou o jogador é expulso.
+function dropsFromLog(log){
+    if(log == null) return []
+    const drops = []
+    for(const line of log.split(/\r?\n/)){
+        const m = DROP_LINE.exec(line)
+        if(m && !NOT_A_DROP.test(m[2])) drops.push(`[${m[1]}] ${m[2].trim().slice(0, 300)}`)
+    }
+    return drops.slice(-50)
+}
+
+// A primeira linha segue o "Description:" do crash report, que o site usa como título do relatório.
+function dropFile(drops){
+    return `Description: Queda do servidor\n${drops.join('\n')}\n`
+}
+
+async function sessionDrops(gameDir, startedAt){
+    return dropsFromLog(await readIfNewer(path.join(gameDir, 'logs', 'latest.log'), startedAt))
+}
+
 async function collect({ gameDir, crashReport, startedAt, maxRam, secrets = [], gpuDevices = [], tmpDir = os.tmpdir(), eventos = eventosWindows }){
     const redact = redactor(secrets)
     const files = []
@@ -294,4 +318,4 @@ async function writeSeen(launcherDir, ms = Date.now()){
     }
 }
 
-module.exports = { collect, send, redactor, eventosWindows, textoEventos, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }
+module.exports = { collect, send, dropsFromLog, dropFile, sessionDrops, redactor, eventosWindows, textoEventos, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }

@@ -383,6 +383,11 @@ export const useLauncher = create<State>()(
                     .then((crash) => crash && set({ crash }))
                     .catch(() => undefined)
                 }
+              } else if (wasStarted) {
+                void backend()
+                  .prepareCrashReport()
+                  .then((crash) => crash && set({ crash }))
+                  .catch(() => undefined)
               }
             },
             askDownloadJava: ({ major }) =>
