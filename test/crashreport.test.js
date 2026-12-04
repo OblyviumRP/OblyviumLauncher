@@ -172,3 +172,61 @@ test('relatório anexa os eventos do Windows como arquivo próprio', async () =>
         fs.rmSync(dir, { recursive: true, force: true })
     }
 })
+
+test('dropsFromLog pega só as quedas, sem reinício, whitelist nem saída pelo menu', () => {
+    const log = [
+        '[23:36:03] [Render thread/WARN]: Client disconnected with reason: You were kicked from lobby: Server is restarting',
+        '[23:39:00] [Render thread/WARN]: Client disconnected with reason: You were kicked from lobby: Server closed',
+        '[23:40:10] [Render thread/WARN]: Client disconnected with reason: Timed out',
+        '[23:41:00] [Render thread/WARN]: Client disconnected with reason: Proxy shutting down.',
+        '[23:42:00] [Render thread/WARN]: Client disconnected with reason: Unable to connect to lobby: You are not whitelisted on this server!',
+        '[23:47:34] [Render thread/WARN]: Client disconnected with reason: Internal Exception: io.netty.handler.codec.EncoderException: x',
+        '[23:50:00] [Render thread/INFO]: [CHAT] Fulano left the game',
+        '[23:52:27] [Render thread/INFO]: Stopping!'
+    ].join('\r\n')
+    assert.deepStrictEqual(CrashReport.dropsFromLog(log), [
+        '[23:40:10] Timed out',
+        '[23:47:34] Internal Exception: io.netty.handler.codec.EncoderException: x'
+    ])
+    assert.deepStrictEqual(CrashReport.dropsFromLog(null), [])
+})
+
+test('dropFile começa com Description para o site usar como título', () => {
+    assert.strictEqual(CrashReport.dropFile(['[23:40:10] Timed out']), 'Description: Queda do servidor\n[23:40:10] Timed out\n')
+})
+
+test('sessionDrops ignora latest.log de antes da partida', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'queda-'))
+    await fs.outputFile(path.join(dir, 'logs', 'latest.log'), '[10:00:00] [Render thread/WARN]: Client disconnected with reason: Timed out\n')
+    assert.deepStrictEqual(await CrashReport.sessionDrops(dir, Date.now() - 60_000), ['[10:00:00] Timed out'])
+    assert.deepStrictEqual(await CrashReport.sessionDrops(dir, Date.now() + 60_000), [])
+    await fs.remove(dir)
+})
+
+test('networkCheck junta DNS, TCP, ping de status e site no conexao.txt', async () => {
+    const tries = [{ ok: true, ms: 40 }, { ok: false, error: 'ECONNRESET' }, { ok: true, ms: 55 }, { ok: true, ms: 61 }]
+    const out = await CrashReport.networkCheck({
+        host: 'play.exemplo', port: 25565,
+        srv: async () => [{ name: 'b.exemplo', port: 25599, priority: 5 }, { name: 'a.exemplo', port: 25572, priority: 0 }],
+        lookup: async (h) => { assert.strictEqual(h, 'a.exemplo'); return [{ address: '203.0.113.7' }] },
+        connect: async () => tries.shift(),
+        status: async () => ({ players: { online: 12 }, version: { name: 'Velocity 1.21' } }),
+        site: async () => { throw Object.assign(new Error('x'), { code: 'ENOTFOUND' }) },
+    })
+    assert.match(out, /^Teste de rede em .* até play\.exemplo:25565 \(SRV: a\.exemplo:25572\)\n/)
+    assert.match(out, /DNS: 203\.0\.113\.7 \(\d+ ms\)/)
+    assert.match(out, /TCP no proxy: 3\/4 conectaram, 40 \/ 55 \/ 61 ms\n {2}falha: ECONNRESET/)
+    assert.match(out, /Ping de status do Minecraft: \d+ ms, 12 online, versão Velocity 1\.21/)
+    assert.match(out, /Site \(api\.oblyvium\.com\.br\): falhou \(ENOTFOUND\)/)
+})
+
+test('tcpConnect mede uma conexão real e relata a recusada', async () => {
+    const server = require('net').createServer((s) => s.destroy())
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    const { port } = server.address()
+    const ok = await CrashReport.tcpConnect('127.0.0.1', port)
+    server.close()
+    assert.strictEqual(ok.ok, true)
+    const refused = await CrashReport.tcpConnect('127.0.0.1', port)
+    assert.deepStrictEqual(refused, { ok: false, error: 'ECONNREFUSED' })
+})

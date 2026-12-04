@@ -26,16 +26,30 @@ export function CrashReportDialog() {
   }
 
   const leve = servers.find((x) => x.group === 'OpenGL' && x.id.toLowerCase().includes('leve'))
-  const suggestLeve = crash != null && !crash.manual && leve != null && !crash.serverId.toLowerCase().includes('leve')
+  const drops = crash?.drops ?? []
+  const suggestLeve = crash != null && !crash.manual && drops.length === 0 && leve != null && !crash.serverId.toLowerCase().includes('leve')
 
   return (
     <DialogPrimitive.Root open={crash != null} onOpenChange={(open) => !open && !sending && close()}>
       {crash && (
         <DialogContent
           className="max-w-xl"
-          title={crash.manual ? t('Enviar relatório para a staff') : t('O jogo fechou com erro')}
-          description={crash.manual ? t('Vai o log da última vez que o jogo abriu. Nada sai do seu computador sem você clicar em Enviar.') : t('Quer enviar um relatório para a staff? Nada sai do seu computador sem você clicar em Enviar.')}
+          title={crash.manual ? t('Enviar relatório para a staff') : drops.length ? t('Você caiu do servidor') : t('O jogo fechou com erro')}
+          description={
+            crash.manual
+              ? t('Vai o log da última vez que o jogo abriu. Nada sai do seu computador sem você clicar em Enviar.')
+              : drops.length
+                ? t('A conexão caiu durante a partida. Quer enviar um relatório para a staff? Nada sai do seu computador sem você clicar em Enviar.')
+                : t('Quer enviar um relatório para a staff? Nada sai do seu computador sem você clicar em Enviar.')
+          }
         >
+          {drops.length > 0 && (
+            <ul className="flex flex-col gap-0.5 rounded-sm border border-border-2 bg-sidebar p-2.5 font-mono text-xs">
+              {drops.map((d, i) => (
+                <li key={i}>{d}</li>
+              ))}
+            </ul>
+          )}
           {suggestLeve && (
             <div className="flex items-center justify-between gap-3 rounded-sm border border-border-2 bg-sidebar p-2.5 text-sm">
               <span>{t('Se o jogo fecha sempre, o seu PC pode não aguentar este modpack. O {leve} pesa menos e costuma abrir onde os outros fecham.', { leve: leve.name })}</span>
@@ -45,7 +59,7 @@ export function CrashReportDialog() {
             </div>
           )}
           <label className="flex flex-col gap-1.5 text-sm">
-            <span>{crash.manual ? t('O que aconteceu?') : t('O que você estava fazendo quando fechou?')}</span>
+            <span>{crash.manual ? t('O que aconteceu?') : drops.length ? t('O que você estava fazendo quando caiu?') : t('O que você estava fazendo quando fechou?')}</span>
             <textarea
               value={description}
               maxLength={2000}
