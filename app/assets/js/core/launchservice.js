@@ -563,7 +563,7 @@ async function launch(handlers){
         const ticketFile = path.join(ConfigManager.getLauncherDirectory(), 'vac-ticket.json')
         let ticket = null
         try {
-            ticket = await Vac.requestTicket(account)
+            ticket = await Vac.requestTicket(account, { id: serv.rawServer.id, version: distro.rawDistribution.version })
             Vac.saveTicket(ticketFile, ticket)
         } catch(err) {
             logger.warn('Ticket de entrada não emitido.', err)

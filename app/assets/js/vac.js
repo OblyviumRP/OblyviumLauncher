@@ -30,7 +30,7 @@ function proofData(nonce, fields){
     ])
 }
 
-async function requestTicket(account, p = loadProver()){
+async function requestTicket(account, modpack = null, p = loadProver()){
     const premium = account.type === 'microsoft'
     const headers = { 'user-agent': `OblyviumRP/OblyviumLauncher/${version}` }
     const body = {
@@ -38,6 +38,10 @@ async function requestTicket(account, p = loadProver()){
         type: premium ? 'premium' : 'pirate',
         accessToken: premium ? account.accessToken : undefined,
         launcherVersion: version
+    }
+    if(modpack?.id && modpack?.version){
+        body.modpack = modpack.id
+        body.modpackVersion = modpack.version
     }
     if(p != null){
         const challenge = await got.post(CHALLENGE_URL, { headers, json: {}, timeout: 15000, retry: 0, responseType: 'json' })
