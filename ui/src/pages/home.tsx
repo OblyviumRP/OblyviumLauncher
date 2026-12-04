@@ -202,7 +202,9 @@ export function HomePage() {
   const server = useServer()
   const profile = useProfile()
   const profiles = useLauncher((s) => s.profiles)
-  const servers = useLauncher(useShallow((s) => s.servers.filter((x) => x.kind === 'official')))
+  const servers = useLauncher(
+    useShallow((s) => s.servers.filter((x) => x.kind === 'official').sort((a, b) => Number(b.main) - Number(a.main) || Number(b.group === 'Vulkan') - Number(a.group === 'Vulkan'))),
+  )
   const selectProfile = useLauncher((s) => s.selectProfile)
   const selectServer = useLauncher((s) => s.selectServer)
   const locked = useLauncher((s) => isBusy(s.launch.state))

@@ -621,7 +621,6 @@ export const es: Record<string, string> = {
   "Sem log para enviar": "No hay log para enviar",
   "Vai o log da última vez que o jogo abriu. Nada sai do seu computador sem você clicar em Enviar.": "Se envía el log de la última vez que abrió el juego. Nada sale de tu computadora hasta que hagas clic en Enviar.",
   "Você enviou um relatório há pouco. Tente de novo em {min} min.": "Enviaste un informe hace poco. Inténtalo de nuevo en {min} min.",
-  ".mrpack vira um modpack seu; .oblyvium entra no modpack oficial.": ".mrpack se vuelve un modpack tuyo; .oblyvium entra en el modpack oficial.",
   "A pasta config inteira.": "La carpeta config entera.",
   "Adicionar ao {name}?": "¿Añadir a {name}?",
   "Adições exportadas": "Añadidos exportados",

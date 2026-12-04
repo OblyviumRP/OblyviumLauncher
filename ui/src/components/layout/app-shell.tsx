@@ -85,7 +85,7 @@ function useMrpackDrop() {
       }
       const files = all.filter((f) => f.name.toLowerCase().endsWith('.mrpack'))
       if (files.length === 0 && additions.length === 0) {
-        toast.warning(t('Solte um arquivo .mrpack ou .oblyvium'), { description: t('.mrpack vira um modpack seu; .oblyvium entra no modpack oficial.') })
+        toast.warning(t('Solte um arquivo .mrpack ou .oblyvium'))
         return
       }
       for (const f of files) {
@@ -122,7 +122,6 @@ export function AppShell() {
           <div className="flex flex-col items-center gap-3 rounded-lg border-2 border-dashed border-primary bg-card/90 px-10 py-8 text-center">
             <FileUp className="size-8 text-primary-light" />
             <span className="text-lg font-semibold">{t('Solte para importar')}</span>
-            <span className="text-sm text-muted-foreground">{t('.mrpack vira um modpack seu; .oblyvium entra no modpack oficial.')}</span>
           </div>
         </div>
       )}
