@@ -26,15 +26,15 @@ export function CrashReportDialog() {
   }
 
   const leve = servers.find((x) => x.group === 'OpenGL' && x.id.toLowerCase().includes('leve'))
-  const suggestLeve = crash != null && leve != null && !crash.serverId.toLowerCase().includes('leve')
+  const suggestLeve = crash != null && !crash.manual && leve != null && !crash.serverId.toLowerCase().includes('leve')
 
   return (
     <DialogPrimitive.Root open={crash != null} onOpenChange={(open) => !open && !sending && close()}>
       {crash && (
         <DialogContent
           className="max-w-xl"
-          title={t('O jogo fechou com erro')}
-          description={t('Quer enviar um relatório para a staff? Nada sai do seu computador sem você clicar em Enviar.')}
+          title={crash.manual ? t('Enviar relatório para a staff') : t('O jogo fechou com erro')}
+          description={crash.manual ? t('Vai o log da última vez que o jogo abriu. Nada sai do seu computador sem você clicar em Enviar.') : t('Quer enviar um relatório para a staff? Nada sai do seu computador sem você clicar em Enviar.')}
         >
           {suggestLeve && (
             <div className="flex items-center justify-between gap-3 rounded-sm border border-border-2 bg-sidebar p-2.5 text-sm">
@@ -45,7 +45,7 @@ export function CrashReportDialog() {
             </div>
           )}
           <label className="flex flex-col gap-1.5 text-sm">
-            <span>{t('O que você estava fazendo quando fechou?')}</span>
+            <span>{crash.manual ? t('O que aconteceu?') : t('O que você estava fazendo quando fechou?')}</span>
             <textarea
               value={description}
               maxLength={2000}

@@ -136,8 +136,15 @@ function InstancesNav({ collapsed }: { collapsed: boolean }) {
           <Tooltip content={t('Criar modpack')}>{add}</Tooltip>
         ) : (
           instances.length === 0 && (
-            <button type="button" onClick={() => setCreating(true)} className="mx-1 cursor-pointer rounded-sm border border-dashed border-border-2 px-2 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-primary hover:text-foreground">
-              {t('Crie um modpack com a versão e os mods que quiser.')}
+            <button
+              type="button"
+              onClick={() => setCreating(true)}
+              className="flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-sm px-2 font-sans text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <span className="grid size-6 place-items-center rounded-md border border-dashed border-border-2">
+                <Plus className="size-3.5" />
+              </span>
+              {t('Criar modpack')}
             </button>
           )
         )}

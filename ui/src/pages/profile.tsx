@@ -1,4 +1,4 @@
-import { ArrowLeft, Copy, FolderOpen, Image, Package, Pencil, Plus, RefreshCw, Search, Trash2, Upload, Wrench } from 'lucide-react'
+import { ArrowLeft, Copy, FolderOpen, Image, Package, Pencil, Plus, RefreshCw, Search, Send, Trash2, Upload, Wrench } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { useState } from 'react'
@@ -316,7 +316,14 @@ export function Screenshots({ serverId, profileId }: { serverId: string; profile
   )
 }
 
-export function Logs({ serverId, profileId }: { serverId: string; profileId: string }) {
+export function Logs({ serverId, profileId, report = false }: { serverId: string; profileId: string; report?: boolean }) {
+  const reportLog = useLauncher((s) => s.reportLog)
+  const [reporting, setReporting] = useState(false)
+  const sendReport = async () => {
+    setReporting(true)
+    await reportLog(serverId, profileId)
+    setReporting(false)
+  }
   const { data, loading, reload } = useAsync(() => backend().latestLog(serverId, profileId), [serverId, profileId])
   return (
     <div className="flex flex-col gap-3">
@@ -339,6 +346,11 @@ export function Logs({ serverId, profileId }: { serverId: string; profileId: str
         <Button variant="secondary" onClick={() => backend().openGameFolder(serverId, profileId, 'logs')}>
           <FolderOpen /> {t('Abrir pasta')}
         </Button>
+        {report && (
+          <Button onClick={sendReport} disabled={!data || reporting}>
+            <Send /> {t('Enviar relatório')}
+          </Button>
+        )}
       </div>
       <pre className="max-h-[60vh] overflow-auto rounded-lg border border-border bg-sidebar p-4 font-mono text-xs leading-relaxed text-muted-foreground">
         {data
@@ -578,7 +590,7 @@ export function ProfilePage() {
             <Screenshots serverId={server.id} profileId={profile.id} />
           </TabsContent>
           <TabsContent value="logs" className="pt-4">
-            <Logs serverId={server.id} profileId={profile.id} />
+            <Logs serverId={server.id} profileId={profile.id} report />
           </TabsContent>
           <TabsContent value="config" className="pt-4">
             <div className="grid items-start gap-3 lg:grid-cols-2">

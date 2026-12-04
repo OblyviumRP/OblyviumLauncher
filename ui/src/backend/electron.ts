@@ -73,6 +73,25 @@ let distro: any = null
 let lastExit: any = null
 let instCache: any[] = []
 const INST_KEY = 'oblyvium.instancia'
+const REPORT_KEY = 'oblyvium.relatorios'
+const REPORT_COOLDOWN_MS = 10 * 60_000
+
+function reportState(): { last: number; hashes: string[] } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REPORT_KEY) ?? '{}')
+    return { last: Number(raw.last) || 0, hashes: Array.isArray(raw.hashes) ? raw.hashes : [] }
+  } catch {
+    return { last: 0, hashes: [] }
+  }
+}
+
+function saveReportState(s: { last: number; hashes: string[] }) {
+  try {
+    localStorage.setItem(REPORT_KEY, JSON.stringify({ last: s.last, hashes: s.hashes.slice(-50) }))
+  } catch {
+    return
+  }
+}
 let selectedInstance: string | null = (() => {
   try {
     return localStorage.getItem(INST_KEY)
@@ -620,6 +639,39 @@ export function createElectronBackend(): Backend {
       } catch (err) {
         throw new UserError('Relatório não enviado', err instanceof Error ? err.message : String(err))
       }
+      if (draft.logHash) {
+        const s = reportState()
+        saveReportState({ last: Date.now(), hashes: [...s.hashes, draft.logHash] })
+      }
+    },
+    async prepareLogReport(serverId: string, profileId: string) {
+      const dir = gameDir(serverId, profileId)
+      const logFile = path.join(dir, 'logs', 'latest.log')
+      let st: any
+      try {
+        st = await fs.stat(logFile)
+      } catch {
+        throw new UserError('Sem log para enviar', 'Abra o jogo uma vez com este modpack para gerar o log.')
+      }
+      const hash = nodeRequire('crypto').createHash('sha1').update(await fs.readFile(logFile)).digest('hex')
+      const s = reportState()
+      if (s.hashes.includes(hash)) throw new UserError('Log já enviado', 'Este log já foi enviado para a staff. Abra o jogo de novo para gerar um log novo.')
+      const wait = s.last + REPORT_COOLDOWN_MS - Date.now()
+      if (wait > 0) throw new UserError('Aguarde para enviar de novo', 'Você enviou um relatório há pouco. Tente de novo em {min} min.', { min: Math.ceil(wait / 60_000) })
+      const gpuDevices = await ipcRenderer.invoke(SHELL_OPCODE.GPU_INFO).catch(() => [])
+      const acc = ConfigManager.getSelectedAccount()
+      let maxRam: string | null = null
+      try {
+        maxRam = ConfigManager.getMaxRAM(configKey(serverId, profileId))
+      } catch {
+        maxRam = null
+      }
+      const { files, system } = await CrashReport.collect({ gameDir: dir, crashReport: null, startedAt: st.mtimeMs - 3 * 3_600_000, maxRam, secrets: [acc?.accessToken], gpuDevices })
+      const code = lastExit?.serverId === serverId && typeof lastExit.code === 'number' ? lastExit.code : 0
+      return { serverId, code, files, system, manual: true, logHash: hash } as CrashDraft
+    },
+    pathForFile(file: File) {
+      return nodeRequire('electron').webUtils.getPathForFile(file) as string
     },
     async verifyFiles(h) {
       try {
@@ -965,15 +1017,19 @@ export function createElectronBackend(): Backend {
       if (st.size > 5 * 1024 * 1024) throw new UserError('Imagem grande demais', 'A imagem precisa ter até 5 MB.')
       return { path: file, url: pathToFileURL(file).href }
     },
-    async importMrpack(h) {
-      const res = await remote.dialog.showOpenDialog(remote.getCurrentWindow(), {
-        title: t('Escolha um modpack (.mrpack)'),
-        properties: ['openFile'],
-        filters: [{ name: 'Modrinth', extensions: ['mrpack'] }],
-      })
-      if (res.canceled || res.filePaths.length === 0) return null
+    async importMrpack(h, file) {
+      let chosen = file ?? null
+      if (chosen == null) {
+        const res = await remote.dialog.showOpenDialog(remote.getCurrentWindow(), {
+          title: t('Escolha um modpack (.mrpack)'),
+          properties: ['openFile'],
+          filters: [{ name: 'Modrinth', extensions: ['mrpack'] }],
+        })
+        if (res.canceled || res.filePaths.length === 0) return null
+        chosen = res.filePaths[0]
+      }
       try {
-        const i = await Mrpack.importFile(dataDir(), res.filePaths[0], { onStatus: (s: string) => h.onStatus(t(s)), onProgress: (p: any) => h.onProgress(p.percent ?? 0) })
+        const i = await Mrpack.importFile(dataDir(), chosen, { onStatus: (s: string) => h.onStatus(t(s)), onProgress: (p: any) => h.onProgress(p.percent ?? 0) })
         await loadInstances()
         return i.id as string
       } catch (err) {

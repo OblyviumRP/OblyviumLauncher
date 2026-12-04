@@ -1,7 +1,10 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
-import { useEffect } from 'react'
-import { Outlet, useLocation } from 'react-router'
-import { Toaster } from 'sonner'
+import { FileUp } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Outlet, useLocation, useNavigate } from 'react-router'
+import { backend } from '@/backend'
+import { t } from '@/i18n'
+import { Toaster, toast } from 'sonner'
 import { AskDialog } from '@/components/shared/ask-dialog'
 import { CrashReportDialog } from '@/components/shared/crash-report-dialog'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -41,12 +44,81 @@ export function Providers({ children }: { children: React.ReactNode }) {
   )
 }
 
+function hasFiles(e: DragEvent) {
+  return Array.from(e.dataTransfer?.types ?? []).includes('Files')
+}
+
+function useMrpackDrop() {
+  const [over, setOver] = useState(false)
+  const importMrpack = useLauncher((s) => s.importMrpack)
+  const selectServer = useLauncher((s) => s.selectServer)
+  const navigate = useNavigate()
+  useEffect(() => {
+    let depth = 0
+    const enter = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      depth++
+      setOver(true)
+    }
+    const leave = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      depth = Math.max(0, depth - 1)
+      if (depth === 0) setOver(false)
+    }
+    const overFn = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+    }
+    const drop = async (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      depth = 0
+      setOver(false)
+      const files = Array.from(e.dataTransfer?.files ?? []).filter((f) => f.name.toLowerCase().endsWith('.mrpack'))
+      if (files.length === 0) {
+        toast.warning(t('Solte um arquivo .mrpack'), { description: t('Arquivos .mrpack do Modrinth viram um modpack seu.') })
+        return
+      }
+      for (const f of files) {
+        const id = await importMrpack(backend().pathForFile(f))
+        if (id) {
+          selectServer(id)
+          navigate('/perfil')
+        }
+      }
+    }
+    window.addEventListener('dragenter', enter)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('dragover', overFn)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragenter', enter)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('dragover', overFn)
+      window.removeEventListener('drop', drop)
+    }
+  }, [importMrpack, selectServer, navigate])
+  return over
+}
+
 export function AppShell() {
   const location = useLocation()
+  const dropping = useMrpackDrop()
   // Uma chave por seção para não animar a troca de abas internas.
   const key = location.pathname.split('/').slice(0, 3).join('/')
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
+      {dropping && (
+        <div className="pointer-events-none absolute inset-0 z-50 grid place-items-center bg-overlay p-6">
+          <div className="flex flex-col items-center gap-3 rounded-lg border-2 border-dashed border-primary bg-card/90 px-10 py-8 text-center">
+            <FileUp className="size-8 text-primary-light" />
+            <span className="text-lg font-semibold">{t('Solte para importar o modpack')}</span>
+            <span className="text-sm text-muted-foreground">{t('Arquivos .mrpack do Modrinth viram um modpack seu.')}</span>
+          </div>
+        </div>
+      )}
       <TitleBar />
       <div className="flex min-h-0 flex-1">
         <Sidebar />

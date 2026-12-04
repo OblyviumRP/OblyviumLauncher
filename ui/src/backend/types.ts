@@ -150,6 +150,8 @@ export type LogLine = { t: string; level: 'INFO' | 'WARN' | 'ERROR' | 'DEBUG'; m
 export type CrashDraft = {
   serverId: string
   code: number
+  manual?: boolean
+  logHash?: string
   files: { name: string; content: string }[]
   system: { os: string; java: string; totalRamMb: number; maxRamMb: number; mods: string[]; gpus: { name: string; vendor: string; driver: string }[] }
 }
@@ -247,6 +249,8 @@ export interface Backend {
   memoryWarning(serverId: string, profileId: string): Promise<{ freeMb: number; needMb: number } | null>
   vulkanProblem(serverId: string): Promise<true | null>
   sendCrashReport(draft: CrashDraft, description: string): Promise<void>
+  prepareLogReport(serverId: string, profileId: string): Promise<CrashDraft>
+  pathForFile(file: File): string
   verifyFiles(h: Pick<LaunchHandlers, 'onStatus' | 'onProgress' | 'onModsDisabled'>): Promise<boolean>
 
   // Conteúdo do perfil
@@ -274,7 +278,7 @@ export interface Backend {
   loaderVersions(loader: LoaderId, mcVersion: string): Promise<{ id: string; stable: boolean }[]>
   createInstance(o: { name: string; mcVersion: string; loader: LoaderId; loaderVersion: string | null; iconPath: string | null }): Promise<string>
   pickImage(): Promise<{ path: string; url: string } | null>
-  importMrpack(h: TaskHandlers): Promise<string | null>
+  importMrpack(h: TaskHandlers, file?: string): Promise<string | null>
   installModpack(projectId: string, h: TaskHandlers): Promise<string>
   exportMrpack(id: string, versionId: string): Promise<string | null>
   instanceSettings(id: string): InstanceSettings

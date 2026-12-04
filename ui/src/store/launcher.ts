@@ -75,7 +75,8 @@ type State = {
   refreshAccounts: () => void
   refreshInstances: () => Promise<void>
   installModpack: (projectId: string, title: string) => Promise<string | null>
-  importMrpack: () => Promise<string | null>
+  importMrpack: (file?: string) => Promise<string | null>
+  reportLog: (serverId: string, profileId: string) => Promise<void>
   selectServer: (id: string) => void
   selectProfile: (id: string) => void
   selectAccount: (id: string) => Promise<void>
@@ -244,7 +245,15 @@ export const useLauncher = create<State>()(
           return null
         }
       },
-      importMrpack: async () => {
+      reportLog: async (serverId, profileId) => {
+        try {
+          const crash = await backend().prepareLogReport(serverId, profileId)
+          set({ crash })
+        } catch (err) {
+          get().showError(err, 'Relatório não enviado')
+        }
+      },
+      importMrpack: async (file) => {
         let taskId: string | null = null
         try {
           const id = await backend().importMrpack({
@@ -253,7 +262,7 @@ export const useLauncher = create<State>()(
               else get().patchTask(taskId, { detail: text })
             },
             onProgress: (percent) => taskId && get().patchTask(taskId, { progress: percent }),
-          })
+          }, file)
           if (taskId) get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Modpack criado'), finishedAt: Date.now() })
           if (id) get().refreshServers()
           return id
@@ -457,7 +466,10 @@ export const useLauncher = create<State>()(
         }
       },
       stopGame: () => {
-        if (get().launch.state === 'preparing') cancelPending = true
+        if (get().launch.state === 'preparing') {
+          cancelPending = true
+          if (get().ask) get().closeAsk(false)
+        }
         backend().stop()
       },
 
@@ -510,7 +522,7 @@ export const useLauncher = create<State>()(
         set({ ask: null })
       },
       closeCrash: () => {
-        void backend().dismissCrashReport().catch(() => undefined)
+        if (!get().crash?.manual) void backend().dismissCrashReport().catch(() => undefined)
         set({ crash: null })
       },
       sendCrash: async (description) => {

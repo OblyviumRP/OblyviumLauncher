@@ -15,7 +15,7 @@ export function PlayButton({ size = 'lg', className }: { size?: 'lg' | 'md'; cla
   const name = server?.name ?? t('o jogo')
 
   const pct = launch.progress != null ? `${Math.round(launch.progress)}%` : null
-  const label = state === 'preparing' ? (pct ? t('Parar · {pct}', { pct }) : t('Parar')) : state === 'running' ? t('Encerrar') : t('Jogar')
+  const label = state === 'preparing' ? t('Parar') : state === 'running' ? t('Encerrar') : t('Jogar')
   const onClick = async () => {
     if (state === 'idle' || state === 'crashed') return start()
     if (state === 'preparing') return stop()

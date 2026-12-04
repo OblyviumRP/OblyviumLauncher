@@ -469,6 +469,10 @@ export function createMockBackend(): Backend {
     },
     showFile() {},
     reloadInstances: async () => undefined,
+    async prepareLogReport(serverId) {
+      return { serverId, code: 0, files: [{ name: 'latest.log', content: '[12:00:00] [main/INFO]: exemplo' }], system: { os: 'Windows 11', java: '25', totalRamMb: 16384, maxRamMb: 4096, mods: [], gpus: [] }, manual: true, logHash: 'x' }
+    },
+    pathForFile: () => '',
     gameVersions: async () => [
       { id: '26.3', type: 'release' },
       { id: '26.4-rc-1', type: 'snapshot' },

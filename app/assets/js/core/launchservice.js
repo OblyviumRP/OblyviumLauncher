@@ -13,7 +13,7 @@ const path = require('path')
 const { ipcRenderer } = require('electron')
 const { LoggerUtil } = require('helios-core')
 const { validateLocalFile } = require('helios-core/common')
-const { FullRepair, DistributionIndexProcessor, MojangIndexProcessor, downloadFile } = require('helios-core/dl')
+const { FullRepair, DistributionIndexProcessor, MojangIndexProcessor } = require('helios-core/dl')
 const {
     validateSelectedJvm,
     ensureJavaDirIsRoot,
@@ -122,10 +122,25 @@ const stopRequested = new WeakSet()
 let abort = null
 let activeRepair = null
 
+function abortPromise(signal){
+    const p = new Promise((_, reject) => {
+        if(signal == null){
+            return
+        }
+        if(signal.aborted){
+            reject(new Baixador.Cancelado())
+            return
+        }
+        signal.addEventListener('abort', () => reject(new Baixador.Cancelado()), { once: true })
+    })
+    p.catch(() => {})
+    return p
+}
+
 function stop(){
     abort?.abort()
     try {
-        activeRepair?.destroyReceiver()
+        activeRepair?.childProcess?.kill()
     } catch {
         activeRepair = null
     }
@@ -194,14 +209,18 @@ async function fetchJava(major, distribution, h){
         throw new LaunchError(q('landing.systemScan.javaDownloadFailureTitle'), q('landing.downloadJava.findJdkFailure'))
     }
     h.onStatus(`Baixando Java ${major}`)
-    let received = 0
-    await downloadFile(asset.url, asset.path, ({ transferred }) => {
-        received = transferred
-        const percent = Math.trunc((transferred / asset.size) * 100)
-        setProgressBar(percent / 100)
-        h.onProgress({ phase: 'java', percent, done: transferred, total: asset.size })
-    })
-    if(received !== asset.size && !await validateLocalFile(asset.path, asset.algo, asset.hash)){
+    await Baixador.downloadAll([{ url: asset.url, path: asset.path, size: asset.size }], {
+        signal: abort?.signal,
+        concurrency: 1,
+        onProgress: ({ phase, percent }) => {
+            if(phase !== 'download' || percent == null){
+                return
+            }
+            setProgressBar(percent / 100)
+            h.onProgress({ phase: 'java', percent })
+        }
+    }).finally(() => setProgressBar(-1))
+    if(!await validateLocalFile(asset.path, asset.algo, asset.hash)){
         throw new LaunchError(q('landing.systemScan.javaDownloadFailureTitle'), q('landing.downloadJava.javaDownloadCorruptedError'))
     }
     setProgressBar(2)
@@ -293,12 +312,13 @@ async function prepareFiles(h){
         repair.childProcess.once('close', code => reject(new Error(`File check process exited with code ${code}.`)))
     })
     receiverGone.catch(() => {})
+    const cancelled = abortPromise(abort?.signal)
 
     try {
         h.onStatus(q('landing.dlAsync.validatingFileIntegrity'))
         let invalid
         try {
-            invalid = await Promise.race([repair.verifyFiles(percent => h.onProgress({ phase: 'verify', percent })), receiverGone])
+            invalid = await Promise.race([repair.verifyFiles(percent => h.onProgress({ phase: 'verify', percent })), receiverGone, cancelled])
             h.onProgress({ phase: 'verify', percent: 100 })
         } catch(err){
             logger.error('Error during file validation.', err)
@@ -310,7 +330,7 @@ async function prepareFiles(h){
                 await Promise.race([repair.download(percent => {
                     setProgressBar(percent / 100)
                     h.onProgress({ phase: 'download', percent, files: invalid })
-                }), receiverGone])
+                }), receiverGone, cancelled])
                 h.onProgress({ phase: 'download', percent: 100, files: invalid })
             } catch(err){
                 logger.error('Error during file download.', err)

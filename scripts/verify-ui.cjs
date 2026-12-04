@@ -330,6 +330,25 @@ app.whenReady().then(async () => {
         const instId = await run(`require(${JSON.stringify(root + '/app/assets/js/instancias')}).list(require(${JSON.stringify(root + '/app/assets/js/configmanager')}).getDataDirectory()).then(l => l.map(i => i.id + ':' + i.name).join(','))`)
         assert.match(instId, /inst-[0-9a-f]{8}:Meu PvP/, 'modpack salvo em disco: ' + instId)
 
+        // Parar a abertura de um modpack oficial pela barra de cima.
+        await go('#/')
+        await click('button[aria-label="Jogar em Servidor principal"]')
+        await pause(400)
+        await click('main button[aria-label="Jogar Servidor principal"]')
+        for(let i = 0; i < 50 && !(await run(`!!document.querySelector('header button[aria-label^="Parar a abertura"]')`)); i++) await pause(100)
+        for(let i = 0; i < 50 && !(await run(`document.body.innerText.includes('Baixar Java')`)); i++) await pause(100)
+        await click('[role=dialog] button', 'Baixar Java')
+        for(let i = 0; i < 100 && !(await run(`/Baixando Java \\d+ \\d+%/.test(document.querySelector('header').innerText)`)); i++) await pause(100)
+        await shot('20-parar-preparando')
+        await click('header button[aria-label^="Parar a abertura"]')
+        let parado = false
+        for(let i = 0; i < 80 && !parado; i++){
+            parado = !(await run(`!!document.querySelector('header button[aria-label^="Parar a abertura"]')`))
+            await pause(100)
+        }
+        assert.ok(parado, 'parar cancela a abertura')
+        assert.ok(await run(`!!document.querySelector('main button[aria-label="Jogar Servidor principal"]')`), 'botão volta a Jogar')
+
         // Sidebar recolhida continua navegável.
         await go('#/')
         await click('button[aria-label="Recolher menu"]')
