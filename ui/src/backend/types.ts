@@ -47,6 +47,12 @@ export type WorldInfo = { folder: string; lastPlayed: number; iconUrl: string | 
 
 export type FileEntry = { name: string; dir: boolean; size: number; modified: number }
 
+export type AdditionCounts = { mods: number; resourcepacks: number; shaders: number; configs: number; options: number }
+
+export type AdditionsInclude = { mods: boolean; resourcepacks: boolean; shaders: boolean; configs: boolean; options: boolean }
+
+export type AdditionsInfo = { serverId: string; serverName: string; available: boolean; minecraft: string | null; mcMismatch: boolean; counts: AdditionCounts }
+
 export type TaskHandlers = { onStatus: (text: string) => void; onProgress: (percent: number) => void }
 
 export type ProfileInfo = { id: string; name: string; icon: string; created: string | null; isDefault: boolean }
@@ -272,6 +278,11 @@ export interface Backend {
   search(o: { query: string; type: DiscoverType; source: ContentSource; categories: string[]; sort: string; offset: number }): Promise<{ hits: SearchHit[]; total: number; pageSize: number }>
   project(idOrSlug: string): Promise<ProjectDetails>
   install(projectId: string): Promise<void>
+
+  exportAdditions(serverId: string, profileId: string, include: AdditionsInclude): Promise<{ file: string; counts: AdditionCounts } | null>
+  pickAdditions(): Promise<string | null>
+  describeAdditions(file: string): AdditionsInfo
+  importAdditions(file: string, h: TaskHandlers): Promise<string>
 
   // Modpacks dos jogadores (não entram no Oblyvium)
   reloadInstances(): Promise<void>

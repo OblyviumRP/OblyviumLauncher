@@ -1,8 +1,8 @@
 import { toast } from 'sonner'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { t } from '@/i18n'
-import { backend, UserError, type AccountInfo, type CrashDraft, type FeedItem, type LogLine, type ProfileInfo, type ServerInfo } from '@/backend'
+import { t, tn } from '@/i18n'
+import { backend, UserError, type AdditionCounts, type AccountInfo, type CrashDraft, type FeedItem, type LogLine, type ProfileInfo, type ServerInfo } from '@/backend'
 
 // Estado da interface. Tudo que é do launcher (servidores, perfis, contas, config)
 // mora no backend; aqui fica o espelho para a tela e o que só a UI precisa.
@@ -77,6 +77,7 @@ type State = {
   installModpack: (projectId: string, title: string) => Promise<string | null>
   importMrpack: (file?: string) => Promise<string | null>
   reportLog: (serverId: string, profileId: string) => Promise<void>
+  importAdditions: (file?: string) => Promise<string | null>
   selectServer: (id: string) => void
   selectProfile: (id: string) => void
   selectAccount: (id: string) => Promise<void>
@@ -242,6 +243,46 @@ export const useLauncher = create<State>()(
         } catch (err) {
           get().patchTask(taskId, { status: 'error', detail: err instanceof UserError ? err.message : t('Falhou'), finishedAt: Date.now() })
           get().showError(err, 'Não foi possível instalar o modpack')
+          return null
+        }
+      },
+      importAdditions: async (file) => {
+        const b = backend()
+        const chosen = file ?? (await b.pickAdditions())
+        if (!chosen) return null
+        let info
+        try {
+          info = b.describeAdditions(chosen)
+        } catch (err) {
+          get().showError(err, 'Pacote inválido')
+          return null
+        }
+        if (!info.available) {
+          toast.error(t('Modpack não disponível'), { description: t('Este pacote é do {name}, que não está no seu launcher.', { name: info.serverName }) })
+          return null
+        }
+        if (isBusy(get().launch.state)) {
+          toast.warning(t('Jogo aberto'), { description: t('Feche o jogo antes de importar as adições.') })
+          return null
+        }
+        const body = [
+          t('Entra no perfil atual do {name}: {parts}.', { name: info.serverName, parts: countsText(info.counts) }),
+          t('Arquivos com o mesmo nome são substituídos. Mods que a staff bloqueia são desativados ao jogar.'),
+          info.mcMismatch ? t('O pacote foi feito para o Minecraft {mc}; alguns mods podem não funcionar.', { mc: info.minecraft ?? '' }) : '',
+        ].filter(Boolean).join(' ')
+        const ok = await get().confirm({ title: t('Adicionar ao {name}?', { name: info.serverName }), body, confirm: t('Adicionar') })
+        if (!ok) return null
+        const taskId = get().addTask({ title: t('Adições · {name}', { name: info.serverName }), detail: t('Importando'), progress: null, kind: 'content' })
+        try {
+          const id = await b.importAdditions(chosen, { onStatus: () => undefined, onProgress: (percent) => get().patchTask(taskId, { progress: percent }) })
+          get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Adições importadas'), finishedAt: Date.now() })
+          get().selectServer(id)
+          get().bumpContent()
+          toast.success(t('Adições importadas'), { description: countsText(info.counts) })
+          return id
+        } catch (err) {
+          get().patchTask(taskId, { status: 'error', detail: err instanceof UserError ? err.message : t('Falhou'), finishedAt: Date.now() })
+          get().showError(err, 'Não foi possível importar as adições')
           return null
         }
       },
@@ -565,6 +606,18 @@ export const useLauncher = create<State>()(
 function fromFeed(i: FeedItem): Notice {
   const tone = i.type === 'maintenance' ? 'warning' : i.type === 'event' ? 'success' : 'primary'
   return { id: uid(), feedId: i.id, title: i.title, body: i.body, tone, at: i.startsAtMs, read: false, link: i.link, image: i.image }
+}
+
+export function countsText(c: AdditionCounts) {
+  return [
+    c.mods && tn(c.mods, '{n} mod', '{n} mods'),
+    c.resourcepacks && tn(c.resourcepacks, '{n} resource pack', '{n} resource packs'),
+    c.shaders && tn(c.shaders, '{n} shader', '{n} shaders'),
+    c.configs && tn(c.configs, '{n} arquivo de config', '{n} arquivos de config'),
+    c.options && t('opções do jogo'),
+  ]
+    .filter(Boolean)
+    .join(', ')
 }
 
 export function isBusy(state: LaunchState) {

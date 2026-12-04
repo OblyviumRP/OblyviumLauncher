@@ -474,6 +474,13 @@ export function createMockBackend(): Backend {
     },
     showFile() {},
     reloadInstances: async () => undefined,
+    exportAdditions: async () => null,
+    pickAdditions: async () => null,
+    describeAdditions: () => ({ serverId: 'oblyvium-rp', serverName: 'Oblyvium RP', available: true, minecraft: '1.20.1', mcMismatch: false, counts: { mods: 2, resourcepacks: 1, shaders: 0, configs: 3, options: 0 } }),
+    importAdditions: async (_file, h) => {
+      h.onProgress(100)
+      return 'oblyvium-rp'
+    },
     async prepareLogReport(serverId) {
       return { serverId, code: 0, files: [{ name: 'latest.log', content: '[12:00:00] [main/INFO]: exemplo' }], system: { os: 'Windows 11', java: '25', totalRamMb: 16384, maxRamMb: 4096, mods: [], gpus: [] }, manual: true, logHash: 'x' }
     },

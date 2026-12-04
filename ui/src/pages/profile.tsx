@@ -1,10 +1,10 @@
-import { ArrowLeft, Copy, FolderOpen, Image, Package, Pencil, Plus, RefreshCw, Search, Send, Trash2, Upload, Wrench } from 'lucide-react'
+import { ArrowLeft, Copy, FolderOpen, Image, Package, Pencil, Plus, RefreshCw, Search, Send, Share2, Trash2, Upload, Wrench, FileUp, Loader2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import { backend, type ContentFile, type ContentType, type PackMod, type ProfileInfo } from '@/backend'
+import { backend, type AdditionsInclude, type ContentFile, type ContentType, type PackMod, type ProfileInfo } from '@/backend'
 import { Card, EmptyState } from '@/components/shared/page'
 import { PlayButton } from '@/components/shared/play-button'
 import { ProfileIcon, profileIcons, profileLabel } from '@/components/shared/profile-icon'
@@ -19,7 +19,8 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { t, tn } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
 import { cn } from '@/lib/utils'
-import { isBusy, useLauncher, useProfile, useServer } from '@/store/launcher'
+import { countsText, isBusy, useLauncher, useProfile, useServer } from '@/store/launcher'
+import { Checkbox } from '@/components/ui/checkbox'
 import { InstancePage } from './instance'
 
 // O launcher é exclusivo do Oblyvium: não cria perfis nem instala modpacks. O jogador
@@ -368,6 +369,71 @@ export function Logs({ serverId, profileId, report = false }: { serverId: string
   )
 }
 
+const additionOptions: { key: keyof AdditionsInclude; label: string; hint: string }[] = [
+  { key: 'mods', label: 'Mods que você adicionou', hint: 'Os do Modrinth vão como link; os outros vão dentro do arquivo.' },
+  { key: 'resourcepacks', label: 'Resource packs', hint: 'Texturas da pasta resourcepacks.' },
+  { key: 'shaders', label: 'Shaders', hint: 'Pacotes da pasta shaderpacks.' },
+  { key: 'configs', label: 'Configs dos mods', hint: 'A pasta config inteira.' },
+  { key: 'options', label: 'Opções do jogo', hint: 'options.txt: vídeo, som e teclas. Substitui as do amigo.' },
+]
+
+function ShareAdditions({ serverId, profileId }: { serverId: string; profileId: string }) {
+  const [include, setInclude] = useState<AdditionsInclude>({ mods: true, resourcepacks: true, shaders: true, configs: false, options: false })
+  const [busy, setBusy] = useState(false)
+  const showError = useLauncher((s) => s.showError)
+  const importAdditions = useLauncher((s) => s.importAdditions)
+  const locked = useLauncher((s) => isBusy(s.launch.state))
+  const any = Object.values(include).some(Boolean)
+  const exportNow = async () => {
+    setBusy(true)
+    try {
+      const res = await backend().exportAdditions(serverId, profileId, include)
+      if (res) toast.success(t('Adições exportadas'), { description: countsText(res.counts), action: { label: t('Mostrar'), onClick: () => backend().showFile(res.file) } })
+    } catch (err) {
+      showError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="grid items-start gap-3 lg:grid-cols-2">
+      <Card className="flex flex-col gap-4 p-4">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-sm font-semibold">{t('Compartilhar suas adições')}</h3>
+          <p className="text-xs text-muted-foreground">{t('Gera um arquivo .oblyvium com o que você pôs neste modpack, sem os mods obrigatórios. Seu amigo arrasta o arquivo para o launcher e tudo entra no modpack oficial dele.')}</p>
+        </div>
+        <div className="flex flex-col gap-2.5">
+          {additionOptions.map((o) => (
+            <label key={o.key} className="flex items-start gap-2.5 text-sm">
+              <Checkbox className="mt-0.5" checked={include[o.key]} onCheckedChange={(v) => setInclude((s) => ({ ...s, [o.key]: v === true }))} />
+              <span className="flex flex-col">
+                {t(o.label)}
+                <span className="text-xs text-muted-foreground">{t(o.hint)}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <div>
+          <Button onClick={exportNow} disabled={!any || busy}>
+            {busy ? <Loader2 className="animate-spin" /> : <Share2 />} {t('Exportar adições')}
+          </Button>
+        </div>
+      </Card>
+      <Card className="flex flex-col gap-4 p-4">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-sm font-semibold">{t('Receber adições de um amigo')}</h3>
+          <p className="text-xs text-muted-foreground">{t('Escolha o arquivo .oblyvium, ou arraste ele para qualquer lugar do launcher. Ele entra no perfil atual do modpack para o qual foi feito.')}</p>
+        </div>
+        <div>
+          <Button variant="secondary" onClick={() => void importAdditions()} disabled={locked}>
+            <FileUp /> {t('Importar adições')}
+          </Button>
+        </div>
+      </Card>
+    </div>
+  )
+}
+
 function JavaCard({ serverId, profileId }: { serverId: string; profileId: string }) {
   const ps = backend().profileSettings(serverId, profileId)
 
@@ -566,6 +632,7 @@ export function ProfilePage() {
             )}
             <TabsTrigger value="capturas">{t('Capturas')}</TabsTrigger>
             <TabsTrigger value="logs">{t('Logs')}</TabsTrigger>
+            <TabsTrigger value="compartilhar">{t('Compartilhar')}</TabsTrigger>
             <TabsTrigger value="config">{t('Configurações')}</TabsTrigger>
           </TabsList>
           <TabsContent value="conteudo" className="flex flex-col gap-3 pt-4">
@@ -591,6 +658,9 @@ export function ProfilePage() {
           </TabsContent>
           <TabsContent value="logs" className="pt-4">
             <Logs serverId={server.id} profileId={profile.id} report />
+          </TabsContent>
+          <TabsContent value="compartilhar" className="pt-4">
+            <ShareAdditions key={profile.id} serverId={server.id} profileId={profile.id} />
           </TabsContent>
           <TabsContent value="config" className="pt-4">
             <div className="grid items-start gap-3 lg:grid-cols-2">
