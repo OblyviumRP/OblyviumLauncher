@@ -5,7 +5,10 @@
  *
  * Renderer only (ConfigManager, ProfileManager and @electron/remote).
  */
+const child_process = require('child_process')
+const crypto = require('crypto')
 const fs = require('fs-extra')
+const os = require('os')
 const path = require('path')
 const { ipcRenderer } = require('electron')
 const { LoggerUtil } = require('helios-core')
@@ -36,6 +39,10 @@ const Vac = require('../vac')
 const ProcessBuilder = require('../processbuilder')
 const ProfileManager = require('../profilemanager')
 const DistroSync = require('./distrosync')
+const Baixador = require('./baixador')
+const Instalador = require('./instalador')
+const Meta = require('./metamodrinth')
+const Instancias = require('../instancias')
 
 const logger = LoggerUtil.getLogger('LaunchService')
 
@@ -112,8 +119,16 @@ function isRunning(){
 }
 
 const stopRequested = new WeakSet()
+let abort = null
+let activeRepair = null
 
 function stop(){
+    abort?.abort()
+    try {
+        activeRepair?.destroyReceiver()
+    } catch {
+        activeRepair = null
+    }
     for(const proc of running){
         stopRequested.add(proc)
         proc.kill()
@@ -172,13 +187,13 @@ async function ensureJava(serv, configKey, h){
     return true
 }
 
-async function downloadJava(opts, configKey, h){
+async function fetchJava(major, distribution, h){
     h.onStatus(q('landing.systemScan.javaDownloadPrepare'))
-    const asset = await latestOpenJDK(opts.suggestedMajor, ConfigManager.getDataDirectory(), opts.distribution)
+    const asset = await latestOpenJDK(major, ConfigManager.getDataDirectory(), distribution)
     if(asset == null){
         throw new LaunchError(q('landing.systemScan.javaDownloadFailureTitle'), q('landing.downloadJava.findJdkFailure'))
     }
-    h.onStatus(`Baixando Java ${opts.suggestedMajor}`)
+    h.onStatus(`Baixando Java ${major}`)
     let received = 0
     await downloadFile(asset.url, asset.path, ({ transferred }) => {
         received = transferred
@@ -192,13 +207,31 @@ async function downloadJava(opts, configKey, h){
     setProgressBar(2)
     h.onStatus(q('landing.downloadJava.extractingJava'))
     try {
-        const exec = await extractJdk(asset.path)
-        ConfigManager.setJavaExecutable(configKey, exec)
-        ConfigManager.save()
+        return await extractJdk(asset.path)
     } finally {
         setProgressBar(-1)
+        h.onStatus(q('landing.downloadJava.javaInstalled'))
     }
-    h.onStatus(q('landing.downloadJava.javaInstalled'))
+}
+
+async function downloadJava(opts, configKey, h){
+    const exec = await fetchJava(opts.suggestedMajor, opts.distribution, h)
+    ConfigManager.setJavaExecutable(configKey, exec)
+    ConfigManager.save()
+}
+
+async function javaForInstance(inst, major, h){
+    if(inst.javaPath){
+        return inst.javaPath
+    }
+    h.onStatus(q('landing.systemScan.checking'))
+    const roots = await new DirectoryBasedJavaDiscoverer([getLauncherRuntimeDir(ConfigManager.getDataDirectory())]).discover()
+    const found = filterApplicableJavaPaths(await resolveJvmSettings(roots), `${major}.x`)
+    rankApplicableJvms(found)
+    if(found[0] != null){
+        return javaExecFromRoot(found[0].path)
+    }
+    return fetchJava(major, undefined, h)
 }
 
 async function disableBlockedContent(serv, gameDir, h){
@@ -254,6 +287,7 @@ async function prepareFiles(h){
         DistroAPI.isDevMode()
     )
     repair.spawnReceiver()
+    activeRepair = repair
     const receiverGone = new Promise((_, reject) => {
         repair.childProcess.once('error', reject)
         repair.childProcess.once('close', code => reject(new Error(`File check process exited with code ${code}.`)))
@@ -286,12 +320,14 @@ async function prepareFiles(h){
             }
         }
     } finally {
+        activeRepair = null
         try {
             repair.destroyReceiver()
         } catch {
             // Already gone.
         }
     }
+    Baixador.checkSignal(abort?.signal)
     try {
         const disabled = await ContentManager.disableModsOnVersionChange(gameDir, serv.rawServer.minecraftVersion)
         if(disabled.length > 0){
@@ -353,6 +389,115 @@ async function newestCrashReport(gameDir, since){
     }
 }
 
+const INSTANCE_LAUNCH_REGEX = /(?:MinecraftForge .+ Initialized|ModLauncher .+ starting: .+|Loading Minecraft .+ with Fabric Loader .+|Setting user: .+|Backend library: .+|LWJGL Version: .+|Forge Mod Loader version .+ loading)/
+
+function log4jXmlReader(){
+    let meta = null
+    let buffer = null
+    const time = ts => new Date(Number(ts)).toLocaleTimeString('pt-BR', { hour12: false })
+    return line => {
+        if(buffer != null){
+            const end = line.indexOf(']]>')
+            if(end === -1){
+                buffer.push(line)
+                return []
+            }
+            buffer.push(line.slice(0, end))
+            const out = buffer
+            buffer = null
+            return out.map((l, i) => (i === 0 && meta ? `[${time(meta.ts)}] [${meta.thread}/${meta.level}]: ${l}` : l))
+        }
+        const ev = /<log4j:Event [^>]*timestamp="(\d+)" level="(\w+)" thread="([^"]*)"/.exec(line)
+        if(ev){
+            meta = { ts: ev[1], level: ev[2], thread: ev[3] }
+            return []
+        }
+        const cdata = /<log4j:(?:Message|Throwable)><!\[CDATA\[(.*)$/.exec(line)
+        if(cdata){
+            const rest = cdata[1]
+            const end = rest.indexOf(']]>')
+            if(end !== -1){
+                const msg = rest.slice(0, end)
+                return [meta ? `[${time(meta.ts)}] [${meta.thread}/${meta.level}]: ${msg}` : msg]
+            }
+            buffer = [rest]
+            return []
+        }
+        if(/^\s*<\/?log4j:/.test(line)){
+            return []
+        }
+        return [line]
+    }
+}
+
+function watchGame(proc, { h, account, gameDir, startedAt, exitInfo, startRpc, onFinish, launchRegex = GAME_LAUNCH_REGEX, xmlLogs = false }){
+    running.add(proc)
+
+    let started = false
+    const joinedRegex = new RegExp(`\\[.+\\]: \\[CHAT\\] ${account.displayName} joined the game`)
+    const readers = { stdout: xmlLogs ? log4jXmlReader() : l => [l], stderr: xmlLogs ? log4jXmlReader() : l => [l] }
+    const emitLines = (stream) => (data) => {
+        for(const line of `${data}`.split(/\r?\n/).flatMap(readers[stream])){
+            if(line.trim() === ''){
+                continue
+            }
+            h.onLog({ stream, line })
+            if(!started && stream === 'stdout' && launchRegex.test(line.trim())){
+                started = true
+                const onPlay = ConfigManager.getLauncherOnPlay()
+                if(onPlay === 'tray'){
+                    ipcRenderer.send(GAME_OPCODE.HIDE_LAUNCHER)
+                } else if(onPlay === 'minimize'){
+                    ipcRenderer.send(GAME_OPCODE.MINIMIZE_LAUNCHER)
+                }
+                const wait = Math.max(0, MIN_LINGER - (Date.now() - startedAt))
+                setTimeout(() => {
+                    if(hasRPC && proc.exitCode == null){
+                        DiscordWrapper.updateDetails(q('landing.discord.loading'))
+                    }
+                    h.onStarted()
+                }, wait)
+            } else if(hasRPC && started){
+                if(joinedRegex.test(line)){
+                    DiscordWrapper.updateDetails(q('landing.discord.joined'))
+                } else if(GAME_JOINED_REGEX.test(line)){
+                    DiscordWrapper.updateDetails(q('landing.discord.joining'))
+                }
+            }
+        }
+    }
+    proc.stdout.setEncoding('utf8')
+    proc.stderr.setEncoding('utf8')
+    proc.stdout.on('data', emitLines('stdout'))
+    proc.stderr.on('data', emitLines('stderr'))
+
+    startRpc?.()
+
+    let closed = false
+    const finish = async (code) => {
+        if(closed){
+            return
+        }
+        closed = true
+        running.delete(proc)
+        ipcRenderer.send(GAME_OPCODE.SHOW_LAUNCHER)
+        if(hasRPC){
+            hasRPC = false
+            updateLauncherPresence(true)
+        }
+        const crashReport = code !== 0 ? await newestCrashReport(gameDir, startedAt) : null
+        await onFinish?.({ code, started })
+        h.onExit({ code, started, crashReport, stoppedByPlayer: stopRequested.has(proc), gameDir, startedAt, accessToken: account.accessToken, ...exitInfo })
+    }
+    proc.on('close', code => { finish(code) })
+    proc.on('error', err => {
+        logger.error('Game process error', err)
+        if(proc.pid == null){
+            finish(-1)
+        }
+    })
+}
+
 /**
  * Launch the selected profile of the selected server with the selected account.
  * Throws a LaunchError (title, desc) for anything the player should see.
@@ -372,6 +517,8 @@ async function launch(handlers){
         throw new LaunchError(q('landing.launch.failureTitle'), 'Entre em uma conta antes de jogar.')
     }
     busy = true
+    abort = new AbortController()
+    const signal = abort.signal
     try {
         const distro0 = await DistroAPI.getDistribution()
         const serv0 = distro0.getServerById(ConfigManager.getSelectedServer())
@@ -382,6 +529,7 @@ async function launch(handlers){
             return false
         }
 
+        Baixador.checkSignal(signal)
         const { distro, serv, gameDir, configKey } = await prepareFiles(h)
 
         h.onStatus(q('landing.dlAsync.preparingToLaunch'))
@@ -412,79 +560,31 @@ async function launch(handlers){
             }
         }
 
+        Baixador.checkSignal(signal)
         h.onStatus(q('landing.dlAsync.launchingGame'))
         const pb = new ProcessBuilder(serv, versionData, modLoaderData, account, appVersion(), { gameDir, configKey })
         const startedAt = Date.now()
         const proc = pb.build()
         proc.stdin.end(ticket ? `${ticket.ticket}\n${ticket.key}\n` : '')
-        running.add(proc)
-
-        let started = false
-        const joinedRegex = new RegExp(`\\[.+\\]: \\[CHAT\\] ${account.displayName} joined the game`)
-        const emitLines = (stream) => (data) => {
-            for(const line of `${data}`.split(/\r?\n/)){
-                if(line.trim() === ''){
-                    continue
+        watchGame(proc, {
+            h,
+            account,
+            gameDir,
+            startedAt,
+            exitInfo: { configKey, serverId: serv.rawServer.id },
+            startRpc: () => {
+                if(ConfigManager.getDiscordPresence() && distro.rawDistribution.discord != null && serv.rawServer.discord != null){
+                    DiscordWrapper.initRPC(distro.rawDistribution.discord, serv.rawServer.discord)
+                    hasRPC = true
                 }
-                h.onLog({ stream, line })
-                if(!started && stream === 'stdout' && GAME_LAUNCH_REGEX.test(line.trim())){
-                    started = true
-                    const onPlay = ConfigManager.getLauncherOnPlay()
-                    if(onPlay === 'tray'){
-                        ipcRenderer.send(GAME_OPCODE.HIDE_LAUNCHER)
-                    } else if(onPlay === 'minimize'){
-                        ipcRenderer.send(GAME_OPCODE.MINIMIZE_LAUNCHER)
-                    }
-                    const wait = Math.max(0, MIN_LINGER - (Date.now() - startedAt))
-                    setTimeout(() => {
-                        if(hasRPC && proc.exitCode == null){
-                            DiscordWrapper.updateDetails(q('landing.discord.loading'))
-                        }
-                        h.onStarted()
-                    }, wait)
-                } else if(hasRPC && started){
-                    if(joinedRegex.test(line)){
-                        DiscordWrapper.updateDetails(q('landing.discord.joined'))
-                    } else if(GAME_JOINED_REGEX.test(line)){
-                        DiscordWrapper.updateDetails(q('landing.discord.joining'))
-                    }
-                }
-            }
-        }
-        proc.stdout.setEncoding('utf8')
-        proc.stderr.setEncoding('utf8')
-        proc.stdout.on('data', emitLines('stdout'))
-        proc.stderr.on('data', emitLines('stderr'))
-
-        if(ConfigManager.getDiscordPresence() && distro.rawDistribution.discord != null && serv.rawServer.discord != null){
-            DiscordWrapper.initRPC(distro.rawDistribution.discord, serv.rawServer.discord)
-            hasRPC = true
-        }
-
-        let closed = false
-        const finish = async (code) => {
-            if(closed){
-                return
-            }
-            closed = true
-            running.delete(proc)
-            ipcRenderer.send(GAME_OPCODE.SHOW_LAUNCHER)
-            if(hasRPC){
-                hasRPC = false
-                updateLauncherPresence(true)
-            }
-            const crashReport = code !== 0 ? await newestCrashReport(gameDir, startedAt) : null
-            h.onExit({ code, started, crashReport, stoppedByPlayer: stopRequested.has(proc), gameDir, startedAt, configKey, serverId: serv.rawServer.id, accessToken: account.accessToken })
-        }
-        proc.on('close', code => { finish(code) })
-        proc.on('error', err => {
-            logger.error('Game process error', err)
-            if(proc.pid == null){
-                finish(-1)
             }
         })
         return true
     } catch(err){
+        if(signal.aborted || err?.cancelled){
+            logger.info('Abertura cancelada pelo jogador.')
+            return false
+        }
         if(err instanceof LaunchError){
             throw err
         }
@@ -492,6 +592,115 @@ async function launch(handlers){
         throw new LaunchError(q('landing.launch.failureTitle'), q('landing.launch.failureText'))
     } finally {
         busy = false
+        abort = null
+    }
+}
+
+async function launchInstance(id, handlers){
+    if(busy || isRunning()){
+        return false
+    }
+    const h = handlersWithDefaults(handlers)
+    const account = ConfigManager.getSelectedAccount()
+    if(account == null){
+        throw new LaunchError(q('landing.launch.failureTitle'), 'Entre em uma conta antes de jogar.')
+    }
+    busy = true
+    abort = new AbortController()
+    const signal = abort.signal
+    try {
+        const dataDir = ConfigManager.getDataDirectory()
+        const commonDir = ConfigManager.getCommonDirectory()
+        const inst = await Instancias.get(dataDir, id)
+        if(inst == null){
+            throw new LaunchError('Modpack não encontrado', 'Este modpack foi apagado.')
+        }
+        const gameDir = Instancias.gameDir(dataDir, id)
+        await fs.ensureDir(gameDir)
+        h.onStatus('Carregando a versão do Minecraft')
+        let version
+        try {
+            version = await Meta.resolve(commonDir, inst)
+        } catch(err){
+            logger.error('Versão da instância não carregou.', err)
+            throw new LaunchError('Versão indisponível', 'Não foi possível baixar as informações desta versão. Verifique a conexão e tente de novo.')
+        }
+        Baixador.checkSignal(signal)
+        const javaExec = await javaForInstance(inst, Instalador.javaMajor(version), h)
+        Baixador.checkSignal(signal)
+        let index
+        try {
+            index = (await Instalador.install({ commonDir, gameDir, version, javaExec, signal, onStatus: h.onStatus, onProgress: h.onProgress })).index
+        } catch(err){
+            if(err?.cancelled){
+                throw err
+            }
+            logger.error('Instalação da instância falhou.', err)
+            throw new LaunchError('Não foi possível instalar', err?.message ?? String(err))
+        }
+        Baixador.checkSignal(signal)
+        h.onStatus(q('landing.dlAsync.preparingToLaunch'))
+        if(!await AuthManager.validateSelected()){
+            throw new LaunchError(q('landing.launch.failureTitle'), 'A sessão da conta expirou. Entre de novo com a Microsoft para jogar.')
+        }
+        const nativesDir = path.join(os.tmpdir(), ConfigManager.getTempNativeFolder(), crypto.randomBytes(16).toString('hex'))
+        const ramMb = inst.ramMb ?? Math.round((ConfigManager.getGlobalMaxRAM() ?? 4) * 1024)
+        const args = Instalador.buildArgs({
+            commonDir,
+            gameDir,
+            version,
+            index,
+            nativesDir,
+            account,
+            ramMb,
+            jvmArgs: inst.jvmArgs,
+            width: inst.width ?? ConfigManager.getGameWidth(),
+            height: inst.height ?? ConfigManager.getGameHeight(),
+            fullscreen: inst.fullscreen,
+            launcherVersion: appVersion(),
+            clientToken: ConfigManager.getClientToken()
+        })
+        Baixador.checkSignal(signal)
+        h.onStatus(q('landing.dlAsync.launchingGame'))
+        const startedAt = Date.now()
+        const proc = child_process.spawn(javaExec, args, { cwd: gameDir, detached: true })
+        proc.unref()
+        proc.on('close', () => {
+            fs.remove(nativesDir).catch(() => {})
+        })
+        Instancias.update(dataDir, id, { lastPlayed: new Date().toISOString() }).catch(() => {})
+        watchGame(proc, {
+            h,
+            account,
+            gameDir,
+            startedAt,
+            exitInfo: { configKey: null, serverId: id, instance: true },
+            launchRegex: INSTANCE_LAUNCH_REGEX,
+            xmlLogs: true,
+            onFinish: async ({ started }) => {
+                if(!started){
+                    return
+                }
+                const cur = await Instancias.get(dataDir, id)
+                if(cur != null){
+                    await Instancias.update(dataDir, id, { playTimeMs: cur.playTimeMs + (Date.now() - startedAt) }).catch(() => {})
+                }
+            }
+        })
+        return true
+    } catch(err){
+        if(signal.aborted || err?.cancelled){
+            logger.info('Abertura cancelada pelo jogador.')
+            return false
+        }
+        if(err instanceof LaunchError){
+            throw err
+        }
+        logger.error('Erro ao abrir a instância.', err)
+        throw new LaunchError(q('landing.launch.failureTitle'), err?.message ?? q('landing.launch.failureText'))
+    } finally {
+        busy = false
+        abort = null
     }
 }
 
@@ -501,6 +710,7 @@ module.exports = {
     isRunning,
     stop,
     launch,
+    launchInstance,
     verifyOnly,
     updateLauncherPresence,
     GAME_LAUNCH_REGEX
