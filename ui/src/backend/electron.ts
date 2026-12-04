@@ -66,6 +66,7 @@ const Skins = mod('core/skins')
 const GameSettingsCore = mod('core/gamesettings')
 const Instancias = mod('instancias')
 const Mrpack = mod('mrpack')
+const Adicoes = mod('adicoes')
 const Meta = mod('core/metamodrinth')
 const { getServerStatus } = req('helios-core/mojang')
 
@@ -184,6 +185,9 @@ const MRPACK_MESSAGES: Record<string, string> = {
   NOT_MODPACK: 'Esse projeto não é um modpack.',
   ICON_FORMAT: 'Use uma imagem PNG, JPG, WEBP ou GIF.',
   ICON_SIZE: 'A imagem precisa ter até 5 MB.',
+  NOT_ADDITIONS: 'O arquivo não é um pacote de adições do Oblyvium.',
+  EMPTY: 'Nada para compartilhar com essas opções.',
+  MISSING: 'O pacote está incompleto. Peça para gerarem de novo.',
 }
 
 function instanceError(err: any, title: string): UserError {
@@ -987,6 +991,59 @@ export function createElectronBackend(): Backend {
       }
     },
 
+    async exportAdditions(serverId, profileId, include) {
+      const s = server(serverId)
+      const name = (s.rawServer.name ?? serverId).replace(/[<>:"/\\|?*]/g, '')
+      const res = await remote.dialog.showSaveDialog(remote.getCurrentWindow(), {
+        title: t('Compartilhar adições'),
+        defaultPath: `${name}-adicoes${Adicoes.EXTENSION}`,
+        filters: [{ name: 'Oblyvium', extensions: ['oblyvium'] }],
+      })
+      if (res.canceled || !res.filePath) return null
+      try {
+        const counts = await Adicoes.exportFile(gameDir(serverId, profileId), mapServer(s), res.filePath, include)
+        return { file: res.filePath as string, counts }
+      } catch (err) {
+        throw instanceError(err, 'Não foi possível exportar as adições')
+      }
+    },
+    async pickAdditions() {
+      const res = await remote.dialog.showOpenDialog(remote.getCurrentWindow(), {
+        title: t('Escolha um pacote de adições (.oblyvium)'),
+        properties: ['openFile'],
+        filters: [{ name: 'Oblyvium', extensions: ['oblyvium'] }],
+      })
+      return res.canceled || res.filePaths.length === 0 ? null : (res.filePaths[0] as string)
+    },
+    describeAdditions(file) {
+      try {
+        const d = Adicoes.describe(file)
+        const target = distro?.getServerById(d.server.id)
+        return {
+          serverId: d.server.id,
+          serverName: target?.rawServer?.name ?? d.server.nome ?? d.server.id,
+          available: target != null && target.rawServer.mobile == null,
+          minecraft: d.server.minecraft ?? null,
+          mcMismatch: target != null && d.server.minecraft != null && target.rawServer.minecraftVersion !== d.server.minecraft,
+          counts: d.counts,
+        }
+      } catch (err) {
+        throw instanceError(err, 'Pacote inválido')
+      }
+    },
+    async importAdditions(file, h) {
+      const d = Adicoes.describe(file)
+      const s = server(d.server.id)
+      const serverId = s.rawServer.id
+      if (LaunchService.isBusy() || LaunchService.isRunning()) throw new UserError('Jogo aberto', 'Feche o jogo antes de importar as adições.')
+      const p = ProfileManager.getSelected(serverId)
+      try {
+        await Adicoes.importFile(gameDir(serverId, p.id), file, { onProgress: (x: any) => h.onProgress(x.percent ?? 0) })
+        return serverId as string
+      } catch (err) {
+        throw instanceError(err, 'Não foi possível importar as adições')
+      }
+    },
     async reloadInstances() {
       await loadInstances()
     },

@@ -51,6 +51,7 @@ function hasFiles(e: DragEvent) {
 function useMrpackDrop() {
   const [over, setOver] = useState(false)
   const importMrpack = useLauncher((s) => s.importMrpack)
+  const importAdditions = useLauncher((s) => s.importAdditions)
   const selectServer = useLauncher((s) => s.selectServer)
   const navigate = useNavigate()
   useEffect(() => {
@@ -76,9 +77,15 @@ function useMrpackDrop() {
       e.preventDefault()
       depth = 0
       setOver(false)
-      const files = Array.from(e.dataTransfer?.files ?? []).filter((f) => f.name.toLowerCase().endsWith('.mrpack'))
-      if (files.length === 0) {
-        toast.warning(t('Solte um arquivo .mrpack'), { description: t('Arquivos .mrpack do Modrinth viram um modpack seu.') })
+      const all = Array.from(e.dataTransfer?.files ?? [])
+      const additions = all.filter((f) => f.name.toLowerCase().endsWith('.oblyvium'))
+      for (const f of additions) {
+        const id = await importAdditions(backend().pathForFile(f))
+        if (id) navigate('/perfil?aba=conteudo')
+      }
+      const files = all.filter((f) => f.name.toLowerCase().endsWith('.mrpack'))
+      if (files.length === 0 && additions.length === 0) {
+        toast.warning(t('Solte um arquivo .mrpack ou .oblyvium'))
         return
       }
       for (const f of files) {
@@ -99,7 +106,7 @@ function useMrpackDrop() {
       window.removeEventListener('dragover', overFn)
       window.removeEventListener('drop', drop)
     }
-  }, [importMrpack, selectServer, navigate])
+  }, [importMrpack, importAdditions, selectServer, navigate])
   return over
 }
 
@@ -114,8 +121,7 @@ export function AppShell() {
         <div className="pointer-events-none absolute inset-0 z-50 grid place-items-center bg-overlay p-6">
           <div className="flex flex-col items-center gap-3 rounded-lg border-2 border-dashed border-primary bg-card/90 px-10 py-8 text-center">
             <FileUp className="size-8 text-primary-light" />
-            <span className="text-lg font-semibold">{t('Solte para importar o modpack')}</span>
-            <span className="text-sm text-muted-foreground">{t('Arquivos .mrpack do Modrinth viram um modpack seu.')}</span>
+            <span className="text-lg font-semibold">{t('Solte para importar')}</span>
           </div>
         </div>
       )}

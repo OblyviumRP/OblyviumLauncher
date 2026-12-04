@@ -456,13 +456,11 @@ export function InstancePage({ server }: { server: ServerInfo }) {
         <header className="relative flex flex-wrap items-end gap-4">
           <ServerIcon server={server} className="size-24 rounded-lg border-2 border-primary-line bg-card text-3xl" />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <span className="font-mono text-2xs uppercase tracking-wider text-muted-2">{t('Seu modpack')}</span>
             <h1 className="text-2xl font-bold">{server.name}</h1>
             <div className="flex flex-wrap gap-1.5">
               <Badge>{server.loader}</Badge>
               <Badge>Minecraft {server.mcVersion}</Badge>
               {s.loaderVersion && <Badge tone="primary">{server.loader} {s.loaderVersion}</Badge>}
-              <Badge tone="warning">{t('Não entra no Oblyvium')}</Badge>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
