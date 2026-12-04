@@ -20,13 +20,42 @@ export type ServerInfo = {
   packModCount: number
   /** Grupo do servidor (Vulkan ou OpenGL), como no launcher antigo. */
   group: 'Vulkan' | 'OpenGL'
+  kind: 'official' | 'instance'
 }
+
+export type LoaderId = 'vanilla' | 'fabric' | 'forge'
+
+export type InstanceSettings = {
+  mcVersion: string
+  loader: LoaderId
+  loaderVersion: string | null
+  ramMb: number | null
+  jvmArgs: string
+  javaPath: string | null
+  width: number | null
+  height: number | null
+  fullscreen: boolean
+  playTimeMs: number
+  lastPlayed: string | null
+  created: string
+  source: { name: string | null; version: string | null; projectId: string | null } | null
+}
+
+export type InstancePatch = Partial<Pick<InstanceSettings, 'mcVersion' | 'loader' | 'loaderVersion' | 'ramMb' | 'jvmArgs' | 'javaPath' | 'width' | 'height' | 'fullscreen'>> & { name?: string }
+
+export type WorldInfo = { folder: string; lastPlayed: number; iconUrl: string | null }
+
+export type FileEntry = { name: string; dir: boolean; size: number; modified: number }
+
+export type TaskHandlers = { onStatus: (text: string) => void; onProgress: (percent: number) => void }
 
 export type ProfileInfo = { id: string; name: string; icon: string; created: string | null; isDefault: boolean }
 
 export type AccountInfo = { id: string; name: string; kind: 'microsoft' | 'offline' | 'mojang' }
 
 export type ContentType = 'mod' | 'resourcepack' | 'shader'
+
+export type DiscoverType = ContentType | 'modpack'
 
 export type ContentFile = {
   fileName: string
@@ -111,7 +140,7 @@ export type ProjectDetails = {
   sourceUrl: string | null
   source: ContentSource
   pageUrl: string
-  type: ContentType
+  type: DiscoverType
   installed: boolean
   compatibleVersion: { id: string; number: string; date: string | null } | null
 }
@@ -121,6 +150,8 @@ export type LogLine = { t: string; level: 'INFO' | 'WARN' | 'ERROR' | 'DEBUG'; m
 export type CrashDraft = {
   serverId: string
   code: number
+  manual?: boolean
+  logHash?: string
   files: { name: string; content: string }[]
   system: { os: string; java: string; totalRamMb: number; maxRamMb: number; mods: string[]; gpus: { name: string; vendor: string; driver: string }[] }
   /** Quedas da conexão na partida ("[hh:mm:ss] motivo"); presente só quando o jogo não fechou com erro. */
@@ -220,6 +251,8 @@ export interface Backend {
   memoryWarning(serverId: string, profileId: string): Promise<{ freeMb: number; needMb: number } | null>
   vulkanProblem(serverId: string): Promise<true | null>
   sendCrashReport(draft: CrashDraft, description: string): Promise<void>
+  prepareLogReport(serverId: string, profileId: string): Promise<CrashDraft>
+  pathForFile(file: File): string
   verifyFiles(h: Pick<LaunchHandlers, 'onStatus' | 'onProgress' | 'onModsDisabled'>): Promise<boolean>
 
   // Conteúdo do perfil
@@ -235,10 +268,32 @@ export interface Backend {
   openGameFolder(serverId: string, profileId: string, sub?: string): void
 
   // Modrinth e CurseForge
-  categories(type: ContentType, source: ContentSource): Promise<string[]>
-  search(o: { query: string; type: ContentType; source: ContentSource; categories: string[]; sort: string; offset: number }): Promise<{ hits: SearchHit[]; total: number; pageSize: number }>
+  categories(type: DiscoverType, source: ContentSource): Promise<string[]>
+  search(o: { query: string; type: DiscoverType; source: ContentSource; categories: string[]; sort: string; offset: number }): Promise<{ hits: SearchHit[]; total: number; pageSize: number }>
   project(idOrSlug: string): Promise<ProjectDetails>
   install(projectId: string): Promise<void>
+
+  // Modpacks dos jogadores (não entram no Oblyvium)
+  reloadInstances(): Promise<void>
+  gameVersions(): Promise<{ id: string; type: string }[]>
+  supportedVersions(loader: LoaderId): Promise<string[] | null>
+  loaderVersions(loader: LoaderId, mcVersion: string): Promise<{ id: string; stable: boolean }[]>
+  createInstance(o: { name: string; mcVersion: string; loader: LoaderId; loaderVersion: string | null; iconPath: string | null }): Promise<string>
+  pickImage(): Promise<{ path: string; url: string } | null>
+  importMrpack(h: TaskHandlers, file?: string): Promise<string | null>
+  installModpack(projectId: string, h: TaskHandlers): Promise<string>
+  exportMrpack(id: string, versionId: string): Promise<string | null>
+  instanceSettings(id: string): InstanceSettings
+  updateInstance(id: string, patch: InstancePatch): Promise<void>
+  setInstanceIcon(id: string, file: string): Promise<void>
+  clearInstanceIcon(id: string): Promise<void>
+  duplicateInstance(id: string): Promise<string>
+  removeInstance(id: string): Promise<void>
+  worlds(id: string): Promise<WorldInfo[]>
+  removeWorld(id: string, folder: string): Promise<void>
+  listFiles(id: string, rel: string): Promise<FileEntry[]>
+  openInstancePath(id: string, rel: string): void
+  uploadContent(serverId: string, profileId: string, type: ContentType): Promise<number>
 
   // Configurações
   launcherSettings(): LauncherSettings

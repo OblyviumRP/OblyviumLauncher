@@ -15,9 +15,10 @@ export function PlayButton({ size = 'lg', className }: { size?: 'lg' | 'md'; cla
   const name = server?.name ?? t('o jogo')
 
   const pct = launch.progress != null ? `${Math.round(launch.progress)}%` : null
-  const label = state === 'preparing' ? (pct ?? t('Abrindo')) : state === 'running' ? t('Encerrar') : t('Jogar')
+  const label = state === 'preparing' ? t('Parar') : state === 'running' ? t('Encerrar') : t('Jogar')
   const onClick = async () => {
     if (state === 'idle' || state === 'crashed') return start()
+    if (state === 'preparing') return stop()
     if (state === 'running') {
       const ok = await confirm({ title: t('Encerrar o jogo?'), body: t('O Minecraft fecha na hora, sem salvar o que estiver aberto. Prefira sair pelo menu do jogo.'), confirm: t('Encerrar'), tone: 'danger' })
       if (ok) stop()
@@ -28,23 +29,23 @@ export function PlayButton({ size = 'lg', className }: { size?: 'lg' | 'md'; cla
     <motion.button
       type="button"
       onClick={onClick}
-      disabled={state === 'preparing' || !server}
-      whileHover={{ scale: state === 'preparing' ? 1 : 1.02 }}
+      disabled={!server}
+      whileHover={{ scale: 1.02 }}
       whileTap={{ scale: 0.97 }}
-      aria-label={state === 'preparing' ? t('Preparando {name}', { name }) + (pct ? `, ${pct}` : '') : `${label} ${name}`}
+      aria-label={state === 'preparing' ? t('Parar a abertura de {name}', { name }) + (pct ? `, ${pct}` : '') : `${label} ${name}`}
 
-      title={state === 'preparing' ? launch.status : undefined}
+      title={state === 'preparing' ? `${launch.status} · ${t('Clique para parar')}` : undefined}
       className={cn(
-        'relative isolate inline-flex cursor-pointer items-center justify-center gap-2.5 overflow-hidden rounded-md font-semibold uppercase tracking-[0.12em] text-white transition-colors disabled:cursor-progress',
+        'relative isolate inline-flex cursor-pointer items-center justify-center gap-2.5 overflow-hidden rounded-md font-semibold uppercase tracking-[0.12em] text-white transition-colors disabled:cursor-not-allowed',
         size === 'lg' ? 'h-12 min-w-44 px-7 text-base' : 'h-9 min-w-28 px-4 text-sm',
-        state === 'running' ? 'border border-danger-line bg-danger-soft text-danger-fg' : 'border border-primary/60 bg-primary-fill shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_22%,transparent),inset_0_-3px_0_color-mix(in_srgb,var(--background)_45%,transparent)] hover:bg-primary-hover',
+        state === 'running' || state === 'preparing' ? 'border border-danger-line bg-danger-soft text-danger-fg' : 'border border-primary/60 bg-primary-fill shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_22%,transparent),inset_0_-3px_0_color-mix(in_srgb,var(--background)_45%,transparent)] hover:bg-primary-hover',
         className,
       )}
     >
       {state === 'preparing' && (
         <motion.span
           aria-hidden
-          className="absolute inset-y-0 left-0 -z-10 bg-primary-hover"
+          className="absolute inset-y-0 left-0 -z-10 bg-danger-fg/25"
           initial={{ width: 0 }}
           animate={{ width: `${launch.progress ?? 100}%`, opacity: launch.progress == null ? [0.4, 0.8, 0.4] : 1 }}
           transition={launch.progress == null ? { opacity: { repeat: Infinity, duration: 1.4 } } : { ease: 'linear', duration: 0.4 }}

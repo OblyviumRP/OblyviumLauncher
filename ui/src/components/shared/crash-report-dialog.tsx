@@ -27,18 +27,20 @@ export function CrashReportDialog() {
 
   const leve = servers.find((x) => x.group === 'OpenGL' && x.id.toLowerCase().includes('leve'))
   const drops = crash?.drops ?? []
-  const suggestLeve = crash != null && drops.length === 0 && leve != null && !crash.serverId.toLowerCase().includes('leve')
+  const suggestLeve = crash != null && !crash.manual && drops.length === 0 && leve != null && !crash.serverId.toLowerCase().includes('leve')
 
   return (
     <DialogPrimitive.Root open={crash != null} onOpenChange={(open) => !open && !sending && close()}>
       {crash && (
         <DialogContent
           className="max-w-xl"
-          title={drops.length ? t('Você caiu do servidor') : t('O jogo fechou com erro')}
+          title={crash.manual ? t('Enviar relatório para a staff') : drops.length ? t('Você caiu do servidor') : t('O jogo fechou com erro')}
           description={
-            drops.length
-              ? t('A conexão caiu durante a partida. Quer enviar um relatório para a staff? Nada sai do seu computador sem você clicar em Enviar.')
-              : t('Quer enviar um relatório para a staff? Nada sai do seu computador sem você clicar em Enviar.')
+            crash.manual
+              ? t('Vai o log da última vez que o jogo abriu. Nada sai do seu computador sem você clicar em Enviar.')
+              : drops.length
+                ? t('A conexão caiu durante a partida. Quer enviar um relatório para a staff? Nada sai do seu computador sem você clicar em Enviar.')
+                : t('Quer enviar um relatório para a staff? Nada sai do seu computador sem você clicar em Enviar.')
           }
         >
           {drops.length > 0 && (
@@ -57,7 +59,7 @@ export function CrashReportDialog() {
             </div>
           )}
           <label className="flex flex-col gap-1.5 text-sm">
-            <span>{drops.length ? t('O que você estava fazendo quando caiu?') : t('O que você estava fazendo quando fechou?')}</span>
+            <span>{crash.manual ? t('O que aconteceu?') : drops.length ? t('O que você estava fazendo quando caiu?') : t('O que você estava fazendo quando fechou?')}</span>
             <textarea
               value={description}
               maxLength={2000}

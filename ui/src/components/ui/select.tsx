@@ -2,7 +2,17 @@ import { Select as SelectPrimitive } from 'radix-ui'
 import { Check, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export type SelectOption = { value: string; label: string; hint?: string }
+export type SelectOption = { value: string; label: string; hint?: string; group?: string }
+
+function groupsOf(options: SelectOption[]): [string | undefined, SelectOption[]][] {
+  const out: [string | undefined, SelectOption[]][] = []
+  for (const o of options) {
+    const last = out[out.length - 1]
+    if (last && last[0] === o.group) last[1].push(o)
+    else out.push([o.group, [o]])
+  }
+  return out
+}
 
 export function Select({
   value,
@@ -43,7 +53,10 @@ export function Select({
           className="z-50 max-h-72 min-w-(--radix-select-trigger-width) animate-[pop-in_var(--dur-base)_var(--ease-forja)] overflow-hidden rounded-lg border border-border-2 bg-popover p-1 shadow-popover"
         >
           <SelectPrimitive.Viewport>
-            {options.map((o) => (
+            {groupsOf(options).map(([group, items], gi) => (
+              <SelectPrimitive.Group key={group ?? gi}>
+                {group && <SelectPrimitive.Label className="px-2 pb-1 pt-2 font-mono text-2xs uppercase tracking-wider text-muted-2">{group}</SelectPrimitive.Label>}
+                {items.map((o) => (
               <SelectPrimitive.Item
                 key={o.value}
                 value={o.value}
@@ -55,6 +68,8 @@ export function Select({
                 <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>
                 {o.hint && <span className="ml-auto pl-4 font-mono text-2xs text-muted-2">{o.hint}</span>}
               </SelectPrimitive.Item>
+                ))}
+              </SelectPrimitive.Group>
             ))}
           </SelectPrimitive.Viewport>
         </SelectPrimitive.Content>

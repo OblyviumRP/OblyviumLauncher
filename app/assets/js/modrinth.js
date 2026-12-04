@@ -318,6 +318,18 @@ exports.search = async function({ query = '', type = 'mod', categories = [], sor
     }
 }
 
+exports.searchModpacks = async function({ query = '', categories = [], sort = 'relevance', offset = 0 }) {
+    const facets = [['project_type:modpack'], ['categories:fabric', 'categories:forge']]
+    for(const category of categories) {
+        facets.push([`categories:${category}`])
+    }
+    const index = sort === 'relevance' && !query ? 'downloads' : sort
+    const res = await getJson('search', {
+        searchParams: { query, facets: JSON.stringify(facets), index, limit: PAGE_SIZE, offset }
+    })
+    return { hits: res.hits, total: res.total_hits, offset: res.offset, pageSize: PAGE_SIZE }
+}
+
 exports.getProject = function(idOrSlug) {
     return getJson(`project/${encodeURIComponent(idOrSlug)}`)
 }

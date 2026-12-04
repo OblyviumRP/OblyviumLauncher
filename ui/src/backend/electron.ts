@@ -13,6 +13,7 @@ import {
   type CrashDraft,
   type FeedItem,
   type GameSettings,
+  type InstanceSettings,
   type LaunchHandlers,
   type LauncherSettings,
   type LibrarySkin,
@@ -63,10 +64,133 @@ const CrashReport = mod('crashreport')
 const News = mod('core/news')
 const Skins = mod('core/skins')
 const GameSettingsCore = mod('core/gamesettings')
+const Instancias = mod('instancias')
+const Mrpack = mod('mrpack')
+const Meta = mod('core/metamodrinth')
 const { getServerStatus } = req('helios-core/mojang')
 
 let distro: any = null
 let lastExit: any = null
+let instCache: any[] = []
+const INST_KEY = 'oblyvium.instancia'
+const REPORT_KEY = 'oblyvium.relatorios'
+const REPORT_COOLDOWN_MS = 10 * 60_000
+
+function reportState(): { last: number; hashes: string[] } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REPORT_KEY) ?? '{}')
+    return { last: Number(raw.last) || 0, hashes: Array.isArray(raw.hashes) ? raw.hashes : [] }
+  } catch {
+    return { last: 0, hashes: [] }
+  }
+}
+
+function saveReportState(s: { last: number; hashes: string[] }) {
+  try {
+    localStorage.setItem(REPORT_KEY, JSON.stringify({ last: s.last, hashes: s.hashes.slice(-50) }))
+  } catch {
+    return
+  }
+}
+let selectedInstance: string | null = (() => {
+  try {
+    return localStorage.getItem(INST_KEY)
+  } catch {
+    return null
+  }
+})()
+
+function isInst(id: string | null | undefined): id is string {
+  return Instancias.isId(id)
+}
+
+function dataDir(): string {
+  return ConfigManager.getDataDirectory()
+}
+
+async function loadInstances() {
+  instCache = await Instancias.list(dataDir()).catch(() => [])
+  if (selectedInstance && !instCache.some((i) => i.id === selectedInstance)) setSelectedInstance(null)
+}
+
+function setSelectedInstance(id: string | null) {
+  selectedInstance = id
+  try {
+    if (id) localStorage.setItem(INST_KEY, id)
+    else localStorage.removeItem(INST_KEY)
+  } catch {
+    return
+  }
+}
+
+function inst(id: string) {
+  const i = instCache.find((x) => x.id === id)
+  if (i == null) throw new UserError('Modpack não encontrado', 'Este modpack foi apagado.')
+  return i
+}
+
+const LOADER_LABEL: Record<string, string> = { vanilla: 'Vanilla', fabric: 'Fabric', forge: 'Forge' }
+
+function iconUrl(i: any): string | null {
+  const p = Instancias.iconPath(dataDir(), i)
+  return p ? pathToFileURL(p).href : null
+}
+
+function mapInstance(i: any): ServerInfo {
+  return {
+    id: i.id,
+    name: i.name,
+    description: '',
+    mcVersion: i.mcVersion,
+    version: i.loaderVersion ?? '',
+    loader: LOADER_LABEL[i.loader] ?? 'Vanilla',
+    icon: iconUrl(i),
+    background: null,
+    address: null,
+    main: false,
+    scene: sceneFor(i.id, false),
+    packModCount: 0,
+    group: 'OpenGL',
+    kind: 'instance',
+  }
+}
+
+function instTarget(i: any) {
+  return { gameVersion: i.mcVersion, loader: i.loader === 'vanilla' ? null : i.loader }
+}
+
+function mapInstanceSettings(i: any): InstanceSettings {
+  return {
+    mcVersion: i.mcVersion,
+    loader: i.loader,
+    loaderVersion: i.loaderVersion,
+    ramMb: i.ramMb,
+    jvmArgs: i.jvmArgs,
+    javaPath: i.javaPath,
+    width: i.width,
+    height: i.height,
+    fullscreen: i.fullscreen,
+    playTimeMs: i.playTimeMs,
+    lastPlayed: i.lastPlayed,
+    created: i.created,
+    source: i.source ? { name: i.source.name ?? null, version: i.source.version ?? null, projectId: i.source.projectId ?? null } : null,
+  }
+}
+
+const MRPACK_MESSAGES: Record<string, string> = {
+  NOT_MRPACK: 'O arquivo não é um modpack do Modrinth (.mrpack).',
+  BAD_PATH: 'O modpack tem um caminho de arquivo inválido e foi recusado.',
+  BAD_URL: 'O modpack pede arquivos de sites não permitidos e foi recusado.',
+  NOT_MODPACK: 'Esse projeto não é um modpack.',
+  ICON_FORMAT: 'Use uma imagem PNG, JPG, WEBP ou GIF.',
+  ICON_SIZE: 'A imagem precisa ter até 5 MB.',
+}
+
+function instanceError(err: any, title: string): UserError {
+  if (err?.code === 'UNSUPPORTED_LOADER') return new UserError(title, 'Modpacks de {loader} ainda não são suportados. Use Fabric, Forge ou vanilla.', { loader: err.data?.loader ?? '' })
+  if (err?.code && MRPACK_MESSAGES[err.code]) return new UserError(title, MRPACK_MESSAGES[err.code])
+  return asUserError(err, title)
+}
 
 const SCENES: SceneKey[] = ['arcane', 'ember', 'tide', 'grove', 'dusk', 'frost']
 function sceneFor(id: string, main: boolean): SceneKey {
@@ -103,6 +227,7 @@ function mapServer(s: any): ServerInfo {
     main: Boolean(raw.mainServer),
     scene: sceneFor(raw.id, Boolean(raw.mainServer)),
     packModCount: DistroSync.countPackMods(DistroSync.packModTree(s.modules, {})),
+    kind: 'official',
     // Mesmo critério do launcher antigo: o id do servidor diz se ele é Vulkan.
     group: raw.id.toLowerCase().includes('vulkan') ? 'Vulkan' : 'OpenGL',
   }
@@ -118,7 +243,10 @@ function sync(d: any) {
 /** Status do launcher (textos em português do en_US.toml) no idioma da interface. */
 function status(text: string) {
   const java = /^Baixando Java (\d+)$/.exec(text)
-  return java ? t('Baixando Java {n}', { n: java[1] }) : t(text)
+  if (java) return t('Baixando Java {n}', { n: java[1] })
+  const forge = /^Instalando o Forge \((\d+)\/(\d+)\)$/.exec(text)
+  if (forge) return t('Instalando o Forge ({n}/{total})', { n: forge[1], total: forge[2] })
+  return t(text)
 }
 
 function mapProfile(p: any): ProfileInfo {
@@ -130,6 +258,7 @@ function mapAccount(a: any): AccountInfo {
 }
 
 function gameDir(serverId: string, profileId: string) {
+  if (isInst(serverId)) return Instancias.gameDir(dataDir(), serverId)
   return ProfileManager.getGameDir(serverId, profileId)
 }
 
@@ -226,10 +355,18 @@ function getPackProjects(s: any, strict: boolean): Promise<Set<string>> {
 const pendingUpdates = new Map<string, any>()
 let installQueue: Promise<unknown> = Promise.resolve()
 
-function selectedTarget() {
+function selectedTarget(): { s: any; dir: string; target: any; blocklist: Set<string> } {
+  if (isInst(selectedInstance)) {
+    const i = inst(selectedInstance)
+    return { s: null, dir: Instancias.gameDir(dataDir(), i.id), target: instTarget(i), blocklist: new Set<string>() }
+  }
   const s = server(ConfigManager.getSelectedServer())
   const p = ProfileManager.getSelected(s.rawServer.id)
   return { s, dir: gameDir(s.rawServer.id, p.id), target: Modrinth.getServerTarget(s), blocklist: Modrinth.getBlocklist(s) }
+}
+
+function packFor(s: any, strict: boolean): Promise<Set<string>> {
+  return s == null ? Promise.resolve(new Set<string>()) : getPackProjects(s, strict)
 }
 
 async function bufToDataUrl(buf: Uint8Array) {
@@ -277,6 +414,7 @@ export function createElectronBackend(): Backend {
       }
       distro = await DistroAPI.getDistribution()
       sync(distro)
+      await loadInstances()
       if (ConfigManager.getLauncherMaximized()) ipcRenderer.send(WINDOW_OPCODE.MAXIMIZE)
       if (!isDev) ipcRenderer.send('autoUpdateAction', 'initAutoUpdater', ConfigManager.getAllowPrerelease())
       LaunchService.updateLauncherPresence()
@@ -289,24 +427,36 @@ export function createElectronBackend(): Backend {
     },
 
     servers() {
-      return (distro?.servers ?? []).filter((s: any) => s.rawServer.id !== 'SELECT' && s.rawServer.mobile == null).map(mapServer)
+      return [...(distro?.servers ?? []).filter((s: any) => s.rawServer.id !== 'SELECT' && s.rawServer.mobile == null).map(mapServer), ...instCache.map(mapInstance)]
     },
     selectedServerId() {
-      return ConfigManager.getSelectedServer() ?? null
+      return selectedInstance ?? ConfigManager.getSelectedServer() ?? null
     },
     selectServer(id) {
+      if (isInst(id)) {
+        inst(id)
+        setSelectedInstance(id)
+        return
+      }
       server(id)
+      setSelectedInstance(null)
       ConfigManager.setSelectedServer(id)
       ConfigManager.save()
       LaunchService.updateLauncherPresence()
     },
     profiles(serverId) {
+      if (isInst(serverId)) {
+        const i = inst(serverId)
+        return [{ id: ProfileManager.DEFAULT_ID, name: i.name, icon: 'espada', created: i.created, isDefault: true }]
+      }
       return ProfileManager.list(serverId).map(mapProfile)
     },
     selectedProfileId(serverId) {
+      if (isInst(serverId)) return ProfileManager.DEFAULT_ID
       return ProfileManager.getSelected(serverId).id
     },
     selectProfile(serverId, profileId) {
+      if (isInst(serverId)) return
       if (LaunchService.isBusy() || LaunchService.isRunning()) throw new UserError('Jogo aberto', 'Troque de perfil depois de fechar o jogo.')
       ProfileManager.select(serverId, profileId)
     },
@@ -402,6 +552,22 @@ export function createElectronBackend(): Backend {
     },
 
     async launch(h: LaunchHandlers) {
+      if (isInst(selectedInstance)) {
+        const id = selectedInstance
+        try {
+          return await LaunchService.launchInstance(id, {
+            ...h,
+            onStatus: (text: string) => h.onStatus(status(text)),
+            onExit: async (r: any) => {
+              lastExit = r
+              await loadInstances()
+              h.onExit({ code: r.code, started: r.started, crashReport: r.crashReport, stoppedByPlayer: r.stoppedByPlayer })
+            },
+          })
+        } catch (err) {
+          throw asUserError(err, 'Não foi possível abrir o jogo')
+        }
+      }
       try {
         return await LaunchService.launch({
           ...h,
@@ -424,8 +590,7 @@ export function createElectronBackend(): Backend {
     },
     async prepareCrashReport() {
       const e = lastExit
-      if (e == null || e.code == null) return null
-      // Código 0 é o jogo fechado normalmente: só vira relatório se a conexão caiu durante a partida.
+      if (e == null || e.code == null || e.instance) return null
       const drops: string[] = e.code === 0 ? await CrashReport.sessionDrops(e.gameDir, e.startedAt) : []
       if (e.code === 0 && drops.length === 0) return null
       let maxRam: string | null = null
@@ -475,7 +640,7 @@ export function createElectronBackend(): Backend {
     },
     async memoryWarning(serverId: string, profileId: string) {
       try {
-        const maxRam = CrashReport.ramMb(ConfigManager.getMaxRAM(configKey(serverId, profileId)))
+        const maxRam = isInst(serverId) ? (inst(serverId).ramMb ?? Math.round((ConfigManager.getGlobalMaxRAM() ?? 4) * 1024)) : CrashReport.ramMb(ConfigManager.getMaxRAM(configKey(serverId, profileId)))
         return await Memory.memoryWarning(w.process.getSystemMemoryInfo(), maxRam)
       } catch {
         return null
@@ -492,6 +657,39 @@ export function createElectronBackend(): Backend {
       } catch (err) {
         throw new UserError('Relatório não enviado', err instanceof Error ? err.message : String(err))
       }
+      if (draft.logHash) {
+        const s = reportState()
+        saveReportState({ last: Date.now(), hashes: [...s.hashes, draft.logHash] })
+      }
+    },
+    async prepareLogReport(serverId: string, profileId: string) {
+      const dir = gameDir(serverId, profileId)
+      const logFile = path.join(dir, 'logs', 'latest.log')
+      let st: any
+      try {
+        st = await fs.stat(logFile)
+      } catch {
+        throw new UserError('Sem log para enviar', 'Abra o jogo uma vez com este modpack para gerar o log.')
+      }
+      const hash = nodeRequire('crypto').createHash('sha1').update(await fs.readFile(logFile)).digest('hex')
+      const s = reportState()
+      if (s.hashes.includes(hash)) throw new UserError('Log já enviado', 'Este log já foi enviado para a staff. Abra o jogo de novo para gerar um log novo.')
+      const wait = s.last + REPORT_COOLDOWN_MS - Date.now()
+      if (wait > 0) throw new UserError('Aguarde para enviar de novo', 'Você enviou um relatório há pouco. Tente de novo em {min} min.', { min: Math.ceil(wait / 60_000) })
+      const gpuDevices = await ipcRenderer.invoke(SHELL_OPCODE.GPU_INFO).catch(() => [])
+      const acc = ConfigManager.getSelectedAccount()
+      let maxRam: string | null = null
+      try {
+        maxRam = ConfigManager.getMaxRAM(configKey(serverId, profileId))
+      } catch {
+        maxRam = null
+      }
+      const { files, system } = await CrashReport.collect({ gameDir: dir, crashReport: null, startedAt: st.mtimeMs - 3 * 3_600_000, maxRam, secrets: [acc?.accessToken], gpuDevices })
+      const code = lastExit?.serverId === serverId && typeof lastExit.code === 'number' ? lastExit.code : 0
+      return { serverId, code, files, system, manual: true, logHash: hash } as CrashDraft
+    },
+    pathForFile(file: File) {
+      return nodeRequire('electron').webUtils.getPathForFile(file) as string
     },
     async verifyFiles(h) {
       try {
@@ -503,11 +701,10 @@ export function createElectronBackend(): Backend {
 
     async listContent(serverId, profileId, type) {
       const dir = gameDir(serverId, profileId)
-      const s = server(serverId)
       const files = await ContentManager.describe(dir, type)
       let updates = new Map<string, any>()
       const recognised = files.filter((f: any) => f.project != null && !CurseForge.isId(f.project.id))
-      const target = Modrinth.getServerTarget(s)
+      const target = isInst(serverId) ? instTarget(inst(serverId)) : Modrinth.getServerTarget(server(serverId))
       if (recognised.length > 0 && !(type === 'mod' && target.loader == null)) {
         try {
           updates = await Modrinth.checkUpdates(
@@ -567,6 +764,7 @@ export function createElectronBackend(): Backend {
       fs.ensureDir(dir).then(() => shell.openPath(dir))
     },
     packMods(serverId, profileId): PackMod[] {
+      if (isInst(serverId)) return []
       return DistroSync.getPackMods(server(serverId), configKey(serverId, profileId))
     },
     setPackModEnabled(serverId, profileId, p, enabled) {
@@ -608,9 +806,35 @@ export function createElectronBackend(): Backend {
       }
     },
     async search(o) {
+      if (o.type === 'modpack') {
+        try {
+          const res = await Modrinth.searchModpacks(o)
+          return {
+            total: res.total,
+            pageSize: res.pageSize,
+            hits: res.hits.map(
+              (h: any): SearchHit => ({
+                id: h.project_id,
+                slug: h.slug,
+                title: h.title,
+                author: h.author,
+                description: h.description,
+                iconUrl: h.icon_url || null,
+                downloads: h.downloads,
+                follows: h.follows,
+                updated: h.date_modified ?? null,
+                categories: (h.categories ?? []).filter((c: string) => !['fabric', 'forge', 'neoforge', 'quilt'].includes(c)),
+                installed: instCache.some((i) => i.source?.projectId === h.project_id),
+              }),
+            ),
+          }
+        } catch (err) {
+          throw asUserError(err, 'Busca indisponível')
+        }
+      }
       const { s, dir, target, blocklist } = selectedTarget()
       try {
-        const [pack, installed] = await Promise.all([getPackProjects(s, false), ContentManager.installedProjects(dir).catch(() => new Set())])
+        const [pack, installed] = await Promise.all([packFor(s, false), ContentManager.installedProjects(dir).catch(() => new Set())])
         if (o.source === 'curseforge') {
           const cf = await CurseForge.search(o, target, blocklist, pack)
           return {
@@ -695,6 +919,30 @@ export function createElectronBackend(): Backend {
       }
       try {
         const p = await Modrinth.getProject(idOrSlug)
+        if (p.project_type === 'modpack') {
+          const ver = await Mrpack.modpackVersion(p.id).catch(() => null)
+          const details: ProjectDetails = {
+            id: p.id,
+            slug: p.slug,
+            title: p.title,
+            description: p.description,
+            bodyHtml: RichText.render(p.body ?? ''),
+            iconUrl: p.icon_url || null,
+            downloads: p.downloads,
+            follows: p.followers,
+            updated: p.updated ?? null,
+            categories: (p.categories ?? []).filter((c: string) => !['fabric', 'forge', 'neoforge', 'quilt'].includes(c)),
+            gallery: (p.gallery ?? []).filter((g: any) => /^https:/.test(g.url)).map((g: any) => ({ url: g.url, title: g.title ?? null })),
+            license: p.license?.name ?? p.license?.id ?? null,
+            sourceUrl: p.source_url ?? null,
+            source: 'modrinth',
+            pageUrl: `https://modrinth.com/modpack/${p.slug}`,
+            type: 'modpack',
+            installed: instCache.some((i) => i.source?.projectId === p.id),
+            compatibleVersion: ver ? { id: ver.id, number: `${ver.version_number} · ${ver.game_versions?.[0] ?? ''} · ${(ver.loaders ?? []).join(', ')}`, date: ver.date_published ?? null } : null,
+          }
+          return details
+        }
         const type: ContentType = p.project_type === 'shader' ? 'shader' : p.project_type === 'resourcepack' ? 'resourcepack' : 'mod'
         const [installed, ver] = await Promise.all([
           ContentManager.installedProjects(dir).catch(() => new Set()),
@@ -728,7 +976,7 @@ export function createElectronBackend(): Backend {
     async install(projectId) {
       const { s, dir, target, blocklist } = selectedTarget()
       const run = installQueue.then(async () => {
-        const [pack, installed] = await Promise.all([getPackProjects(s, true), ContentManager.installedProjects(dir)])
+        const [pack, installed] = await Promise.all([packFor(s, true), ContentManager.installedProjects(dir)])
         await (CurseForge.isId(projectId) ? CurseForge : Modrinth).install(projectId, target, dir, installed, blocklist, pack)
       })
       installQueue = run.catch(() => {})
@@ -737,6 +985,200 @@ export function createElectronBackend(): Backend {
       } catch (err) {
         throw asUserError(err, 'Não foi possível instalar')
       }
+    },
+
+    async reloadInstances() {
+      await loadInstances()
+    },
+    async gameVersions() {
+      try {
+        return (await Meta.gameVersions()).map((v: any) => ({ id: v.id, type: v.type }))
+      } catch (err) {
+        throw instanceError(err, 'Versões indisponíveis')
+      }
+    },
+    async supportedVersions(loader) {
+      try {
+        const s = await Meta.supportedGameVersions(loader)
+        return s ? [...s] as string[] : null
+      } catch (err) {
+        throw instanceError(err, 'Versões indisponíveis')
+      }
+    },
+    async loaderVersions(loader, mcVersion) {
+      try {
+        return (await Meta.loaderVersions(loader, mcVersion)).map((l: any) => ({ id: l.id, stable: l.stable }))
+      } catch (err) {
+        throw instanceError(err, 'Versões indisponíveis')
+      }
+    },
+    async createInstance(o) {
+      try {
+        const loaderVersion = o.loader === 'vanilla' ? null : (o.loaderVersion ?? (await Meta.defaultLoaderVersion(o.loader, o.mcVersion)))
+        const i = await Instancias.create(dataDir(), { name: o.name, mcVersion: o.mcVersion, loader: o.loader, loaderVersion })
+        if (o.iconPath) await Instancias.setIcon(dataDir(), i.id, o.iconPath).catch(() => undefined)
+        await loadInstances()
+        return i.id as string
+      } catch (err) {
+        throw instanceError(err, 'Não foi possível criar o modpack')
+      }
+    },
+    async pickImage() {
+      const res = await remote.dialog.showOpenDialog(remote.getCurrentWindow(), {
+        title: t('Escolha uma imagem para o modpack'),
+        properties: ['openFile'],
+        filters: [{ name: t('Imagem'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+      })
+      if (res.canceled || res.filePaths.length === 0) return null
+      const file = res.filePaths[0]
+      const st = await fs.stat(file)
+      if (st.size > 5 * 1024 * 1024) throw new UserError('Imagem grande demais', 'A imagem precisa ter até 5 MB.')
+      return { path: file, url: pathToFileURL(file).href }
+    },
+    async importMrpack(h, file) {
+      let chosen = file ?? null
+      if (chosen == null) {
+        const res = await remote.dialog.showOpenDialog(remote.getCurrentWindow(), {
+          title: t('Escolha um modpack (.mrpack)'),
+          properties: ['openFile'],
+          filters: [{ name: 'Modrinth', extensions: ['mrpack'] }],
+        })
+        if (res.canceled || res.filePaths.length === 0) return null
+        chosen = res.filePaths[0]
+      }
+      try {
+        const i = await Mrpack.importFile(dataDir(), chosen, { onStatus: (s: string) => h.onStatus(t(s)), onProgress: (p: any) => h.onProgress(p.percent ?? 0) })
+        await loadInstances()
+        return i.id as string
+      } catch (err) {
+        throw instanceError(err, 'Não foi possível importar o modpack')
+      }
+    },
+    async installModpack(projectId, h) {
+      try {
+        const i = await Mrpack.installFromModrinth(dataDir(), projectId, { onStatus: (s: string) => h.onStatus(s.startsWith('Baixando ') && !s.startsWith('Baixando os') ? s : t(s)), onProgress: (p: any) => h.onProgress(p.percent ?? 0) })
+        await loadInstances()
+        return i.id as string
+      } catch (err) {
+        throw instanceError(err, 'Não foi possível instalar o modpack')
+      }
+    },
+    async exportMrpack(id, versionId) {
+      const i = inst(id)
+      const res = await remote.dialog.showSaveDialog(remote.getCurrentWindow(), {
+        title: t('Exportar modpack'),
+        defaultPath: `${i.name.replace(/[<>:"/\\|?*]/g, '')}-${versionId}.mrpack`,
+        filters: [{ name: 'Modrinth', extensions: ['mrpack'] }],
+      })
+      if (res.canceled || !res.filePath) return null
+      try {
+        await Mrpack.exportFile(dataDir(), id, res.filePath, { versionId })
+        return res.filePath as string
+      } catch (err) {
+        throw instanceError(err, 'Não foi possível exportar o modpack')
+      }
+    },
+    instanceSettings(id) {
+      return mapInstanceSettings(inst(id))
+    },
+    async updateInstance(id, patch) {
+      if ((patch.mcVersion !== undefined || patch.loader !== undefined || patch.loaderVersion !== undefined) && selectedInstance === id && (LaunchService.isBusy() || LaunchService.isRunning())) {
+        throw new UserError('Jogo aberto', 'Feche o jogo antes de trocar a versão.')
+      }
+      try {
+        await Instancias.update(dataDir(), id, patch)
+        await loadInstances()
+      } catch (err) {
+        throw instanceError(err, 'Não foi possível salvar')
+      }
+    },
+    async setInstanceIcon(id, file) {
+      try {
+        await Instancias.setIcon(dataDir(), id, file)
+        await loadInstances()
+      } catch (err) {
+        throw instanceError(err, 'Não foi possível trocar a imagem')
+      }
+    },
+    async clearInstanceIcon(id) {
+      await Instancias.clearIcon(dataDir(), id)
+      await loadInstances()
+    },
+    async duplicateInstance(id) {
+      try {
+        const copy = await Instancias.duplicate(dataDir(), id)
+        await loadInstances()
+        return copy.id as string
+      } catch (err) {
+        throw instanceError(err, 'Não foi possível duplicar')
+      }
+    },
+    async removeInstance(id) {
+      if (selectedInstance === id && (LaunchService.isBusy() || LaunchService.isRunning())) throw new UserError('Jogo aberto', 'Feche o jogo antes de excluir o modpack.')
+      const dir = Instancias.dir(dataDir(), id)
+      const res = await ipcRenderer.invoke(SHELL_OPCODE.TRASH_ITEM, dir)
+      if (!res.result) await fs.remove(dir)
+      if (selectedInstance === id) setSelectedInstance(null)
+      await loadInstances()
+    },
+    async worlds(id) {
+      const dir = path.join(Instancias.gameDir(dataDir(), id), 'saves')
+      try {
+        const names: string[] = await fs.readdir(dir)
+        const out = []
+        for (const n of names) {
+          const p = path.join(dir, n)
+          const st = await fs.stat(p)
+          if (!st.isDirectory()) continue
+          const icon = path.join(p, 'icon.png')
+          out.push({ folder: n, lastPlayed: st.mtimeMs, iconUrl: (await fs.pathExists(icon)) ? `${pathToFileURL(icon).href}?v=${st.mtimeMs}` : null })
+        }
+        return out.sort((a, b) => b.lastPlayed - a.lastPlayed)
+      } catch {
+        return []
+      }
+    },
+    async removeWorld(id, folder) {
+      if (path.basename(folder) !== folder) return
+      const p = path.join(Instancias.gameDir(dataDir(), id), 'saves', folder)
+      const res = await ipcRenderer.invoke(SHELL_OPCODE.TRASH_ITEM, p)
+      if (!res.result) throw new UserError('Não foi possível excluir o mundo', 'Feche o jogo e tente de novo.')
+    },
+    async listFiles(id, rel) {
+      const root = Instancias.gameDir(dataDir(), id)
+      const dir = path.resolve(root, ...rel.split('/').filter(Boolean))
+      if (dir !== path.resolve(root) && !dir.startsWith(path.resolve(root) + path.sep)) return []
+      try {
+        const names: string[] = await fs.readdir(dir)
+        const out = await Promise.all(
+          names.map(async (n) => {
+            const st = await fs.stat(path.join(dir, n))
+            return { name: n, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, modified: st.mtimeMs }
+          }),
+        )
+        return out.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name))
+      } catch {
+        return []
+      }
+    },
+    openInstancePath(id, rel) {
+      const root = Instancias.gameDir(dataDir(), id)
+      const p = path.resolve(root, ...rel.split('/').filter(Boolean))
+      if (p !== path.resolve(root) && !p.startsWith(path.resolve(root) + path.sep)) return
+      fs.ensureDir(root).then(() => shell.openPath(p))
+    },
+    async uploadContent(serverId, profileId, type) {
+      const ext = type === 'mod' ? ['jar'] : ['zip']
+      const res = await remote.dialog.showOpenDialog(remote.getCurrentWindow(), {
+        title: t('Escolha os arquivos'),
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: type === 'mod' ? 'Mods' : type === 'shader' ? 'Shaders' : 'Resource packs', extensions: ext }],
+      })
+      if (res.canceled || res.filePaths.length === 0) return 0
+      const dest = ContentManager.folder(gameDir(serverId, profileId), type)
+      await fs.ensureDir(dest)
+      for (const f of res.filePaths) await fs.copy(f, path.join(dest, path.basename(f)), { overwrite: true })
+      return res.filePaths.length
     },
 
     launcherSettings(): LauncherSettings {

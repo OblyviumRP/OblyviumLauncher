@@ -7,6 +7,7 @@ import {
   type ContentFile,
   type ContentType,
   type GameSettings,
+  type InstanceSettings,
   type LaunchHandlers,
   type LauncherSettings,
   type LibrarySkin,
@@ -36,6 +37,7 @@ const servers: ServerInfo[] = [
     scene: 'arcane',
     packModCount: 6,
     group: 'OpenGL',
+    kind: 'official',
   },
   {
     id: 'oblyvium-rp-vulkan',
@@ -51,6 +53,7 @@ const servers: ServerInfo[] = [
     scene: 'tide',
     packModCount: 7,
     group: 'Vulkan',
+    kind: 'official',
   },
   {
     id: 'oblyvium-eventos',
@@ -66,6 +69,7 @@ const servers: ServerInfo[] = [
     scene: 'ember',
     packModCount: 2,
     group: 'OpenGL',
+    kind: 'official',
   },
 ]
 
@@ -79,6 +83,19 @@ const profiles: Record<string, ProfileInfo[]> = {
 }
 const selectedProfile: Record<string, string> = { 'oblyvium-rp': 'padrao', 'oblyvium-eventos': 'padrao', 'oblyvium-rp-vulkan': 'padrao' }
 let selectedServer = 'oblyvium-rp'
+
+const instSettings: Record<string, InstanceSettings> = {}
+
+function addMockInstance(name: string, mcVersion: string, loader: InstanceSettings['loader'], loaderVersion: string | null, icon: string | null = null) {
+  const id = `inst-${uid()}`
+  servers.push({ id, name, description: '', mcVersion, version: loaderVersion ?? '', loader: loader === 'vanilla' ? 'Vanilla' : loader === 'fabric' ? 'Fabric' : 'Forge', icon, background: null, address: null, main: false, scene: 'grove', packModCount: 0, group: 'OpenGL', kind: 'instance' })
+  profiles[id] = [{ id: 'padrao', name, icon: 'espada', created: null, isDefault: true }]
+  selectedProfile[id] = 'padrao'
+  instSettings[id] = { mcVersion, loader, loaderVersion, ramMb: null, jvmArgs: '', javaPath: null, width: null, height: null, fullscreen: false, playTimeMs: 0, lastPlayed: null, created: new Date().toISOString(), source: null }
+  return id
+}
+addMockInstance('PvP', '1.21.1', 'fabric', '0.16.9')
+addMockInstance('Skyblock', '1.20.1', 'forge', '47.4.29')
 
 let accounts: AccountInfo[] = []
 let selectedAccount: string | null = null
@@ -456,6 +473,57 @@ export function createMockBackend(): Backend {
       maximizedListeners.push(cb)
     },
     showFile() {},
+    reloadInstances: async () => undefined,
+    async prepareLogReport(serverId) {
+      return { serverId, code: 0, files: [{ name: 'latest.log', content: '[12:00:00] [main/INFO]: exemplo' }], system: { os: 'Windows 11', java: '25', totalRamMb: 16384, maxRamMb: 4096, mods: [], gpus: [] }, manual: true, logHash: 'x' }
+    },
+    pathForFile: () => '',
+    gameVersions: async () => [
+      { id: '26.3', type: 'release' },
+      { id: '26.4-rc-1', type: 'snapshot' },
+      { id: '1.21.1', type: 'release' },
+      { id: '1.20.1', type: 'release' },
+      { id: '1.12.2', type: 'release' },
+    ],
+    supportedVersions: async (loader) => (loader === 'vanilla' ? null : loader === 'forge' ? ['1.21.1', '1.20.1', '1.12.2'] : ['26.3', '26.4-rc-1', '1.21.1', '1.20.1']),
+    loaderVersions: async (loader) => (loader === 'fabric' ? [{ id: '0.20.1', stable: true }, { id: '0.20.0', stable: false }] : loader === 'forge' ? [{ id: '47.4.29', stable: false }] : []),
+    async createInstance(o) {
+      await wait(300)
+      return addMockInstance(o.name, o.mcVersion, o.loader, o.loaderVersion, o.iconPath)
+    },
+    pickImage: async () => null,
+    importMrpack: async () => null,
+    async installModpack(_projectId, h) {
+      h.onStatus('Baixando os arquivos do modpack')
+      for (let p = 0; p <= 100; p += 20) {
+        h.onProgress(p)
+        await wait(150)
+      }
+      return addMockInstance('Fabulously Optimized', '26.2', 'fabric', '0.20.1')
+    },
+    exportMrpack: async () => null,
+    instanceSettings: (id) => instSettings[id],
+    async updateInstance(id, patch) {
+      const s = servers.find((x) => x.id === id)
+      if (s && patch.name) s.name = patch.name
+      instSettings[id] = { ...instSettings[id], ...patch }
+    },
+    setInstanceIcon: async () => undefined,
+    clearInstanceIcon: async () => undefined,
+    async duplicateInstance(id) {
+      const s = servers.find((x) => x.id === id)!
+      const st = instSettings[id]
+      return addMockInstance(`${s.name} (cópia)`, st.mcVersion, st.loader, st.loaderVersion)
+    },
+    async removeInstance(id) {
+      const i = servers.findIndex((x) => x.id === id)
+      if (i >= 0) servers.splice(i, 1)
+    },
+    worlds: async () => [{ folder: 'Novo mundo', lastPlayed: Date.now() - 3600_000, iconUrl: null }],
+    removeWorld: async () => undefined,
+    listFiles: async (_id, rel) => (rel ? [{ name: 'exemplo.txt', dir: false, size: 1200, modified: Date.now() }] : [{ name: 'config', dir: true, size: 0, modified: Date.now() }, { name: 'mods', dir: true, size: 0, modified: Date.now() }, { name: 'options.txt', dir: false, size: 5300, modified: Date.now() }]),
+    openInstancePath() {},
+    uploadContent: async () => 0,
     windowMinimize() {},
     windowClose() {},
   }

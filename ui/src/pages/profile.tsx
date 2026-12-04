@@ -1,4 +1,4 @@
-import { ArrowLeft, Copy, FolderOpen, Image, Package, Pencil, Plus, RefreshCw, Search, Trash2, Wrench } from 'lucide-react'
+import { ArrowLeft, Copy, FolderOpen, Image, Package, Pencil, Plus, RefreshCw, Search, Send, Trash2, Upload, Wrench } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { useState } from 'react'
@@ -20,12 +20,13 @@ import { t, tn } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
 import { cn } from '@/lib/utils'
 import { isBusy, useLauncher, useProfile, useServer } from '@/store/launcher'
+import { InstancePage } from './instance'
 
 // O launcher é exclusivo do Oblyvium: não cria perfis nem instala modpacks. O jogador
 // pode adicionar mods, resource packs e shaders do Modrinth ao perfil (o que a staff
 // bloquear é desligado antes de abrir o jogo) e ligar ou desligar os mods opcionais do servidor.
 
-const kinds: { id: ContentType; label: string }[] = [
+export const kinds: { id: ContentType; label: string }[] = [
   { id: 'mod', label: 'Mods' },
   { id: 'resourcepack', label: 'Resource packs' },
   { id: 'shader', label: 'Shaders' },
@@ -41,7 +42,7 @@ function ContentIcon({ file }: { file: ContentFile }) {
   )
 }
 
-function ContentTable({ serverId, profileId, type, loaderless }: { serverId: string; profileId: string; type: ContentType; loaderless: boolean }) {
+export function ContentTable({ serverId, profileId, type, loaderless, instance = false }: { serverId: string; profileId: string; type: ContentType; loaderless: boolean; instance?: boolean }) {
   const rev = useLauncher((s) => s.contentRev)
   const showError = useLauncher((s) => s.showError)
   const confirm = useLauncher((s) => s.confirm)
@@ -76,8 +77,18 @@ function ContentTable({ serverId, profileId, type, loaderless }: { serverId: str
     if (ok) run(f.fileName, () => backend().removeContent(serverId, profileId, type, f.fileName), t('{name} removido', { name: f.title }))
   }
 
+  const upload = () =>
+    run('upload', async () => {
+      const n = await backend().uploadContent(serverId, profileId, type)
+      if (n > 0) toast.success(tn(n, '{n} arquivo adicionado', '{n} arquivos adicionados'))
+    })
+
   if (type === 'mod' && loaderless) {
-    return (
+    return instance ? (
+      <EmptyState icon={<Package />} title={t('Modpack sem loader')}>
+        {t('Este modpack é vanilla, então não aceita mods. Troque para Fabric ou Forge nas configurações, ou use resource packs e shaders.')}
+      </EmptyState>
+    ) : (
       <EmptyState icon={<Package />} title={t('Servidor sem mods')}>
         {t('Este servidor roda Minecraft sem loader, então não aceita mods. Resource packs e shaders continuam disponíveis.')}
       </EmptyState>
@@ -101,6 +112,11 @@ function ContentTable({ serverId, profileId, type, loaderless }: { serverId: str
             <FolderOpen />
           </Button>
         </Tooltip>
+        {instance && (
+          <Button variant="secondary" onClick={upload} disabled={working != null || locked}>
+            <Upload /> {t('Enviar arquivos')}
+          </Button>
+        )}
         {updates.length > 0 && (
           <Button variant="secondary" onClick={updateAll} disabled={working != null || locked} className="border-warning-line text-warning-fg">
             <RefreshCw className={cn(working === '*' && 'animate-spin')} /> {t('Atualizar tudo ({n})', { n: updates.length })}
@@ -189,12 +205,12 @@ function ContentTable({ serverId, profileId, type, loaderless }: { serverId: str
         ) : (
           shown.length === 0 && (
             <p className="px-4 py-8 text-center text-sm text-muted-foreground">
-              {items.length === 0 ? t('Nada instalado neste perfil ainda. Procure no Modrinth ou no CurseForge pelo botão de adicionar.') : t('Nada encontrado.')}
+              {items.length === 0 ? (instance ? t('Nada instalado neste modpack ainda. Procure no Modrinth ou no CurseForge pelo botão de adicionar, ou envie arquivos seus.') : t('Nada instalado neste perfil ainda. Procure no Modrinth ou no CurseForge pelo botão de adicionar.')) : t('Nada encontrado.')}
             </p>
           )
         )}
       </Card>
-      {type === 'mod' && <p className="text-xs text-muted-foreground">{t('Mods que a staff bloquear são desativados sozinhos antes de abrir o jogo.')}</p>}
+      {type === 'mod' && !instance && <p className="text-xs text-muted-foreground">{t('Mods que a staff bloquear são desativados sozinhos antes de abrir o jogo.')}</p>}
     </div>
   )
 }
@@ -256,7 +272,7 @@ function PackMods({ serverId, profileId }: { serverId: string; profileId: string
   )
 }
 
-function Screenshots({ serverId, profileId }: { serverId: string; profileId: string }) {
+export function Screenshots({ serverId, profileId }: { serverId: string; profileId: string }) {
   const { data, loading } = useAsync(() => backend().screenshots(serverId, profileId), [serverId, profileId])
   const [open, setOpen] = useState<{ name: string; url: string } | null>(null)
   if (!loading && (data ?? []).length === 0) {
@@ -300,7 +316,14 @@ function Screenshots({ serverId, profileId }: { serverId: string; profileId: str
   )
 }
 
-function Logs({ serverId, profileId }: { serverId: string; profileId: string }) {
+export function Logs({ serverId, profileId, report = false }: { serverId: string; profileId: string; report?: boolean }) {
+  const reportLog = useLauncher((s) => s.reportLog)
+  const [reporting, setReporting] = useState(false)
+  const sendReport = async () => {
+    setReporting(true)
+    await reportLog(serverId, profileId)
+    setReporting(false)
+  }
   const { data, loading, reload } = useAsync(() => backend().latestLog(serverId, profileId), [serverId, profileId])
   return (
     <div className="flex flex-col gap-3">
@@ -323,6 +346,11 @@ function Logs({ serverId, profileId }: { serverId: string; profileId: string }) 
         <Button variant="secondary" onClick={() => backend().openGameFolder(serverId, profileId, 'logs')}>
           <FolderOpen /> {t('Abrir pasta')}
         </Button>
+        {report && (
+          <Button onClick={sendReport} disabled={!data || reporting}>
+            <Send /> {t('Enviar relatório')}
+          </Button>
+        )}
       </div>
       <pre className="max-h-[60vh] overflow-auto rounded-lg border border-border bg-sidebar p-4 font-mono text-xs leading-relaxed text-muted-foreground">
         {data
@@ -487,6 +515,7 @@ export function ProfilePage() {
   const [kind, setKind] = useState<ContentType>((params.get('tipo') as ContentType) ?? 'mod')
 
   if (!server || !profile) return <Navigate to="/" replace />
+  if (server.kind === 'instance') return <InstancePage key={server.id} server={server} />
   const hasPack = server.packModCount > 0
   const tab = params.get('aba') ?? 'conteudo'
   const loaderless = server.loader === 'Vanilla'
@@ -561,7 +590,7 @@ export function ProfilePage() {
             <Screenshots serverId={server.id} profileId={profile.id} />
           </TabsContent>
           <TabsContent value="logs" className="pt-4">
-            <Logs serverId={server.id} profileId={profile.id} />
+            <Logs serverId={server.id} profileId={profile.id} report />
           </TabsContent>
           <TabsContent value="config" className="pt-4">
             <div className="grid items-start gap-3 lg:grid-cols-2">

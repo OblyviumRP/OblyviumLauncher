@@ -1,3 +1,4 @@
+import { Square } from 'lucide-react'
 import { Link } from 'react-router'
 import { backend } from '@/backend'
 import { t } from '@/i18n'
@@ -28,6 +29,15 @@ export function TitleBar() {
   const server = useLauncher((s) => s.servers.find((x) => x.id === s.launch.serverId))
   const b = backend()
   const maximized = useLauncher((s) => s.windowMaximized)
+  const stop = useLauncher((s) => s.stopGame)
+  const confirm = useLauncher((s) => s.confirm)
+  const onStop = async () => {
+    if (launch.state === 'running') {
+      const ok = await confirm({ title: t('Encerrar o jogo?'), body: t('O Minecraft fecha na hora, sem salvar o que estiver aberto. Prefira sair pelo menu do jogo.'), confirm: t('Encerrar'), tone: 'danger' })
+      if (!ok) return
+    }
+    stop()
+  }
 
   return (
     <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-sidebar pl-3 [-webkit-app-region:drag]">
@@ -50,6 +60,17 @@ export function TitleBar() {
               {launch.state === 'crashed' && t('{name} fechou com erro', { name: server.name })}
             </span>
           </Link>
+        )}
+        {(launch.state === 'preparing' || launch.state === 'running') && server && (
+          <button
+            type="button"
+            onClick={onStop}
+            aria-label={launch.state === 'preparing' ? t('Parar a abertura de {name}', { name: server.name }) : t('Encerrar o jogo')}
+            title={launch.state === 'preparing' ? t('Parar') : t('Encerrar')}
+            className="mr-1 grid size-7 cursor-pointer place-items-center rounded-sm border border-danger-line bg-danger-soft text-danger-fg hover:bg-danger-line/40"
+          >
+            <Square className="size-3 fill-current" />
+          </button>
         )}
         <NotificationCenter />
       </div>
