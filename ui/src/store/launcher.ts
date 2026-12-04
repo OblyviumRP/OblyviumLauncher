@@ -73,6 +73,9 @@ type State = {
   refreshServers: () => void
   refreshProfiles: () => void
   refreshAccounts: () => void
+  refreshInstances: () => Promise<void>
+  installModpack: (projectId: string, title: string) => Promise<string | null>
+  importMrpack: () => Promise<string | null>
   selectServer: (id: string) => void
   selectProfile: (id: string) => void
   selectAccount: (id: string) => Promise<void>
@@ -110,6 +113,7 @@ function toLogLine(stream: 'stdout' | 'stderr', line: string): LogLine {
 }
 
 let feedTimer: number | null = null
+let cancelPending = false
 let pendingLogs: LogLine[] = []
 let logFlush: number | null = null
 
@@ -219,6 +223,46 @@ export const useLauncher = create<State>()(
         const b = backend()
         set({ accounts: b.accounts(), accountId: b.selectedAccountId() })
       },
+      refreshInstances: async () => {
+        await backend().reloadInstances()
+        get().refreshServers()
+      },
+      installModpack: async (projectId, title) => {
+        const taskId = get().addTask({ title, detail: t('Preparando'), progress: null, kind: 'content' })
+        try {
+          const id = await backend().installModpack(projectId, {
+            onStatus: (text) => get().patchTask(taskId, { detail: text }),
+            onProgress: (percent) => get().patchTask(taskId, { progress: percent }),
+          })
+          get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Modpack criado'), finishedAt: Date.now() })
+          get().refreshServers()
+          toast.success(t('{title} instalado', { title }), { description: t('O modpack apareceu na barra lateral.') })
+          return id
+        } catch (err) {
+          get().patchTask(taskId, { status: 'error', detail: err instanceof UserError ? err.message : t('Falhou'), finishedAt: Date.now() })
+          get().showError(err, 'Não foi possível instalar o modpack')
+          return null
+        }
+      },
+      importMrpack: async () => {
+        let taskId: string | null = null
+        try {
+          const id = await backend().importMrpack({
+            onStatus: (text) => {
+              if (taskId == null) taskId = get().addTask({ title: t('Importando modpack'), detail: text, progress: null, kind: 'content' })
+              else get().patchTask(taskId, { detail: text })
+            },
+            onProgress: (percent) => taskId && get().patchTask(taskId, { progress: percent }),
+          })
+          if (taskId) get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Modpack criado'), finishedAt: Date.now() })
+          if (id) get().refreshServers()
+          return id
+        } catch (err) {
+          if (taskId) get().patchTask(taskId, { status: 'error', detail: err instanceof UserError ? err.message : t('Falhou'), finishedAt: Date.now() })
+          get().showError(err, 'Não foi possível importar o modpack')
+          return null
+        }
+      },
 
       selectServer: (id) => {
         if (id === get().serverId) return
@@ -317,8 +361,13 @@ export const useLauncher = create<State>()(
           })
           if (!go) return
         }
+        cancelPending = false
         set((st) => ({ launch: { ...st.launch, state: 'preparing', status: t('Procurando atualização do launcher…'), progress: null } }))
         const check = await backend().checkForUpdateNow()
+        if (cancelPending) {
+          set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
+          return
+        }
         if (check === 'update') {
           set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
           return askUpdate()
@@ -369,7 +418,8 @@ export const useLauncher = create<State>()(
               toast.success(t('{name} aberto', { name: serv?.name ?? 'Minecraft' }))
             },
             onExit: ({ code, started: wasStarted, crashReport, stoppedByPlayer }) => {
-              const crashed = code !== 0 && code != null
+              const crashed = code !== 0 && code != null && !stoppedByPlayer
+              if (serv?.kind === 'instance') get().refreshServers()
               set((st) => ({
                 launch: { ...st.launch, state: crashed ? 'crashed' : 'idle', status: '', progress: null, code, crashReport },
                 logs: [...st.logs, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: `Processo encerrado com código ${code ?? '?'}` }],
@@ -395,6 +445,7 @@ export const useLauncher = create<State>()(
           })
           if (!ok) {
             get().patchTask(taskId, { status: 'error', detail: t('Cancelado'), finishedAt: Date.now() })
+            get().refreshServers()
             set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
           } else if (!started && get().launch.state === 'preparing') {
             set((st) => ({ launch: { ...st.launch, status: t('Abrindo o jogo…'), progress: null } }))
@@ -405,7 +456,10 @@ export const useLauncher = create<State>()(
           get().showError(err, 'Não foi possível abrir o jogo')
         }
       },
-      stopGame: () => backend().stop(),
+      stopGame: () => {
+        if (get().launch.state === 'preparing') cancelPending = true
+        backend().stop()
+      },
 
       verifyFiles: async () => {
         if (isBusy(get().launch.state)) return

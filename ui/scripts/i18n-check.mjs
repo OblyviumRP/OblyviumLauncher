@@ -20,7 +20,7 @@ const patterns = [
   new RegExp(String.raw`\bt\(\s*${STR}`, 'g'),
   new RegExp(String.raw`\btn\([^,]+,\s*${STR}\s*,\s*${STR}`, 'g'),
   new RegExp(String.raw`new UserError\(\s*${STR}\s*,\s*${STR}`, 'g'),
-  new RegExp(String.raw`(?:asUserError|showError)\([^,]+,\s*${STR}`, 'g'),
+  new RegExp(String.raw`(?:asUserError|showError|instanceError)\([^,]+,\s*${STR}`, 'g'),
   new RegExp(String.raw`\b(?:label|hint):\s*${STR}`, 'g'),
   new RegExp(String.raw`^\s+[A-Z_]+:\s*${STR},?$`, 'gm'),
   new RegExp(String.raw`message:\s*${STR}`, 'g'),
@@ -38,6 +38,9 @@ const external = [
   'Erro Durante o Download de Arquivos', 'Entre em uma conta antes de jogar.', 'Não foi possível verificar atualizações.',
   'Espada', 'Escudo', 'Machado', 'Arco', 'Picareta', 'Livro', 'Poção', 'Coroa', 'Padrão',
   'Aviso', 'Concluído', 'Atenção', 'Erro', 'Mod', 'Resource pack', 'Shader',
+  'Carregando a versão do Minecraft', 'Conferindo os arquivos do jogo', 'Instalando o Forge ({n}/{total})',
+  'Baixando os arquivos do modpack', 'Copiando as configurações do modpack',
+  'Modpacks de {loader} ainda não são suportados. Use Fabric, Forge ou vanilla.',
 ]
 
 const keys = new Set(external)

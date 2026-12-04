@@ -10,9 +10,9 @@ import { categoryLabel, t } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
 import { formatCount, formatDate } from '@/lib/utils'
 import { useLauncher, useProfile, useServer } from '@/store/launcher'
-import { InstallButton, ProjectIcon } from './discover'
+import { InstallButton, ModpackInstallButton, ProjectIcon } from './discover'
 
-const typeLabel = { mod: 'Mod', resourcepack: 'Resource pack', shader: 'Shader' } as const // traduzidos ao mostrar
+const typeLabel = { mod: 'Mod', resourcepack: 'Resource pack', shader: 'Shader', modpack: 'Modpack' } as const
 
 export function ProjectPage() {
   const { id = '' } = useParams()
@@ -101,7 +101,9 @@ export function ProjectPage() {
           <aside className="flex min-w-64 flex-1 flex-col gap-3 lg:sticky lg:top-5">
             <Card className="flex flex-col gap-3 p-4">
               <h2 className="text-sm font-semibold">{t('Instalar')}</h2>
-              {server && profile && (
+              {p.type === 'modpack' ? (
+                <p className="text-xs text-muted-foreground">{t('Cria um modpack seu com este conteúdo. Ele entra em qualquer servidor, menos no Oblyvium.')}</p>
+              ) : server && profile && (
                 <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                   {t('No perfil')}
                   <span className="inline-flex items-center gap-1 font-medium text-foreground">
@@ -117,7 +119,7 @@ export function ProjectPage() {
                     {t('Versão {v}', { v: p.compatibleVersion.number })}
                     {p.compatibleVersion.date ? ` · ${formatDate(p.compatibleVersion.date)}` : ''}
                   </span>
-                  <InstallButton id={p.id} title={p.title} installed={p.installed} />
+                  {p.type === 'modpack' ? <ModpackInstallButton id={p.id} title={p.title} installed={p.installed} /> : <InstallButton id={p.id} title={p.title} installed={p.installed} />}
                 </>
               ) : (
                 <p className="text-sm text-warning-fg">{loading ? t('Conferindo versões…') : t('Sem versão compatível com Minecraft {mc}.', { mc: server?.mcVersion ?? '' })}</p>

@@ -1,8 +1,8 @@
 import { Check, ChevronLeft, ChevronRight, Download, Loader2, Package, Search } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
-import { backend, type ContentSource, type ContentType, type SearchHit } from '@/backend'
+import { Link, useNavigate, useSearchParams } from 'react-router'
+import { backend, type ContentSource, type DiscoverType, type SearchHit } from '@/backend'
 import { EmptyState, Page, PageHeader } from '@/components/shared/page'
 import { ProfileIcon, profileLabel } from '@/components/shared/profile-icon'
 
@@ -17,10 +17,11 @@ import { useAsync } from '@/lib/use-async'
 import { cn, formatCount, formatDate } from '@/lib/utils'
 import { useLauncher, useProfile, useServer } from '@/store/launcher'
 
-const types: { id: ContentType; label: string }[] = [
+const types: { id: DiscoverType; label: string }[] = [
   { id: 'mod', label: 'Mods' },
   { id: 'resourcepack', label: 'Resource packs' },
   { id: 'shader', label: 'Shaders' },
+  { id: 'modpack', label: 'Modpacks' },
 ]
 
 const sources: { id: ContentSource; label: string }[] = [
@@ -43,6 +44,33 @@ export function ProjectIcon({ url, className }: { url: string | null; className?
     <span className={cn('grid shrink-0 place-items-center rounded-md bg-surface-2 text-muted-2', className)} aria-hidden>
       <Package className="size-1/2" />
     </span>
+  )
+}
+
+export function ModpackInstallButton({ id, title, installed, size }: { id: string; title: string; installed: boolean; size?: 'sm' }) {
+  const [busy, setBusy] = useState(false)
+  const installModpack = useLauncher((s) => s.installModpack)
+  const selectServer = useLauncher((s) => s.selectServer)
+  const navigate = useNavigate()
+  const run = async () => {
+    setBusy(true)
+    const newId = await installModpack(id, title)
+    setBusy(false)
+    if (newId) {
+      selectServer(newId)
+      navigate('/perfil')
+    }
+  }
+  if (busy)
+    return (
+      <Button variant="soft" size={size} disabled>
+        <Loader2 className="animate-spin" /> {t('Instalando')}
+      </Button>
+    )
+  return (
+    <Button size={size} variant={installed ? 'secondary' : 'default'} onClick={run}>
+      <Download /> {installed ? t('Instalar de novo') : t('Criar modpack')}
+    </Button>
   )
 }
 
@@ -86,8 +114,9 @@ export function DiscoverPage() {
   const profiles = useLauncher((s) => s.profiles)
   const selectServer = useLauncher((s) => s.selectServer)
   const [params, setParams] = useSearchParams()
-  const type = ((params.get('tipo') as ContentType) || 'mod') as ContentType
-  const source: ContentSource = params.get('fonte') === 'curseforge' ? 'curseforge' : 'modrinth'
+  const type = ((params.get('tipo') as DiscoverType) || 'mod') as DiscoverType
+  const modpacks = type === 'modpack'
+  const source: ContentSource = !modpacks && params.get('fonte') === 'curseforge' ? 'curseforge' : 'modrinth'
   const sourceLabel = sources.find((s) => s.id === source)!.label
   const [q, setQ] = useState('')
   const [sort, setSort] = useState('relevance')
@@ -102,7 +131,7 @@ export function DiscoverPage() {
 
   const categories = useAsync(() => backend().categories(type, source), [type, source])
   const results = useAsync(
-    () => (type === 'mod' && loaderless ? Promise.resolve({ hits: [] as SearchHit[], total: 0, pageSize: 20 }) : backend().search({ query, type, source, categories: cats, sort, offset })),
+    () => (type === 'mod' && loaderless && !modpacks ? Promise.resolve({ hits: [] as SearchHit[], total: 0, pageSize: 20 }) : backend().search({ query, type, source, categories: cats, sort, offset })),
     [type, source, query, sort, cats.join(','), offset, server?.id, profile?.id, rev],
   )
   const data = results.data
@@ -114,18 +143,23 @@ export function DiscoverPage() {
       <PageHeader
         title={t('Descobrir')}
         description={
-          server && profile ? (
-            // A busca e a instalação valem para o modpack oficial escolhido aqui (o mesmo do Início).
+          modpacks ? (
+            <span>{t('Modpacks do Modrinth. Instalar cria um modpack seu, que entra em qualquer servidor, menos no Oblyvium.')}</span>
+          ) : server && profile ? (
             <span className="flex flex-wrap items-center gap-2">
-              {t('Do {source}, só o que é compatível com o modpack oficial. Instalar em', { source: sourceLabel })}
+              {t('Do {source}, só o que é compatível com o modpack escolhido. Instalar em', { source: sourceLabel })}
               <Select
-                aria-label={t('Modpack oficial')}
+                aria-label={t('Modpack')}
                 value={server.id}
                 onValueChange={selectServer}
                 className="h-8 min-w-56 text-foreground"
-                options={servers.map((s) => ({ value: s.id, label: `${s.name} · ${s.loader === 'Vanilla' ? 'Vanilla' : s.loader} ${s.mcVersion}` }))}
+                options={[...servers.filter((s) => s.kind === 'official'), ...servers.filter((s) => s.kind === 'instance')].map((s) => ({
+                  value: s.id,
+                  label: `${s.name} · ${s.loader === 'Vanilla' ? 'Vanilla' : s.loader} ${s.mcVersion}`,
+                  group: s.kind === 'official' ? t('Oficiais') : t('Seus modpacks'),
+                }))}
               />
-              {profiles.length > 1 && (
+              {server.kind === 'official' && profiles.length > 1 && (
                 <span className="inline-flex items-center gap-1 font-medium text-foreground">
                   <ProfileIcon name={profile.icon} className="size-3.5 text-primary-light" />
                   {profileLabel(profile)}
@@ -136,6 +170,7 @@ export function DiscoverPage() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+          {!modpacks && (
           <Tabs
             value={source}
             onValueChange={(v) => {
@@ -152,6 +187,7 @@ export function DiscoverPage() {
               ))}
             </TabsList>
           </Tabs>
+          )}
           <Tabs
             value={type}
             onValueChange={(v) => {
@@ -212,7 +248,7 @@ export function DiscoverPage() {
             {results.loading ? t('Buscando…') : data ? tn(data.total, '{n} resultado', '{n} resultados') : ''}
           </span>
           {type === 'mod' && loaderless ? (
-            <EmptyState icon={<Package />} title={t('Servidor sem mods')}>
+            <EmptyState icon={<Package />} title={server?.kind === 'instance' ? t('Modpack sem loader') : t('Servidor sem mods')}>
               {t('{name} roda Minecraft sem loader. Procure resource packs ou shaders.', { name: server?.name ?? '' })}
             </EmptyState>
           ) : results.error ? (
@@ -272,7 +308,7 @@ export function DiscoverPage() {
                     </div>
                   </div>
                   <div className="shrink-0">
-                    <InstallButton id={r.id} title={r.title} installed={r.installed} />
+                    {modpacks ? <ModpackInstallButton id={r.id} title={r.title} installed={r.installed} /> : <InstallButton id={r.id} title={r.title} installed={r.installed} />}
                   </div>
                 </motion.article>
               ))}

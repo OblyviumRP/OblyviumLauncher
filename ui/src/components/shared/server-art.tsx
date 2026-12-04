@@ -25,7 +25,7 @@ export function artNotice() {
 export function ServerIcon({ server, className }: { server: ServerInfo; className?: string }) {
   const [failed, setFailed] = useState(false)
   if (server.icon && !failed) {
-    return <img src={server.icon} alt="" draggable={false} onError={() => setFailed(true)} className={cn('shrink-0 rounded-md object-cover [image-rendering:pixelated]', className)} />
+    return <img src={server.icon} alt="" draggable={false} onError={() => setFailed(true)} className={cn('shrink-0 rounded-md object-cover', server.kind !== 'instance' && '[image-rendering:pixelated]', className)} />
   }
   return <InstanceIcon scene={server.scene} name={server.name} className={className} />
 }
