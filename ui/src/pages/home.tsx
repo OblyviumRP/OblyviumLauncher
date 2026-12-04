@@ -77,7 +77,6 @@ function InstanceSheet({ server }: { server: ServerInfo }) {
         <Fact label={t('Última vez')}>{s.lastPlayed ? formatDate(s.lastPlayed) : t('nunca')}</Fact>
         {s.source?.name && <Fact label={t('Origem')}>{s.source.name}</Fact>}
       </dl>
-      <p className="mt-2 border-t border-border pt-2 text-2xs text-muted-foreground">{t('Entra em qualquer servidor, menos no Oblyvium.')}</p>
     </motion.aside>
   )
 }
@@ -229,7 +228,6 @@ export function HomePage() {
               transition={{ duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }}
               className="flex min-w-0 max-w-[560px] flex-1 flex-col gap-3"
             >
-              <span className="font-mono text-2xs uppercase tracking-[0.2em] text-primary-light">{server.kind === 'instance' ? t('Seu modpack') : server.main ? t('Servidor oficial') : t('Servidor')}</span>
               <h1 className="font-display text-5xl font-bold leading-[1.05] text-foreground [text-shadow:0_2px_18px_var(--background)]">{server.name}</h1>
               {/* Ornamento da forja: filete com losango. */}
               <span className="flex items-center gap-2" aria-hidden>
