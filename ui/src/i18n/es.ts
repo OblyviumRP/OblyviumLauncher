@@ -403,7 +403,6 @@ export const es: Record<string, string> = {
   "Nada encontrado": "No se encontró nada",
   "Nada encontrado.": "No se encontró nada.",
   "No perfil": "En el perfil",
-  "No perfil {name}. Dependências entram junto.": "En el perfil {name}. Las dependencias se instalan también.",
   "Novos": "Nuevos",
   "Não dá para instalar: ele precisa de {title}, que é proibido pela staff.": "No se puede instalar: necesita {title}, que el staff prohibió.",
   "Não foi possível alterar o item": "No se pudo cambiar el elemento",

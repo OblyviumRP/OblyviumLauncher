@@ -1,4 +1,3 @@
-import { toast } from 'sonner'
 import { create } from 'zustand'
 import { backend, UserError } from '@/backend'
 import { t } from '@/i18n'
@@ -24,7 +23,6 @@ export async function installProject(projectId: string, title: string) {
     useInstalls.setState((s) => ({ done: { ...s.done, [k]: true } }))
     store.patchTask(taskId, { status: 'done', progress: 100, detail: t('Instalado no perfil {name}', { name: profile?.name ?? '' }), finishedAt: Date.now() })
     store.bumpContent()
-    toast.success(t('{title} instalado', { title }), { description: t('No perfil {name}. Dependências entram junto.', { name: profile?.name ?? '' }) })
   } catch (err) {
     store.patchTask(taskId, { status: 'error', detail: err instanceof UserError ? err.message : t('Falhou'), finishedAt: Date.now() })
 
