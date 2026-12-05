@@ -10,6 +10,10 @@ const CHAVES = [
     'MCowBQYDK2VwAyEAAM3cikwPnorZmBSPZJgucGPI3hutH7zpg2fmw5SSmHM=',
     'MCowBQYDK2VwAyEAKdewBz5AHOuwJ9ImHCOlCQ5xgV8IXAr0JgLCObKQ5AA='
 ]
+const CHAVES_REDE = [
+    'MCowBQYDK2VwAyEADRvqKApqa6Bs050Je1rm3Pdfm7AQnWG3Q9nAo5avaEY='
+]
+const SHA1 = /^[0-9a-f]{40}$/
 const SIMULTANEOS = 12
 const HASH = /^[0-9a-f]{64}$/
 
@@ -17,9 +21,9 @@ function sha256(buffer){
     return crypto.createHash('sha256').update(buffer).digest('hex')
 }
 
-function assinaturaConfere(dados, assinatura){
+function assinaturaConfere(dados, assinatura, chaves = CHAVES){
     const bruta = Buffer.from(assinatura.trim(), 'base64')
-    return CHAVES.some(chave => {
+    return chaves.some(chave => {
         try {
             const publica = crypto.createPublicKey({ key: Buffer.from(chave, 'base64'), format: 'der', type: 'spki' })
             return crypto.verify(null, dados, publica, bruta)
@@ -127,4 +131,58 @@ async function sincronizar(gameDir, h, signal){
     return true
 }
 
-module.exports = { sincronizar, assinaturaConfere, lerManifesto }
+function lerRede(texto){
+    const linhas = texto.split('\n').map(l => l.trim()).filter(l => l !== '')
+    if(linhas[0] !== 'oblyvium-rede 1'){
+        throw new Error('lista do pack da rede inválida')
+    }
+    let pack = null
+    const cobre = []
+    for(const linha of linhas.slice(1)){
+        const partes = linha.split(' ')
+        if(partes[0] === 'pack' && partes.length === 3 && HASH.test(partes[1])){
+            pack = { sha256: partes[1], tamanho: Number(partes[2]) }
+        } else if(partes[0] === 'cobre' && partes.length === 2 && SHA1.test(partes[1])){
+            cobre.push(partes[1])
+        } else {
+            throw new Error('linha inválida na lista do pack da rede: ' + linha)
+        }
+    }
+    if(pack == null){
+        throw new Error('lista do pack da rede sem pack')
+    }
+    return { pack, cobre }
+}
+
+async function sincronizarRede(gameDir, h, signal){
+    const pasta = path.join(gameDir, 'oblyvium', 'conteudo', 'rede')
+    let rede
+    try {
+        const lista = await baixar(BASE + 'rede/atual.txt', signal)
+        const assinatura = (await baixar(BASE + 'rede/atual.txt.sig', signal)).toString('utf8')
+        if(!assinaturaConfere(lista, assinatura, CHAVES_REDE)){
+            logger.warn('Pack da rede: assinatura inválida; o jogo abre com o que já está na instância.')
+            return false
+        }
+        rede = lerRede(lista.toString('utf8'))
+    } catch(err) {
+        logger.warn('Pack da rede: lista indisponível, o jogo abre com o que já está na instância.', err.message)
+        return false
+    }
+    const principal = path.join(pasta, 'principal.zip')
+    const atual = await fs.pathExists(principal) ? sha256(await fs.readFile(principal)) : null
+    if(atual !== rede.pack.sha256){
+        h.onStatus('Baixando as texturas do Oblyvium')
+        const dados = await baixar(BASE + 'rede/' + rede.pack.sha256 + '.zip', signal)
+        if(sha256(dados) !== rede.pack.sha256){
+            throw new Error('pack da rede chegou diferente')
+        }
+        await fs.outputFile(principal + '.tmp', dados)
+        await fs.move(principal + '.tmp', principal, { overwrite: true })
+    }
+    await fs.outputFile(path.join(pasta, 'cobre.txt'), rede.cobre.join('\n') + '\n')
+    logger.info('Pack da rede ' + rede.pack.sha256 + (atual === rede.pack.sha256 ? ' já estava na instância.' : ' baixado.'))
+    return true
+}
+
+module.exports = { sincronizar, sincronizarRede, assinaturaConfere, lerManifesto, lerRede }
