@@ -398,4 +398,50 @@ async function writeSeen(launcherDir, ms = Date.now()){
     }
 }
 
-module.exports = { collect, send, dropsFromLog, dropFile, sessionDrops, networkCheck, networkFile, tcpConnect,redactor, eventosWindows, textoEventos, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }
+const UPDATE_PENDING_FILE = 'atualizacao-pendente.json'
+const UPDATE_LOG_FILE = 'atualizacao.log'
+const UPDATE_REOPEN_MS = 5 * 60 * 1000
+
+async function pendingUpdateFailure(launcherDir, current = version, now = Date.now()){
+    let marker
+    try {
+        marker = JSON.parse(await fs.readFile(path.join(launcherDir, UPDATE_PENDING_FILE), 'utf8'))
+    } catch {
+        return null
+    }
+    if(marker == null || typeof marker.em !== 'number') return null
+    if(current === marker.para && now - marker.em < UPDATE_REOPEN_MS){
+        await clearUpdateFailure(launcherDir)
+        return null
+    }
+    return { de: String(marker.de ?? '?'), para: String(marker.para ?? '?'), em: marker.em, atual: current }
+}
+
+async function clearUpdateFailure(launcherDir){
+    await fs.remove(path.join(launcherDir, UPDATE_PENDING_FILE)).catch(() => undefined)
+}
+
+async function updateFailureReport(launcherDir, failure, { secrets = [], gpuDevices = [] } = {}){
+    const redact = redactor(secrets)
+    const motivo = failure.atual === failure.para
+        ? `A versão ${failure.para} foi instalada, mas o launcher só abriu de novo ${Math.round((Date.now() - failure.em) / 60000)} min depois do clique.`
+        : `O launcher continua na ${failure.atual}; a ${failure.para} não foi instalada.`
+    const files = [{ name: 'atualizacao.txt', content: `Description: Falha na atualização do launcher\nDe ${failure.de} para ${failure.para}, clique em ${new Date(failure.em).toISOString()}. ${motivo}\n` }]
+    for(const name of [UPDATE_LOG_FILE + '.1', UPDATE_LOG_FILE]){
+        const text = await readIfNewer(path.join(launcherDir, name), null)
+        if(text != null) files.push({ name, content: tailLines(redact(text)) })
+    }
+    return {
+        files,
+        system: {
+            os: `${os.version()} ${os.release()} (${os.arch()})`.slice(0, 160),
+            java: 'desconhecido',
+            totalRamMb: Math.round(os.totalmem() / 1048576),
+            maxRamMb: 0,
+            mods: [],
+            gpus: gpusFrom(gpuDevices)
+        }
+    }
+}
+
+module.exports = { pendingUpdateFailure, clearUpdateFailure, updateFailureReport, collect, send, dropsFromLog, dropFile, sessionDrops, networkCheck, networkFile, tcpConnect,redactor, eventosWindows, textoEventos, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }

@@ -27,16 +27,19 @@ export function CrashReportDialog() {
 
   const leve = servers.find((x) => x.group === 'OpenGL' && x.id.toLowerCase().includes('leve'))
   const drops = crash?.drops ?? []
-  const suggestLeve = crash != null && !crash.manual && drops.length === 0 && leve != null && !crash.serverId.toLowerCase().includes('leve')
+  const update = crash?.update
+  const suggestLeve = crash != null && !crash.manual && update == null && drops.length === 0 && leve != null && !crash.serverId.toLowerCase().includes('leve')
 
   return (
     <DialogPrimitive.Root open={crash != null} onOpenChange={(open) => !open && !sending && close()}>
       {crash && (
         <DialogContent
           className="max-w-xl"
-          title={crash.manual ? t('Enviar relatório para a staff') : drops.length ? t('Você caiu do servidor') : t('O jogo fechou com erro')}
+          title={update ? t('A atualização do launcher falhou') : crash.manual ? t('Enviar relatório para a staff') : drops.length ? t('Você caiu do servidor') : t('O jogo fechou com erro')}
           description={
-            crash.manual
+            update
+              ? t('A atualização da {from} para a {to} não terminou direito. Quer enviar o log da atualização para a staff? Nada sai do seu computador sem você clicar em Enviar.', { from: update.from, to: update.to })
+              : crash.manual
               ? t('Vai o log da última vez que o jogo abriu. Nada sai do seu computador sem você clicar em Enviar.')
               : drops.length
                 ? t('A conexão caiu durante a partida. Quer enviar um relatório para a staff? Nada sai do seu computador sem você clicar em Enviar.')
@@ -59,7 +62,7 @@ export function CrashReportDialog() {
             </div>
           )}
           <label className="flex flex-col gap-1.5 text-sm">
-            <span>{crash.manual ? t('O que aconteceu?') : drops.length ? t('O que você estava fazendo quando caiu?') : t('O que você estava fazendo quando fechou?')}</span>
+            <span>{update ? t('O que aconteceu depois que você clicou em atualizar?') : crash.manual ? t('O que aconteceu?') : drops.length ? t('O que você estava fazendo quando caiu?') : t('O que você estava fazendo quando fechou?')}</span>
             <textarea
               value={description}
               maxLength={2000}
@@ -95,7 +98,7 @@ export function CrashReportDialog() {
                   gpus: crash.system.gpus.length ? crash.system.gpus.map((g) => `${g.name} (driver ${g.driver || '?'})`).join(', ') : t('não identificada'),
                 })}
               </li>
-              <li>{t('Modpack {pack}, {n} mods, código de saída {code}, versão do launcher e seu nick', { pack: crash.serverId, n: crash.system.mods.length, code: crash.code })}</li>
+              <li>{update ? t('Versão do launcher e seu nick') : t('Modpack {pack}, {n} mods, código de saída {code}, versão do launcher e seu nick', { pack: crash.serverId, n: crash.system.mods.length, code: crash.code })}</li>
             </ul>
           </div>
           <div className="flex justify-end gap-2">

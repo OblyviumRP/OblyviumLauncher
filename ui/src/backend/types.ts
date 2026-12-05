@@ -162,6 +162,7 @@ export type CrashDraft = {
   system: { os: string; java: string; totalRamMb: number; maxRamMb: number; mods: string[]; gpus: { name: string; vendor: string; driver: string }[] }
   /** Quedas da conexão na partida ("[hh:mm:ss] motivo"); presente só quando o jogo não fechou com erro. */
   drops?: string[]
+  update?: { from: string; to: string }
 }
 
 export type LaunchProgress = { phase: 'verify' | 'download' | 'java'; percent: number }

@@ -230,3 +230,28 @@ test('tcpConnect mede uma conexão real e relata a recusada', async () => {
     const refused = await CrashReport.tcpConnect('127.0.0.1', port)
     assert.deepStrictEqual(refused, { ok: false, error: 'ECONNREFUSED' })
 })
+
+test('atualização que reabriu logo some; a que não reabriu vira relatório', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'upd-'))
+    try {
+        const marker = path.join(dir, 'atualizacao-pendente.json')
+        await fs.writeJson(marker, { de: '5.0.0', para: '5.1.0', em: 1000 })
+        assert.strictEqual(await CrashReport.pendingUpdateFailure(dir, '5.1.0', 1000 + 60000), null)
+        assert.strictEqual(await fs.pathExists(marker), false)
+
+        await fs.writeJson(marker, { de: '5.0.0', para: '5.1.0', em: 1000 })
+        assert.deepStrictEqual(await CrashReport.pendingUpdateFailure(dir, '5.0.0', 2000), { de: '5.0.0', para: '5.1.0', em: 1000, atual: '5.0.0' })
+        const late = await CrashReport.pendingUpdateFailure(dir, '5.1.0', 1000 + 3600000)
+        assert.strictEqual(late.atual, '5.1.0')
+
+        await fs.outputFile(path.join(dir, 'atualizacao.log'), '[x] [INFO] Jogador clicou em atualizar\n')
+        const r = await CrashReport.updateFailureReport(dir, late)
+        assert.deepStrictEqual(r.files.map(f => f.name), ['atualizacao.txt', 'atualizacao.log'])
+        assert.match(r.files[0].content, /^Description: Falha na atualização do launcher\n/)
+
+        await CrashReport.clearUpdateFailure(dir)
+        assert.strictEqual(await CrashReport.pendingUpdateFailure(dir, '5.1.0', 1000), null)
+    } finally {
+        await fs.remove(dir)
+    }
+})
