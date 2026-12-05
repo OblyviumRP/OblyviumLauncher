@@ -411,6 +411,7 @@ export const es: Record<string, string> = {
   "Não foi possível falar com o Modrinth. Verifique a conexão e tente de novo.": "No se pudo conectar con Modrinth. Revisa la conexión e inténtalo de nuevo.",
   "Não foi possível instalar": "No se pudo instalar",
   "Não foi possível ler a pasta do perfil.": "No se pudo leer la carpeta del perfil.",
+  "O arquivo está em uso pelo jogo. Feche o Minecraft e tente de novo.": "El juego está usando el archivo. Cierra Minecraft e inténtalo de nuevo.",
   "Não foi possível remover o item": "No se pudo quitar el elemento",
   "O arquivo anunciado pela Modrinth tem um nome inválido e foi recusado.": "El archivo anunciado por Modrinth tiene un nombre no válido y fue rechazado.",
   "O arquivo baixado veio diferente do esperado e foi descartado. Tente novamente.": "El archivo descargado no coincide y se descartó. Inténtalo de nuevo.",

@@ -293,6 +293,10 @@ function modrinthMessage(err: any): string {
       return t('O autor de {title} só permite baixar pelo site do CurseForge.', { title })
     case 'UNSUPPORTED_TYPE':
       return t('Esse tipo de conteúdo não é suportado pelo launcher.')
+    case 'EBUSY':
+    case 'EPERM':
+    case 'EACCES':
+      return t('O arquivo está em uso pelo jogo. Feche o Minecraft e tente de novo.')
     case 'ENOENT':
     case 'ENOSPC':
       return t('Não foi possível ler a pasta do perfil.')
