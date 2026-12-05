@@ -1,5 +1,6 @@
 const crypto = require('crypto')
 const fs = require('fs-extra')
+const got = require('got')
 const path = require('path')
 const { LoggerUtil } = require('helios-core')
 
@@ -51,11 +52,23 @@ function lerManifesto(texto){
 }
 
 async function baixar(url, signal){
-    const resposta = await fetch(url, { signal, cache: 'no-store' })
-    if(!resposta.ok){
-        throw new Error(url + ' respondeu ' + resposta.status)
+    if(signal?.aborted){
+        throw new Error('cancelado')
     }
-    return Buffer.from(await resposta.arrayBuffer())
+    const resposta = await got(url, { responseType: 'buffer', timeout: { request: 120000 }, retry: { limit: 2 }, headers: { 'cache-control': 'no-cache' } })
+    if(signal?.aborted){
+        throw new Error('cancelado')
+    }
+    return resposta.body
+}
+
+function registrar(texto){
+    try {
+        const { app } = require('@electron/remote')
+        fs.appendFileSync(path.join(app.getPath('userData'), 'conteudo.log'), '[' + new Date().toISOString() + '] ' + texto + '\n')
+    } catch {
+        return
+    }
 }
 
 function caminhoNaLoja(raiz, hash){
@@ -69,6 +82,7 @@ async function sincronizar(gameDir, h, signal){
         emUso = (await baixar(BASE + 'em-uso.txt', signal)).toString('utf8').split('\n').map(l => l.trim()).filter(l => HASH.test(l))
     } catch(err) {
         logger.warn('Conteúdo: lista de manifestos indisponível, o jogo abre com o que já está na instância.', err.message)
+        registrar('loja: lista indisponível: ' + err.message)
         return false
     }
     const manifestos = []
@@ -128,6 +142,7 @@ async function sincronizar(gameDir, h, signal){
     await Promise.all(Array.from({ length: Math.min(SIMULTANEOS, fila.length) }, trabalhar))
     await fs.outputFile(path.join(raiz, 'em-uso.txt'), manifestos.map(m => m.hash).join('\n') + '\n')
     logger.info('Conteúdo: ' + manifestos.length + ' manifesto(s), ' + faltam.size + ' arquivo(s) baixado(s).')
+    registrar('loja: ' + manifestos.length + ' manifesto(s), ' + faltam.size + ' arquivo(s) baixado(s) em ' + raiz)
     return true
 }
 
@@ -156,17 +171,20 @@ function lerRede(texto){
 
 async function sincronizarRede(gameDir, h, signal){
     const pasta = path.join(gameDir, 'oblyvium', 'conteudo', 'rede')
+    registrar('rede: sincronizando ' + pasta)
     let rede
     try {
         const lista = await baixar(BASE + 'rede/atual.txt', signal)
         const assinatura = (await baixar(BASE + 'rede/atual.txt.sig', signal)).toString('utf8')
         if(!assinaturaConfere(lista, assinatura, CHAVES_REDE)){
             logger.warn('Pack da rede: assinatura inválida; o jogo abre com o que já está na instância.')
+            registrar('rede: assinatura inválida')
             return false
         }
         rede = lerRede(lista.toString('utf8'))
     } catch(err) {
         logger.warn('Pack da rede: lista indisponível, o jogo abre com o que já está na instância.', err.message)
+        registrar('rede: lista indisponível: ' + err.message)
         return false
     }
     const principal = path.join(pasta, 'principal.zip')
@@ -182,6 +200,7 @@ async function sincronizarRede(gameDir, h, signal){
     }
     await fs.outputFile(path.join(pasta, 'cobre.txt'), rede.cobre.join('\n') + '\n')
     logger.info('Pack da rede ' + rede.pack.sha256 + (atual === rede.pack.sha256 ? ' já estava na instância.' : ' baixado.'))
+    registrar('rede: ' + rede.pack.sha256 + (atual === rede.pack.sha256 ? ' já estava' : ' baixado') + ' em ' + pasta)
     return true
 }
 
