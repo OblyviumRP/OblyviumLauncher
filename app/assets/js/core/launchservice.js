@@ -553,6 +553,7 @@ async function launch(handlers){
         Baixador.checkSignal(signal)
         const { distro, serv, gameDir, configKey } = await prepareFiles(h)
         Baixador.checkSignal(signal)
+        await Conteudo.sincronizarRede(gameDir, h, signal)
         await Conteudo.sincronizar(gameDir, h, signal)
 
         h.onStatus(q('landing.dlAsync.preparingToLaunch'))
