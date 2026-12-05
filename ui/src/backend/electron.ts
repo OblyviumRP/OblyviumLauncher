@@ -629,6 +629,13 @@ export function createElectronBackend(): Backend {
     },
     async pendingCrashReport() {
       const dir = ConfigManager.getLauncherDirectory()
+      const failure = await CrashReport.pendingUpdateFailure(dir)
+      if (failure != null) {
+        const gpuDevices = await ipcRenderer.invoke(SHELL_OPCODE.GPU_INFO).catch(() => [])
+        const acc = ConfigManager.getSelectedAccount()
+        const { files, system } = await CrashReport.updateFailureReport(dir, failure, { secrets: [acc?.accessToken], gpuDevices })
+        return { serverId: 'launcher', code: -2, files, system, update: { from: failure.de, to: failure.para } } as CrashDraft
+      }
       const seen = await CrashReport.readSeen(dir)
       const found = await CrashReport.pendingHsErr(ConfigManager.getInstanceDirectory(), seen)
       if (found == null) return null
@@ -644,6 +651,7 @@ export function createElectronBackend(): Backend {
       return { serverId: found.serverId, code: -1, files, system } as CrashDraft
     },
     async dismissCrashReport() {
+      await CrashReport.clearUpdateFailure(ConfigManager.getLauncherDirectory())
       await CrashReport.writeSeen(ConfigManager.getLauncherDirectory())
     },
     async memoryWarning(serverId: string, profileId: string) {

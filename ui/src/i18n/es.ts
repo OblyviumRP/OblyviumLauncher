@@ -662,4 +662,8 @@ export const es: Record<string, string> = {
   "{n} resource packs": "{n} resource packs",
   "{n} shader": "{n} shader",
   "{n} shaders": "{n} shaders",
+  "A atualização do launcher falhou": "La actualización del launcher falló",
+  "A atualização da {from} para a {to} não terminou direito. Quer enviar o log da atualização para a staff? Nada sai do seu computador sem você clicar em Enviar.": "La actualización de {from} a {to} no terminó bien. ¿Quieres enviar el registro de la actualización al staff? Nada sale de tu computadora hasta que hagas clic en Enviar.",
+  "O que aconteceu depois que você clicou em atualizar?": "¿Qué pasó después de hacer clic en actualizar?",
+  "Versão do launcher e seu nick": "Versión del launcher y tu nick",
 }

@@ -13,6 +13,29 @@ const { AZURE_CLIENT_ID, MSFT_OPCODE, MSFT_REPLY_TYPE, MSFT_ERROR, SHELL_OPCODE,
 const LangLoader                        = require('./app/assets/js/langloader')
 const NavigationGuard                   = require('./app/assets/js/navigationguard')
 
+const UPDATE_LOG = path.join(app.getPath('userData'), 'atualizacao.log')
+const UPDATE_PENDING = path.join(app.getPath('userData'), 'atualizacao-pendente.json')
+let downloadedVersion = null
+
+function logUpdate(level, ...args) {
+    try {
+        const text = args.map(a => a instanceof Error ? (a.stack || a.message) : typeof a === 'string' ? a : JSON.stringify(a)).join(' ')
+        if (fs.existsSync(UPDATE_LOG) && fs.statSync(UPDATE_LOG).size > 1024 * 1024) fs.renameSync(UPDATE_LOG, UPDATE_LOG + '.1')
+        fs.appendFileSync(UPDATE_LOG, `[${new Date().toISOString()}] [${level}] ${text}\n`)
+    } catch (_) {
+        return
+    }
+}
+
+autoUpdater.logger = {
+    info: (...a) => logUpdate('INFO', ...a),
+    warn: (...a) => logUpdate('WARN', ...a),
+    error: (...a) => logUpdate('ERRO', ...a),
+    debug: (...a) => logUpdate('DEBUG', ...a)
+}
+
+logUpdate('INFO', `Launcher ${app.getVersion()} aberto em ${process.execPath}`)
+
 // Setup Lang
 LangLoader.setupLanguage()
 
@@ -38,6 +61,8 @@ function initAutoUpdater(event, data) {
         event.sender.send('autoUpdateNotification', 'download-progress', { percent: progress.percent })
     })
     autoUpdater.on('update-downloaded', (info) => {
+        downloadedVersion = info.version
+        logUpdate('INFO', `Atualização ${info.version} baixada`)
         event.sender.send('autoUpdateNotification', 'update-downloaded', info)
     })
     autoUpdater.on('update-not-available', (info) => {
@@ -47,6 +72,7 @@ function initAutoUpdater(event, data) {
         event.sender.send('autoUpdateNotification', 'checking-for-update')
     })
     autoUpdater.on('error', (err) => {
+        logUpdate('ERRO', 'Falha no autoUpdater:', err)
         event.sender.send('autoUpdateNotification', 'realerror', err)
     })
 }
@@ -85,6 +111,12 @@ ipcMain.on('autoUpdateAction', (event, arg, data) => {
             break
         case 'installUpdateNow':
             // Silent install, then open the launcher again: the player only sees it restart.
+            logUpdate('INFO', 'Jogador clicou em atualizar; fechando para instalar')
+            try {
+                fs.writeFileSync(UPDATE_PENDING, JSON.stringify({ de: app.getVersion(), para: downloadedVersion, em: Date.now() }))
+            } catch (err) {
+                logUpdate('ERRO', 'Não gravou o marcador da atualização:', err)
+            }
             autoUpdater.quitAndInstall(true, true)
             break
         default:
