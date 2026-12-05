@@ -1,0 +1,130 @@
+const crypto = require('crypto')
+const fs = require('fs-extra')
+const path = require('path')
+const { LoggerUtil } = require('helios-core')
+
+const logger = LoggerUtil.getLogger('Conteudo')
+
+const BASE = 'https://launcher.oblyvium.com.br/conteudo/'
+const CHAVES = [
+    'MCowBQYDK2VwAyEAAM3cikwPnorZmBSPZJgucGPI3hutH7zpg2fmw5SSmHM=',
+    'MCowBQYDK2VwAyEAKdewBz5AHOuwJ9ImHCOlCQ5xgV8IXAr0JgLCObKQ5AA='
+]
+const SIMULTANEOS = 12
+const HASH = /^[0-9a-f]{64}$/
+
+function sha256(buffer){
+    return crypto.createHash('sha256').update(buffer).digest('hex')
+}
+
+function assinaturaConfere(dados, assinatura){
+    const bruta = Buffer.from(assinatura.trim(), 'base64')
+    return CHAVES.some(chave => {
+        try {
+            const publica = crypto.createPublicKey({ key: Buffer.from(chave, 'base64'), format: 'der', type: 'spki' })
+            return crypto.verify(null, dados, publica, bruta)
+        } catch {
+            return false
+        }
+    })
+}
+
+function lerManifesto(texto){
+    const linhas = texto.split('\n')
+    if(linhas[0] !== 'oblyvium-manifesto 1'){
+        throw new Error('manifesto inválido')
+    }
+    const arquivos = []
+    for(const linha of linhas.slice(4)){
+        if(linha === '') continue
+        const partes = linha.split(' ')
+        if(partes.length < 4 || partes[0] !== 'arquivo' || !HASH.test(partes[1])){
+            throw new Error('linha inválida no manifesto: ' + linha)
+        }
+        arquivos.push({ sha256: partes[1], tamanho: Number(partes[2]), caminho: partes.slice(3).join(' ') })
+    }
+    return arquivos
+}
+
+async function baixar(url, signal){
+    const resposta = await fetch(url, { signal, cache: 'no-store' })
+    if(!resposta.ok){
+        throw new Error(url + ' respondeu ' + resposta.status)
+    }
+    return Buffer.from(await resposta.arrayBuffer())
+}
+
+function caminhoNaLoja(raiz, hash){
+    return path.join(raiz, 'loja', hash.slice(0, 2), hash)
+}
+
+async function sincronizar(gameDir, h, signal){
+    const raiz = path.join(gameDir, 'oblyvium')
+    let emUso
+    try {
+        emUso = (await baixar(BASE + 'em-uso.txt', signal)).toString('utf8').split('\n').map(l => l.trim()).filter(l => HASH.test(l))
+    } catch(err) {
+        logger.warn('Conteúdo: lista de manifestos indisponível, o jogo abre com o que já está na instância.', err.message)
+        return false
+    }
+    const manifestos = []
+    for(const hash of emUso){
+        const destino = path.join(raiz, 'manifestos', hash + '.manifesto')
+        try {
+            let dados
+            let assinatura
+            if(await fs.pathExists(destino) && await fs.pathExists(destino + '.sig')){
+                dados = await fs.readFile(destino)
+                assinatura = await fs.readFile(destino + '.sig', 'utf8')
+            } else {
+                dados = await baixar(BASE + 'manifestos/' + hash + '.manifesto', signal)
+                assinatura = (await baixar(BASE + 'manifestos/' + hash + '.manifesto.sig', signal)).toString('utf8')
+            }
+            if(sha256(dados) !== hash || !assinaturaConfere(dados, assinatura)){
+                logger.warn('Conteúdo: manifesto ' + hash + ' com assinatura ou hash inválido; ignorado.')
+                continue
+            }
+            await fs.outputFile(destino, dados)
+            await fs.outputFile(destino + '.sig', assinatura)
+            manifestos.push({ hash, arquivos: lerManifesto(dados.toString('utf8')) })
+        } catch(err) {
+            logger.warn('Conteúdo: manifesto ' + hash + ' não baixado.', err.message)
+        }
+    }
+    const faltam = new Map()
+    for(const manifesto of manifestos){
+        for(const arquivo of manifesto.arquivos){
+            if(!faltam.has(arquivo.sha256) && !await fs.pathExists(caminhoNaLoja(raiz, arquivo.sha256))){
+                faltam.set(arquivo.sha256, arquivo.tamanho)
+            }
+        }
+    }
+    const total = [...faltam.values()].reduce((a, b) => a + b, 0)
+    let feito = 0
+    if(faltam.size > 0){
+        h.onStatus('Baixando o conteúdo do Oblyvium')
+    }
+    const fila = [...faltam.keys()]
+    const trabalhar = async () => {
+        while(fila.length > 0){
+            const hash = fila.pop()
+            const dados = await baixar(BASE + 'loja/' + hash.slice(0, 2) + '/' + hash, signal)
+            if(sha256(dados) !== hash){
+                throw new Error('arquivo ' + hash + ' chegou diferente')
+            }
+            const destino = caminhoNaLoja(raiz, hash)
+            await fs.outputFile(destino + '.tmp', dados)
+            await fs.move(destino + '.tmp', destino, { overwrite: true })
+            feito += dados.length
+            if(total > 0){
+                h.onProgress({ phase: 'conteudo', percent: Math.min(100, Math.round(feito * 100 / total)) })
+            }
+        }
+    }
+    await Promise.all(Array.from({ length: Math.min(SIMULTANEOS, fila.length) }, trabalhar))
+    await fs.outputFile(path.join(raiz, 'em-uso.txt'), manifestos.map(m => m.hash).join('\n') + '\n')
+    logger.info('Conteúdo: ' + manifestos.length + ' manifesto(s), ' + faltam.size + ' arquivo(s) baixado(s).')
+    return true
+}
+
+module.exports = { sincronizar, assinaturaConfere, lerManifesto }
