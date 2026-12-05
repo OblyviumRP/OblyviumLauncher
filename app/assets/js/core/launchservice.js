@@ -40,6 +40,7 @@ const ProcessBuilder = require('../processbuilder')
 const ProfileManager = require('../profilemanager')
 const DistroSync = require('./distrosync')
 const Baixador = require('./baixador')
+const Conteudo = require('./conteudo')
 const Instalador = require('./instalador')
 const Meta = require('./metamodrinth')
 const Instancias = require('../instancias')
@@ -551,6 +552,8 @@ async function launch(handlers){
 
         Baixador.checkSignal(signal)
         const { distro, serv, gameDir, configKey } = await prepareFiles(h)
+        Baixador.checkSignal(signal)
+        await Conteudo.sincronizar(gameDir, h, signal)
 
         h.onStatus(q('landing.dlAsync.preparingToLaunch'))
         // O token do Minecraft vence em 24h; sem renovar aqui o jogo abre com ele vencido e o servidor recusa ("Invalid session").
