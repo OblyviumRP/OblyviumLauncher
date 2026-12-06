@@ -72,6 +72,7 @@ const { getServerStatus } = req('helios-core/mojang')
 
 let distro: any = null
 let lastExit: any = null
+let lastFailure: any = null
 let instCache: any[] = []
 const INST_KEY = 'oblyvium.instancia'
 const REPORT_KEY = 'oblyvium.relatorios'
@@ -324,7 +325,15 @@ function asUserError(err: any, title: string): UserError {
   if (err?.title && (err.desc || err.message)) return new UserError(stripTags(err.title), stripTags(err.desc ?? err.message))
   if (err instanceof Skins.SkinError) return new UserError(title, SKIN_MESSAGES[err.code] ?? err.message)
   if (err instanceof Modrinth.ModrinthError || err?.code) return new UserError(title, modrinthMessage(err))
-  return new UserError(title, 'Algo deu errado. Veja o console (Ctrl+Shift+I) para detalhes.')
+  const message = err?.message ?? (err != null ? String(err) : '')
+  return new UserError(title, message || 'Algo deu errado. Tente de novo; se continuar, envie o relatório para a staff.')
+}
+
+function failed(contexto: string, serverId: string | null, err: any, title: string): UserError {
+  const shown = asUserError(err, title)
+  lastFailure = { contexto, serverId: serverId ?? 'desconhecido', titulo: shown.title, mensagem: shown.message, detalhe: CrashReport.detalheDoErro(err), em: Date.now() }
+  void CrashReport.registrarFalha(ConfigManager.getLauncherDirectory(), lastFailure)
+  return shown
 }
 
 function waitDistributionIndex(): Promise<boolean> {
@@ -573,7 +582,7 @@ export function createElectronBackend(): Backend {
             },
           })
         } catch (err) {
-          throw asUserError(err, 'Não foi possível abrir o jogo')
+          throw failed('Falha ao abrir o jogo', id, err, 'Não foi possível abrir o jogo')
         }
       }
       try {
@@ -590,7 +599,7 @@ export function createElectronBackend(): Backend {
           },
         })
       } catch (err) {
-        throw asUserError(err, 'Não foi possível abrir o jogo')
+        throw failed('Falha ao abrir o jogo', ConfigManager.getSelectedServer(), err, 'Não foi possível abrir o jogo')
       }
     },
     stop() {
@@ -626,6 +635,15 @@ export function createElectronBackend(): Backend {
       if (network) files.push({ name: 'conexao.txt', content: network })
       if (drops.length) files.unshift({ name: 'queda.txt', content: CrashReport.dropFile(drops) })
       return { serverId: e.serverId, code: e.code, files, system, ...(drops.length ? { drops } : {}) } as CrashDraft
+    },
+    async prepareLaunchFailureReport() {
+      const f = lastFailure
+      if (f == null) return null
+      lastFailure = null
+      const gpuDevices = await ipcRenderer.invoke(SHELL_OPCODE.GPU_INFO).catch(() => [])
+      const acc = ConfigManager.getSelectedAccount()
+      const { files, system } = await CrashReport.launchFailureReport(ConfigManager.getLauncherDirectory(), f, { secrets: [acc?.accessToken], gpuDevices })
+      return { serverId: f.serverId, code: -3, files, system, failure: { title: f.titulo, message: f.mensagem } } as CrashDraft
     },
     async pendingCrashReport() {
       const dir = ConfigManager.getLauncherDirectory()
@@ -711,7 +729,7 @@ export function createElectronBackend(): Backend {
       try {
         return await LaunchService.verifyOnly({ ...h, onStatus: (text: string) => h.onStatus(status(text)), onDistro: (d: any) => (distro = d) })
       } catch (err) {
-        throw asUserError(err, 'Não foi possível verificar os arquivos')
+        throw failed('Falha ao verificar os arquivos', selectedInstance ?? ConfigManager.getSelectedServer(), err, 'Não foi possível verificar os arquivos')
       }
     },
 

@@ -163,6 +163,7 @@ export type CrashDraft = {
   /** Quedas da conexão na partida ("[hh:mm:ss] motivo"); presente só quando o jogo não fechou com erro. */
   drops?: string[]
   update?: { from: string; to: string }
+  failure?: { title: string; message: string }
 }
 
 export type LaunchProgress = { phase: 'verify' | 'download' | 'java'; percent: number }
@@ -253,6 +254,7 @@ export interface Backend {
   launch(h: LaunchHandlers): Promise<boolean>
   stop(): void
   prepareCrashReport(): Promise<CrashDraft | null>
+  prepareLaunchFailureReport(): Promise<CrashDraft | null>
   pendingCrashReport(): Promise<CrashDraft | null>
   dismissCrashReport(): Promise<void>
   memoryWarning(serverId: string, profileId: string): Promise<{ freeMb: number; needMb: number } | null>

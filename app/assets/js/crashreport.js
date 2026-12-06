@@ -444,4 +444,46 @@ async function updateFailureReport(launcherDir, failure, { secrets = [], gpuDevi
     }
 }
 
-module.exports = { pendingUpdateFailure, clearUpdateFailure, updateFailureReport, collect, send, dropsFromLog, dropFile, sessionDrops, networkCheck, networkFile, tcpConnect,redactor, eventosWindows, textoEventos, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }
+const LAUNCHER_LOG_FILE = 'launcher.log'
+const LAUNCHER_LOG_MAX = 1024 * 1024
+
+function detalheDoErro(err){
+    const partes = []
+    for(let e = err, i = 0; e != null && i < 5; e = e.cause, i++){
+        partes.push(e?.stack || e?.message || String(e))
+    }
+    return partes.join('\nCausa: ')
+}
+
+async function registrarFalha(launcherDir, falha){
+    const arquivo = path.join(launcherDir, LAUNCHER_LOG_FILE)
+    try {
+        const st = await fs.stat(arquivo).catch(() => null)
+        if(st != null && st.size > LAUNCHER_LOG_MAX){
+            await fs.move(arquivo, arquivo + '.1', { overwrite: true })
+        }
+        await fs.appendFile(arquivo, `[${new Date(falha.em).toISOString()}] ${falha.contexto} (${falha.serverId}): ${falha.titulo}: ${falha.mensagem}\n${falha.detalhe}\n\n`)
+    } catch {
+        return
+    }
+}
+
+async function launchFailureReport(launcherDir, falha, { secrets = [], gpuDevices = [] } = {}){
+    const redact = redactor(secrets)
+    const files = [{ name: 'falha.txt', content: redact(`Description: ${falha.contexto}\n${falha.titulo}: ${falha.mensagem}\nEm ${new Date(falha.em).toISOString()}\n\n${falha.detalhe}\n`) }]
+    const log = await readIfNewer(path.join(launcherDir, LAUNCHER_LOG_FILE), null)
+    if(log != null) files.push({ name: LAUNCHER_LOG_FILE, content: tailLines(redact(log)) })
+    return {
+        files,
+        system: {
+            os: `${os.version()} ${os.release()} (${os.arch()})`.slice(0, 160),
+            java: 'desconhecido',
+            totalRamMb: Math.round(os.totalmem() / 1048576),
+            maxRamMb: 0,
+            mods: [],
+            gpus: gpusFrom(gpuDevices)
+        }
+    }
+}
+
+module.exports = { detalheDoErro, registrarFalha, launchFailureReport, pendingUpdateFailure, clearUpdateFailure, updateFailureReport, collect, send, dropsFromLog, dropFile, sessionDrops, networkCheck, networkFile, tcpConnect,redactor, eventosWindows, textoEventos, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }

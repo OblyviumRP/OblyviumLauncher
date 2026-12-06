@@ -423,7 +423,8 @@ export const useLauncher = create<State>()(
           return askUpdate()
         }
         const serv = s.servers.find((x) => x.id === s.serverId)
-        const taskId = get().addTask({ title: t('{name} · arquivos do jogo', { name: serv?.name ?? '' }), detail: t('Preparando'), progress: null, kind: 'game' })
+        const gameTitle = t('{name} · arquivos do jogo', { name: serv?.name ?? '' })
+        const taskId = get().addTask({ title: gameTitle, detail: t('Preparando'), progress: null, kind: 'game' })
         set({
           launch: { state: 'preparing', status: t('Preparando…'), progress: null, serverId: s.serverId, profileId: s.profileId, startedAt: null, crashReport: null, code: null },
           logs: [],
@@ -439,7 +440,7 @@ export const useLauncher = create<State>()(
             onProgress: ({ phase, percent }) => {
               set((st) => ({ launch: { ...st.launch, progress: percent } }))
               if (phase === 'java') get().patchTask(taskId, { title: 'Java', detail: t('Baixando Java'), progress: percent })
-              else if (!filesDone) get().patchTask(taskId, { progress: percent })
+              else if (!filesDone) get().patchTask(taskId, { title: gameTitle, progress: percent })
             },
             onBlocked: (items) => {
               const names = items.map((i) => i.title).join(', ')
@@ -509,6 +510,7 @@ export const useLauncher = create<State>()(
           get().patchTask(taskId, { status: 'error', detail: err instanceof UserError ? err.message : t('Falhou'), finishedAt: Date.now() })
           set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
           get().showError(err, 'Não foi possível abrir o jogo')
+          offerFailureReport(set)
         }
       },
       stopGame: () => {
@@ -534,6 +536,7 @@ export const useLauncher = create<State>()(
         } catch (err) {
           get().patchTask(taskId, { status: 'error', detail: t('Falhou'), finishedAt: Date.now() })
           get().showError(err, 'Não foi possível verificar os arquivos')
+          offerFailureReport(set)
         }
       },
 
@@ -589,7 +592,7 @@ export const useLauncher = create<State>()(
         if (err instanceof UserError) toast.error(err.title, { description: err.message })
         else {
           console.error(err)
-          toast.error(t(fallbackTitle), { description: t('Veja o console (Ctrl+Shift+I) para detalhes.') })
+          toast.error(t(fallbackTitle), { description: err instanceof Error && err.message ? err.message : t('Tente de novo; se continuar, envie o relatório para a staff.') })
 
         }
       },
@@ -602,6 +605,13 @@ export const useLauncher = create<State>()(
     },
   ),
 )
+
+function offerFailureReport(set: (p: { crash: CrashDraft }) => void) {
+  void backend()
+    .prepareLaunchFailureReport()
+    .then((crash) => crash && set({ crash }))
+    .catch(() => undefined)
+}
 
 function fromFeed(i: FeedItem): Notice {
   const tone = i.type === 'maintenance' ? 'warning' : i.type === 'event' ? 'success' : 'primary'
