@@ -31,8 +31,9 @@ const patterns = [
 const external = [
   'Aguarde..', 'Verificando informações do sistema..', 'Preparando Download do Java..', 'Extraindo Java', 'Java Instalado!',
   'Carregando informações do servidor..', 'Validando integridade dos arquivos..', 'Baixando arquivos..', 'Preparando para iniciar..',
-  'Iniciando o jogo..', 'Erro Durante o Lançamento', 'Veja o console (CTRL + Shift + i) para mais detalhes.', 'Erro Fatal',
-  'Não foi possível carregar o índice de distribuição. Veja o console (CTRL + Shift + i) para mais detalhes.',
+  'Iniciando o jogo..', 'Erro Durante o Lançamento', 'Tente de novo. Se continuar, envie o relatório para a staff.', 'Erro Fatal',
+  'Não foi possível carregar o índice de distribuição. Tente de novo. Se continuar, envie o relatório para a staff.',
+  'Algo deu errado. Tente de novo; se continuar, envie o relatório para a staff.',
   'Erro Durante o Download do Java', 'Falha ao encontrar uma distribuição OpenJDK.',
   'O JDK baixado possui hash inválido, o arquivo pode estar corrompido.', 'Erro Durante a Verificação de Arquivos',
   'Erro Durante o Download de Arquivos', 'Entre em uma conta antes de jogar.', 'Não foi possível verificar atualizações.',

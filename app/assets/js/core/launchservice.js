@@ -71,11 +71,17 @@ class SettingsSafeRepair extends FullRepair {
 }
 
 class LaunchError extends Error {
-    constructor(title, desc){
+    constructor(title, desc, cause){
         super(desc)
         this.title = title
         this.desc = desc
+        this.cause = cause
     }
+}
+
+function motivo(err){
+    const texto = err?.displayable || err?.message || (err != null ? String(err) : '')
+    return texto || q('landing.dlAsync.seeConsoleForDetails')
 }
 
 function q(key, ph){
@@ -323,7 +329,7 @@ async function prepareFiles(h){
             h.onProgress({ phase: 'verify', percent: 100 })
         } catch(err){
             logger.error('Error during file validation.', err)
-            throw new LaunchError(q('landing.dlAsync.errorDuringFileVerificationTitle'), err.displayable || q('landing.dlAsync.seeConsoleForDetails'))
+            throw new LaunchError(q('landing.dlAsync.errorDuringFileVerificationTitle'), motivo(err), err)
         }
         if(invalid > 0){
             h.onStatus(q('landing.dlAsync.downloadingFiles'))
@@ -335,7 +341,7 @@ async function prepareFiles(h){
                 h.onProgress({ phase: 'download', percent: 100, files: invalid })
             } catch(err){
                 logger.error('Error during file download.', err)
-                throw new LaunchError(q('landing.dlAsync.errorDuringFileDownloadTitle'), err.displayable || q('landing.dlAsync.seeConsoleForDetails'))
+                throw new LaunchError(q('landing.dlAsync.errorDuringFileDownloadTitle'), motivo(err), err)
             } finally {
                 setProgressBar(-1)
             }
@@ -613,7 +619,7 @@ async function launch(handlers){
             throw err
         }
         logger.error('Unhandled error during launch.', err)
-        throw new LaunchError(q('landing.launch.failureTitle'), q('landing.launch.failureText'))
+        throw new LaunchError(q('landing.launch.failureTitle'), motivo(err), err)
     } finally {
         busy = false
         abort = null
@@ -660,7 +666,7 @@ async function launchInstance(id, handlers){
                 throw err
             }
             logger.error('Instalação da instância falhou.', err)
-            throw new LaunchError('Não foi possível instalar', err?.message ?? String(err))
+            throw new LaunchError('Não foi possível instalar', motivo(err), err)
         }
         Baixador.checkSignal(signal)
         h.onStatus(q('landing.dlAsync.preparingToLaunch'))
@@ -721,7 +727,7 @@ async function launchInstance(id, handlers){
             throw err
         }
         logger.error('Erro ao abrir a instância.', err)
-        throw new LaunchError(q('landing.launch.failureTitle'), err?.message ?? q('landing.launch.failureText'))
+        throw new LaunchError(q('landing.launch.failureTitle'), motivo(err), err)
     } finally {
         busy = false
         abort = null
