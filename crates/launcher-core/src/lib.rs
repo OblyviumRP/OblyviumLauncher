@@ -8,6 +8,7 @@ pub mod feeds;
 pub mod instance;
 pub mod java;
 pub mod launch;
+pub mod modrinth;
 pub mod mojang;
 pub mod prepare;
 pub mod profile_content;
