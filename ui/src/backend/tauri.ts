@@ -262,6 +262,10 @@ export async function createTauriBackend(): Promise<Backend> {
     openExternal(url) {
       invoke('open_external', { url }).catch(fail('open_external'))
     },
+    // shortcut: abrir o jogo chega na Fase 4; até lá o Jogar avisa em vez de cair no mock (que tem contas de mentira).
+    async launch() {
+      throw new UserError('Não foi possível abrir o jogo', 'Abrir o jogo ainda não está nesta versão de teste.')
+    },
 
     launcherSettings: () => ({ ...snap.launcherSettings }),
     setLauncherSetting(key, value) {
