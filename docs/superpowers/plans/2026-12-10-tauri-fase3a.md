@@ -27,6 +27,7 @@ Decisões do Erick (2026-12-10): **cache de verificação adotado** (o "Verifica
   - compara hash sem diferenciar maiúsculas (a 5.x usa `===`; os hashes de hoje são minúsculos);
   - arquivos repetidos na lista (assets com o mesmo hash) são baixados uma vez só (a 5.x baixa duas vezes no mesmo caminho, ao mesmo tempo);
   - caminho vindo de JSON remoto com `..`, absoluto ou com letra de disco é ignorado.
+  - o JSON da versão e o índice de assets baixados são conferidos pelo sha1 antes de gravar (a 5.x grava o que chegar).
 - Se o código do plano não compilar contra a API real, adapte o mínimo e diga cada desvio no relatório.
 
 ## Mapa de arquivos

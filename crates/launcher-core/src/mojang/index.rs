@@ -52,8 +52,11 @@ pub async fn load_version(client: &reqwest::Client, manifest_url: &str, common: 
         Ok(m) => m,
         Err(e) => {
             eprintln!("[mojang] manifesto de versões: {e}");
-            let local = fs::read(&path).map_err(|_| {
-                format!("Não foi possível carregar o manifesto de versões e o JSON da versão {mc} não existe no disco.")
+            let local = fs::read(&path).map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => {
+                    format!("Não foi possível carregar o manifesto de versões e o JSON da versão {mc} não existe no disco.")
+                }
+                _ => format!("Não foi possível ler {}: {e}", path.display()),
             })?;
             return parse(&local, &path.display().to_string());
         }
@@ -63,7 +66,9 @@ pub async fn load_version(client: &reqwest::Client, manifest_url: &str, common: 
         .and_then(|v| v.iter().find(|x| x["id"].as_str() == Some(mc)))
         .ok_or_else(invalid)?;
     let (Some(url), Some(sha1)) = (info["url"].as_str(), info["sha1"].as_str()) else { return Err(invalid()) };
-    json_with_remote_fallback(client, url, &path, sha1).await
+    json_with_remote_fallback(client, url, &path, sha1)
+        .await
+        .map_err(|e| format!("Falha ao baixar o JSON da versão {mc}: {e}"))
 }
 
 pub async fn load_asset_index(client: &reqwest::Client, common: &Path, version: &Value) -> Result<Value, String> {
