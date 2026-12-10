@@ -28,6 +28,18 @@ type DistroView = {
 
 const DEFAULT_PROFILE = 'padrao'
 const configKey = (serverId: string, profileId: string) => (profileId === DEFAULT_PROFILE ? serverId : `${serverId}@${profileId}`)
+const nameError = (name: string) => {
+  const n = name.trim().length
+  return n >= 1 && n <= 32 ? null : 'Use de 1 a 32 caracteres.'
+}
+
+/** Como packmods::tree no Rust: um filho só está disponível se o pai está disponível e ligado. */
+function setAvailability(mods: PackMod[], parentActive: boolean) {
+  for (const m of mods) {
+    m.available = parentActive
+    setAvailability(m.children, parentActive && m.enabled)
+  }
+}
 
 export async function createTauriBackend(): Promise<Backend> {
   // As leituras do contrato são síncronas: saem deste retrato, e cada alteração atualiza o retrato e manda o comando.
@@ -40,7 +52,25 @@ export async function createTauriBackend(): Promise<Backend> {
     view = v
     snap.gameSettings = v.gameSettings
   }
-  const send = (cmd: string, args: Record<string, unknown>) => invoke<DistroView>(cmd, args).then(show)
+  // Uma fila só: o Rust recebe e responde as mudanças na ordem em que foram feitas.
+  let queue: Promise<unknown> = Promise.resolve()
+  const enqueue = <T,>(run: () => Promise<T>): Promise<T> => {
+    const p = queue.catch(() => {}).then(run)
+    queue = p
+    return p
+  }
+  let seq = 0
+  /** Aplica a mudança na visão na hora e manda o comando; se falhar e for a última mudança, volta a visão. */
+  const send = (cmd: string, args: Record<string, unknown>, change?: (v: DistroView) => void) => {
+    const id = ++seq
+    const before = view && structuredClone(view)
+    if (view && change) change(view)
+    return enqueue(() => invoke<DistroView>(cmd, args)).then(show, (e) => {
+      if (id === seq) view = before
+      throw e
+    })
+  }
+  const load = () => enqueue(() => invoke<DistroView>('load_distribution')).then(show)
 
   return {
     ...mock,
@@ -50,7 +80,7 @@ export async function createTauriBackend(): Promise<Backend> {
 
     async boot() {
       try {
-        show(await invoke<DistroView>('load_distribution'))
+        await load()
       } catch (e) {
         return { ok: false, message: String(e) }
       }
@@ -58,27 +88,31 @@ export async function createTauriBackend(): Promise<Backend> {
       return { ok: true, firstLaunch: snap.firstLaunch }
     },
     async refreshDistribution() {
-      show(await invoke<DistroView>('load_distribution'))
+      await load()
     },
 
     servers: () => view?.servers ?? [],
     selectedServerId: () => view?.selectedServerId ?? null,
     selectServer(id) {
-      if (view) view.selectedServerId = id
-      send('select_server', { id }).catch(fail('select_server'))
+      send('select_server', { id }, (v) => { v.selectedServerId = id }).catch(fail('select_server'))
     },
     profiles: (serverId) => view?.profiles[serverId]?.list ?? [],
     selectedProfileId: (serverId) => view?.profiles[serverId]?.selected ?? DEFAULT_PROFILE,
     selectProfile(serverId, profileId) {
-      const entry = view?.profiles[serverId]
-      if (entry) entry.selected = profileId
-      send('select_profile', { serverId, profileId }).catch(fail('select_profile'))
+      send('select_profile', { serverId, profileId }, (v) => {
+        const entry = v.profiles[serverId]
+        if (entry) entry.selected = profileId
+      }).catch(fail('select_profile'))
     },
     updateProfile(serverId, profileId, o) {
-      const p = view?.profiles[serverId]?.list.find((x) => x.id === profileId)
-      if (p && o.name !== undefined) p.name = o.name.trim()
-      if (p && o.icon !== undefined && PROFILE_ICONS.some((i) => i.name === o.icon)) p.icon = o.icon
-      send('update_profile', { serverId, profileId, name: o.name ?? null, icon: o.icon ?? null }).catch(fail('update_profile'))
+      const changes: Partial<ProfileInfo> = {}
+      if (o.name !== undefined && nameError(o.name) == null) changes.name = o.name.trim()
+      if (o.icon !== undefined && PROFILE_ICONS.some((i) => i.name === o.icon)) changes.icon = o.icon
+      send('update_profile', { serverId, profileId, name: o.name ?? null, icon: o.icon ?? null }, (v) => {
+        const entry = v.profiles[serverId]
+        // Lista e perfil novos: quem compara por referência vê a mudança.
+        if (entry) entry.list = entry.list.map((x) => (x.id === profileId ? { ...x, ...changes } : x))
+      }).catch(fail('update_profile'))
     },
     async removeProfile(serverId, profileId) {
       try {
@@ -88,17 +122,17 @@ export async function createTauriBackend(): Promise<Backend> {
       }
     },
     profileIcons: () => PROFILE_ICONS,
-    validateProfileName(name) {
-      const n = name.trim().length
-      return n >= 1 && n <= 32 ? null : 'Use de 1 a 32 caracteres.'
-    },
+    validateProfileName: nameError,
     packMods: (serverId, profileId) => view?.packMods[configKey(serverId, profileId)] ?? [],
     setPackModEnabled(serverId, profileId, path, enabled) {
-      let list = view?.packMods[configKey(serverId, profileId)]
-      for (const id of path.slice(0, -1)) list = list?.find((m) => m.id === id)?.children
-      const mod = list?.find((m) => m.id === path[path.length - 1])
-      if (mod) mod.enabled = enabled
-      send('set_pack_mod_enabled', { serverId, profileId, path, enabled }).catch(fail('set_pack_mod_enabled'))
+      send('set_pack_mod_enabled', { serverId, profileId, path, enabled }, (v) => {
+        let list: PackMod[] | undefined = v.packMods[configKey(serverId, profileId)]
+        for (const id of path.slice(0, -1)) list = list?.find((m) => m.id === id)?.children
+        const mod = list?.find((m) => m.id === path[path.length - 1])
+        if (!mod) return
+        mod.enabled = enabled
+        setAvailability(mod.children, mod.available && enabled)
+      }).catch(fail('set_pack_mod_enabled'))
     },
     profileSettings: (serverId, profileId) =>
       view?.profileSettings[configKey(serverId, profileId)] ?? { javaPath: null, javaSupported: '' },
@@ -106,14 +140,14 @@ export async function createTauriBackend(): Promise<Backend> {
     launcherSettings: () => ({ ...snap.launcherSettings }),
     setLauncherSetting(key, value) {
       snap.launcherSettings = { ...snap.launcherSettings, [key]: value }
-      invoke<LauncherSettings>('set_launcher_setting', { key, value })
+      enqueue(() => invoke<LauncherSettings>('set_launcher_setting', { key, value }))
         .then((s) => { snap.launcherSettings = s })
         .catch(fail('set_launcher_setting'))
     },
     gameSettings: () => ({ ...snap.gameSettings }),
     setGameSetting(key, value) {
       snap.gameSettings = { ...snap.gameSettings, [key]: value }
-      invoke<GameSettings>('set_game_setting', { key, value })
+      enqueue(() => invoke<GameSettings>('set_game_setting', { key, value }))
         .then((s) => { snap.gameSettings = s })
         .catch(fail('set_game_setting'))
     },
