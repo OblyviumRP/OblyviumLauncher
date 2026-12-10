@@ -39,13 +39,14 @@ pub fn disable_mods_on_version_change(game_dir: &Path, mc: &str) -> io::Result<V
         let mut names: Vec<String> = match fs::read_dir(&dir) {
             Ok(entries) => entries
                 .filter_map(Result::ok)
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .filter(|e| fs::metadata(e.path()).is_ok_and(|m| m.is_file()))
                 .filter_map(|e| e.file_name().into_string().ok())
                 .collect(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e),
         };
-        names.sort();
+        // Ordem sem diferenciar maiúsculas, perto do `localeCompare` da 5.x.
+        names.sort_by_key(|n| n.to_lowercase());
         for name in names {
             // `.jar.disabled` termina em `.disabled`, então só os ligados passam aqui.
             if !name.to_ascii_lowercase().ends_with(".jar") {

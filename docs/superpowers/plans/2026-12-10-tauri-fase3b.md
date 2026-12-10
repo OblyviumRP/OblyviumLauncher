@@ -36,7 +36,7 @@ Fora desta etapa (com o motivo):
   - testes `test/repairreceiver.test.js`, `test/conteudo.test.js`, `test/contentmanager.test.js:165-178`
 - Diferenças da 5.x que são de propósito (não "corrigir"):
   - caminho de módulo que sairia da pasta (`..`, absoluto, letra de disco, nome reservado do Windows) é ignorado com aviso (a 5.x grava onde o caminho mandar);
-  - módulo sem `artifact.url`, ou com id Maven sem versão, fica de fora com aviso (o helios quebra ou grava num caminho com `undefined`);
+  - módulo sem `artifact.url`, ou com id Maven fora do formato estrito `g:a:v[:c][@ext]`, fica de fora com aviso (o helios quebra, grava com `undefined` ou pega o primeiro pedaço que casar com a regex);
   - `MD5` vazio na distribuição vale como "sem hash" (basta existir); na 5.x o arquivo seria baixado em todo Jogar;
   - arquivos da loja e o `principal.zip` são conferidos pelo sha256 com o cache de verificação (a 5.x só vê se o arquivo da loja existe e relê o zip inteiro todo Jogar): arquivo da loja estragado volta;
   - loja e `principal.zip` baixam pelo motor da 3a (`.part`, hash antes do rename, retomada); erro HTTP 5xx nesses arquivos não é repetido (o `got` da 5.x repetia 2 vezes); os arquivos de texto pequenos (listas, manifestos, assinaturas) mantêm as 2 tentativas a mais do `got`;
