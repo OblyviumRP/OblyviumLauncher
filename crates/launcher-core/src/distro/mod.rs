@@ -3,6 +3,7 @@
 pub mod fetch;
 pub mod java;
 pub mod packmods;
+pub mod settings;
 pub mod sync;
 pub mod view;
 
