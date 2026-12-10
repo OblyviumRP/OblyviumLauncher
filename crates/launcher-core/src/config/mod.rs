@@ -1,0 +1,263 @@
+//! `config.json` no mesmo formato da 5.x (configmanager.js).
+
+pub mod legacy;
+pub mod ram;
+pub mod settings;
+
+use serde_json::{json, Value};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Pasta de dados padrão dentro de `sys_root`.
+pub const DATA_DIR: &str = ".OblyviumLauncher";
+/// Objetos que a validação não completa com padrões (configmanager.js: validationBlacklist).
+const VALIDATION_BLACKLIST: [&str; 2] = ["authenticationDatabase", "javaConfig"];
+
+pub struct Config {
+    path: PathBuf,
+    value: Value,
+}
+
+pub struct Loaded {
+    pub config: Config,
+    /// Nem a config nova nem a antiga existiam (configmanager.js: firstLaunch).
+    pub first_launch: bool,
+}
+
+/// Onde fica a pasta de dados: `APPDATA` se existir, senão `~/Library/Application Support` no macOS e `HOME`
+/// no resto, como o `sysRoot` da 5.x.
+pub fn sys_root() -> PathBuf {
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return appdata.into();
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        home
+    }
+}
+
+pub fn default_config(data_path: &Path) -> Value {
+    json!({
+        "settings": {
+            "game": {
+                "resWidth": 1280,
+                "resHeight": 720,
+                "fullscreen": false,
+                "autoConnectServer": false,
+                "hideLauncherWhilePlaying": true,
+                "launcherOnPlay": null,
+                "maxRAM": null
+            },
+            "launcher": {
+                "allowPrerelease": false,
+                "discordPresence": true,
+                "dataDirectory": data_path.to_string_lossy(),
+                "language": null,
+                "maximized": false
+            }
+        },
+        "newsCache": { "date": null, "content": null, "dismissed": false },
+        "clientToken": null,
+        "selectedServer": null,
+        "selectedAccount": null,
+        "authenticationDatabase": {},
+        "modConfigurations": [],
+        "javaConfig": {},
+        "gameConfig": {},
+        "profiles": {},
+        "notificationsSeen": []
+    })
+}
+
+/// Completa `dest` com as chaves de `src` que faltam, descendo nos objetos (configmanager.js: validateKeySet).
+/// Diferença: um objeto padrão que está `null` no arquivo volta ao padrão (na 5.x isso dava erro ao abrir).
+fn validate_key_set(src: &Value, dest: &mut Value) {
+    let (Some(src), Some(dest)) = (src.as_object(), dest.as_object_mut()) else {
+        return;
+    };
+    for (key, default) in src {
+        match dest.get_mut(key) {
+            None => {
+                dest.insert(key.clone(), default.clone());
+            }
+            Some(current) if default.is_object() && !VALIDATION_BLACKLIST.contains(&key.as_str()) => {
+                if current.is_null() {
+                    *current = default.clone();
+                } else {
+                    validate_key_set(default, current);
+                }
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    // rename falha entre discos; a 5.x usava fs.moveSync, que copia nesse caso.
+    fs::copy(from, to)?;
+    fs::remove_file(from)
+}
+
+pub fn load(launcher_dir: &Path, sys_root: &Path) -> io::Result<Loaded> {
+    let data_path = sys_root.join(DATA_DIR);
+    let path = launcher_dir.join("config.json");
+    let legacy_path = data_path.join("config.json");
+    let first_launch = !path.exists() && !legacy_path.exists();
+    let defaults = default_config(&data_path);
+
+    if !path.exists() {
+        fs::create_dir_all(launcher_dir)?;
+        if legacy_path.exists() {
+            move_file(&legacy_path, &path)?;
+        } else {
+            let config = Config { path, value: defaults };
+            config.save()?;
+            return Ok(Loaded { config, first_launch });
+        }
+    }
+
+    // Erro de leitura (antivírus, EPERM) não é arquivo corrompido: sobe o erro em vez de apagar uma config boa.
+    let bytes = fs::read(&path)?;
+    let value = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(mut value) if value.is_object() => {
+            validate_key_set(&defaults, &mut value);
+            legacy::migrate_legacy_data_directory(&mut value, sys_root, &data_path);
+            value
+        }
+        _ => {
+            fs::copy(&path, path.with_extension("json.corrupt"))?;
+            defaults
+        }
+    };
+    let config = Config { path, value };
+    config.save()?;
+    Ok(Loaded { config, first_launch })
+}
+
+impl Config {
+    pub fn value(&self) -> &Value {
+        &self.value
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Grava num `.tmp` e troca, para uma queda no meio nunca deixar meio arquivo.
+    pub fn save(&self) -> io::Result<()> {
+        let mut out = Vec::new();
+        let formatter = serde_json::ser::PrettyFormatter::with_indent(b"    ");
+        let mut ser = serde_json::Serializer::with_formatter(&mut out, formatter);
+        serde::Serialize::serialize(&self.value, &mut ser).map_err(io::Error::other)?;
+        let tmp = self.path.with_extension("json.tmp");
+        fs::write(&tmp, out)?;
+        fs::rename(&tmp, &self.path)
+    }
+
+    /// Objeto `settings.<section>` para alterar. A validação garante que existe; se o arquivo trouxe outra
+    /// coisa no lugar, a alteração é ignorada em vez de apagar o que está lá.
+    #[allow(dead_code)] // usado pelas Tasks 3 e 4
+    fn section_mut(&mut self, section: &str) -> Option<&mut serde_json::Map<String, Value>> {
+        self.value.pointer_mut(&format!("/settings/{section}")).and_then(Value::as_object_mut)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn dirs() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let launcher = tmp.path().join("Oblyvium Launcher");
+        let sys = tmp.path().join("sys");
+        fs::create_dir_all(&sys).unwrap();
+        (tmp, launcher, sys)
+    }
+
+    #[test]
+    fn first_launch_writes_defaults() {
+        let (_t, launcher, sys) = dirs();
+        let l = load(&launcher, &sys).unwrap();
+        assert!(l.first_launch);
+        let saved: Value = serde_json::from_slice(&fs::read(launcher.join("config.json")).unwrap()).unwrap();
+        assert_eq!(saved["settings"]["game"]["resWidth"], 1280);
+        assert_eq!(saved["settings"]["launcher"]["dataDirectory"], sys.join(".OblyviumLauncher").to_str().unwrap());
+        assert_eq!(saved["notificationsSeen"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn save_replaces_the_whole_file_and_leaves_no_tmp() {
+        let (_t, launcher, sys) = dirs();
+        let l = load(&launcher, &sys).unwrap();
+        l.config.save().unwrap();
+        assert!(!launcher.join("config.json.tmp").exists());
+        let text = fs::read_to_string(launcher.join("config.json")).unwrap();
+        assert!(text.starts_with("{\n    \"settings\""), "4 espaços, como o JSON.stringify da 5.x");
+    }
+
+    #[test]
+    fn corrupt_config_is_kept_as_corrupt_before_new_one() {
+        let (_t, launcher, sys) = dirs();
+        fs::create_dir_all(&launcher).unwrap();
+        fs::write(launcher.join("config.json"), "{ quebrado").unwrap();
+        let l = load(&launcher, &sys).unwrap();
+        assert!(!l.first_launch);
+        assert_eq!(fs::read_to_string(launcher.join("config.json.corrupt")).unwrap(), "{ quebrado");
+        assert_eq!(l.config.value()["settings"]["game"]["resHeight"], 720);
+    }
+
+    #[test]
+    fn json_that_is_not_an_object_counts_as_corrupt() {
+        let (_t, launcher, sys) = dirs();
+        fs::create_dir_all(&launcher).unwrap();
+        fs::write(launcher.join("config.json"), "null").unwrap();
+        load(&launcher, &sys).unwrap();
+        assert!(launcher.join("config.json.corrupt").exists());
+    }
+
+    #[test]
+    fn read_error_does_not_reset_a_good_config() {
+        let (_t, launcher, sys) = dirs();
+        // Uma pasta no lugar do arquivo: a leitura falha sem ser JSON inválido.
+        fs::create_dir_all(launcher.join("config.json")).unwrap();
+        assert!(load(&launcher, &sys).is_err());
+        assert!(!launcher.join("config.json.corrupt").exists());
+    }
+
+    #[test]
+    fn missing_keys_get_defaults_and_existing_values_stay() {
+        let (_t, launcher, sys) = dirs();
+        fs::create_dir_all(&launcher).unwrap();
+        fs::write(
+            launcher.join("config.json"),
+            r#"{"settings":{"game":{"resWidth":1920}},"authenticationDatabase":{"a":{"x":1}},"extra":true}"#,
+        )
+        .unwrap();
+        let l = load(&launcher, &sys).unwrap();
+        let v = l.config.value();
+        assert_eq!(v["settings"]["game"]["resWidth"], 1920);
+        assert_eq!(v["settings"]["game"]["resHeight"], 720);
+        assert_eq!(v["settings"]["launcher"]["discordPresence"], true);
+        assert_eq!(v["authenticationDatabase"], serde_json::json!({"a":{"x":1}}));
+        assert_eq!(v["extra"], true);
+    }
+
+    #[test]
+    fn legacy_config_in_data_dir_is_moved() {
+        let (_t, launcher, sys) = dirs();
+        let legacy = sys.join(".OblyviumLauncher");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("config.json"), r#"{"selectedServer":"rp"}"#).unwrap();
+        let l = load(&launcher, &sys).unwrap();
+        assert!(!l.first_launch);
+        assert!(!legacy.join("config.json").exists());
+        assert_eq!(l.config.value()["selectedServer"], "rp");
+    }
+}
