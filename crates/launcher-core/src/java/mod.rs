@@ -2,6 +2,7 @@
 //! launcher baixou, em `<dados>/runtime/<arch>`: o Java do sistema nunca é usado, como na 5.x.
 
 pub mod probe;
+pub mod remote;
 
 use crate::config::java::is_under_runtime;
 use probe::{applicable, exec_from_root, root_of, Props};
