@@ -89,3 +89,18 @@ Data: 2026-12-10. Plano: `../plans/2026-12-09-tauri-fase0.md`. Em andamento: só
 - Pasta de dados: 22 568 itens, última alteração 07/12/2026 19:23:03, igual antes e depois. A pasta temporária foi apagada.
 - Correções que saíram das revisões: prazo total de 15 s no status do servidor; data de notícia com zona "UTC" e com dia da semana errado; sem `If-None-Match` vazio; lista de notificações vistas gravada na mesma trava do poll (sem perder id) e sem repetidos; marcar como vista fora da fila de comandos.
 - Diferenças da 5.x: datas do RSS só em RFC 2822/ISO; o ping limita o pacote a 1 MiB em vez de 5 leituras; quem espera uma leitura do changelog que falhou tenta de novo.
+
+## Fase 3a (motor de download e arquivos da Mojang)
+
+Feita em 2026-12-10, commits ebc4feb..0665ea0 (local, sem push). 184 testes no launcher-core, clippy limpo.
+
+- **Instalação limpa do 26.3 numa pasta de teste** (`%TEMP%\oblyvium-fase3a`, apagada depois): 5225 arquivos, 617,2 MB em 41,5 s (14,9 MB/s).
+- **Segunda passada (cache, como Jogar):** 5225 arquivos conferidos em 88 ms, nada a baixar.
+- **Terceira passada (`--full`, como Verificar arquivos):** todos os hashes refeitos em 250 ms, nada a baixar.
+- **Bibliotecas:** a regra do helios (`isLibraryCompatible` + natives) rodada em node sobre o mesmo JSON escolhe as mesmas 74 bibliotecas que o Rust; diff vazio.
+- **Comparação com a `.OblyviumLauncher\common` real (só leitura, sha256):** 5192 iguais; 2 diferentes (`versions/26.3/26.3.json` e `assets/indexes/34.json`); 33 "faltando na 5.x".
+  - As diferenças vêm da Mojang, não do código: ela publicou um JSON novo do 26.3 em 2026-12-10 06:59 UTC com outro índice de assets (sha1 4ae5e74d…, antes 1180e516…), que troca o hash de 33 traduções (`minecraft/lang/*.json`). A 5.x abriu às 09:26 com o índice antigo; o Rust baixou o novo e conferiu o sha1. Os 33 "faltando" são essas traduções novas, que a 5.x baixa no próximo Jogar em que ela pegar o JSON novo.
+- **Pasta de dados:** 22962 itens, última mudança 10/12/2026 09:51:16 antes e depois do teste. A contagem subiu desde a 2c (22568) porque o 5.x e o jogo ficaram abertos hoje (logs, instância do usuário, JSONs que a 5.x regrava); nada disso veio do código novo.
+- **Ajustes das revisões:** nomes reservados do Windows ignorados no `safe_join`; data do cache em ns; temporário do cache por processo; troca do `.part` tenta de novo quando o jogo segura o arquivo; `.part` completo e certo só é renomeado; URL inválida falha sem retentar; progresso fora do lock; resposta 206 com faixa errada recomeça; mensagens do JSON da versão mais claras.
+- **Sem teste automático:** troca com o arquivo preso pelo Windows e 206 com faixa errada.
+- **Para depois:** 5xx/429 da CDN ainda param a instalação (igual à 5.x); cancelar pode levar até 30 s com a conexão parada; o exemplo refaz o hash dos baixados para encher o cache (alguns segundos na primeira instalação); em 3b, hash vazio no índice da distribuição vira "sem hash".
