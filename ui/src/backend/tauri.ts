@@ -1,11 +1,15 @@
-// Backend do launcher em Tauri. Fase 2a: janela, configurações, servidores, perfis e mods do modpack vêm do
-// Rust; o resto ainda é a simulação (mock.ts) e é trocado método a método nas fases seguintes.
+// Backend do launcher em Tauri. Fase 2b: janela, configurações, servidores, perfis, mods do modpack e contas vêm
+// do Rust; o resto ainda é a simulação (mock.ts) e é trocado método a método nas fases seguintes.
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createMockBackend } from './mock'
 import { PROFILE_ICONS } from './profile-icons'
 import { UserError } from './types'
-import type { Backend, GameSettings, LauncherSettings, PackMod, ProfileInfo, ProfileSettings, ServerInfo } from './types'
+import type { AccountInfo, Backend, GameSettings, LauncherSettings, PackMod, ProfileInfo, ProfileSettings, ServerInfo } from './types'
+
+/** Contas na ordem em que entraram e a selecionada (AccountsView do Rust). */
+type AccountsView = { list: AccountInfo[]; selected: string | null }
+type LoginReply = { account: AccountInfo; accounts: AccountsView }
 
 type Snapshot = {
   appVersion: string
@@ -14,6 +18,7 @@ type Snapshot = {
   gameSettings: GameSettings
   language: string | null
   maximized: boolean
+  accounts: AccountsView
 }
 
 /** O que a tela lê da distribuição (DistroView do Rust); chaves de packMods e profileSettings por configKey. */
@@ -39,6 +44,14 @@ function setAvailability(mods: PackMod[], parentActive: boolean) {
     m.available = parentActive
     setAvailability(m.children, parentActive && m.enabled)
   }
+}
+
+/** Erro do Rust com título (UserErr) vira UserError; texto solto ganha o título do contexto. */
+function toUserError(e: unknown, title: string): UserError {
+  if (e && typeof e === 'object' && 'title' in e && 'message' in e) {
+    return new UserError(String(e.title), String(e.message))
+  }
+  return new UserError(title, String(e))
 }
 
 export async function createTauriBackend(): Promise<Backend> {
@@ -139,6 +152,58 @@ export async function createTauriBackend(): Promise<Backend> {
     },
     profileSettings: (serverId, profileId) =>
       view?.profileSettings[configKey(serverId, profileId)] ?? { javaPath: null, javaSupported: '' },
+
+    accounts: () => snap.accounts.list,
+    selectedAccountId: () => snap.accounts.selected,
+    selectAccount(id) {
+      const before = snap.accounts
+      if (before.list.some((a) => a.id === id)) snap.accounts = { ...before, selected: id }
+      enqueue(() => invoke<AccountsView>('select_account', { id })).then(
+        (a) => { snap.accounts = a },
+        (e) => {
+          snap.accounts = before
+          fail('select_account')(e)
+        },
+      )
+    },
+    async validateSelectedAccount() {
+      // Na fila: valida a conta que acabou de ser escolhida, não a anterior.
+      try {
+        return await enqueue(() => invoke<boolean>('validate_selected_account'))
+      } catch {
+        return true
+      }
+    },
+    async loginMicrosoft() {
+      // Fora da fila: a janela da Microsoft pode ficar aberta por minutos.
+      try {
+        const r = await invoke<LoginReply | null>('login_microsoft')
+        if (!r) return null
+        snap.accounts = r.accounts
+        return r.account
+      } catch (e) {
+        throw toUserError(e, 'Não foi possível entrar com a Microsoft')
+      }
+    },
+    async loginOffline(name) {
+      try {
+        const r = await enqueue(() => invoke<LoginReply>('login_offline', { name }))
+        snap.accounts = r.accounts
+        return r.account
+      } catch (e) {
+        throw toUserError(e, 'Não foi possível criar a conta')
+      }
+    },
+    async logout(id) {
+      try {
+        const a = await invoke<AccountsView | null>('logout', { id })
+        if (!a) return false
+        snap.accounts = a
+        return true
+      } catch (e) {
+        throw toUserError(e, 'Não foi possível sair da conta')
+      }
+    },
 
     launcherSettings: () => ({ ...snap.launcherSettings }),
     setLauncherSetting(key, value) {
