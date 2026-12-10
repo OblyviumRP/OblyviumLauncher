@@ -62,3 +62,13 @@ Data: 2026-12-10. Plano: `../plans/2026-12-09-tauri-fase0.md`. Em andamento: só
 - Pasta de dados (decidido pelo Erick em 2026-12-10): o launcher em Tauri usa a mesma pasta da 5.x
   (`.OblyviumLauncher`). Até a Fase 3 (download com hash conferido arquivo a arquivo) ele só lê dessa pasta;
   gravar nela começa na Fase 3.
+
+## Fase 2a (distribuição, servidores, perfis e mods)
+
+- `cargo test --workspace`: 83 passaram (79 no launcher-core); clippy sem avisos; build da interface sem erro.
+- Conferência na janela (2026-12-10): o jogador conferiu a lista da Task 10 e respondeu "está tudo certo". A distribuição de verdade foi baixada (`distribution.json` de 65 548 bytes na pasta temporária) e o servidor escolhido ficou gravado na config.
+- Pasta de dados: 22 568 arquivos, última alteração 07/12/2026 19:23:03, igual antes e depois.
+- Revisões: cada task passou por revisão contra a 5.x. Correções que saíram delas: Java por plataforma igual ao helios, cena do card com emoji, fsync da cópia da distribuição, e na interface fila única de comandos, volta ao último estado confirmado quando um comando falha, propagação do `available` dos mods filhos e cópia nova da lista ao renomear perfil.
+- Ficou para a Fase 3: migração de pastas de servidor com versão no id; lixeira da pasta do perfil excluído.
+- Ficou para a Fase 4: travas "Jogo aberto" ao trocar e excluir perfil.
+- Pendências pequenas: falha de comando só vai para o console (a 5.x mostrava aviso), porque o contrato não tem evento de mudança; `..` no caminho do Java não é resolvido no Mac/Linux.
