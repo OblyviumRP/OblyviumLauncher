@@ -99,8 +99,8 @@ pub fn serve_routes(routes: Vec<Route>) -> Server {
             *hit += 1;
             let first = *hit == 1;
             let (mut status, mut extra, mut resp, ranges, cut) = match routes.get(&path) {
-                Some(r) => (r.status, r.headers.clone(), r.body.clone(), r.ranges, r.cut_first),
-                None => (404, Vec::new(), String::new(), false, None),
+                Some(r) => (r.status, r.headers.clone(), r.body.clone().into_bytes(), r.ranges, r.cut_first),
+                None => (404, Vec::new(), Vec::new(), false, None),
             };
             let from = headers
                 .get("range")
@@ -110,10 +110,10 @@ pub fn serve_routes(routes: Vec<Route>) -> Server {
             if let (true, 200, Some(from)) = (ranges, status, from) {
                 if from < resp.len() {
                     extra.push(("Content-Range".into(), format!("bytes {from}-{}/{}", resp.len() - 1, resp.len())));
-                    resp = resp[from..].to_string();
+                    resp = resp[from..].to_vec();
                     status = 206;
                 } else {
-                    resp = String::new();
+                    resp = Vec::new();
                     status = 416;
                 }
             }
@@ -126,8 +126,8 @@ pub fn serve_routes(routes: Vec<Route>) -> Server {
             } else {
                 let _ = write!(s, "{head}Content-Length: {}\r\n\r\n", resp.len());
                 let send = match cut {
-                    Some(n) if first => &resp.as_bytes()[..n.min(resp.len())],
-                    _ => resp.as_bytes(),
+                    Some(n) if first => &resp[..n.min(resp.len())],
+                    _ => &resp[..],
                 };
                 let _ = s.write_all(send);
             }

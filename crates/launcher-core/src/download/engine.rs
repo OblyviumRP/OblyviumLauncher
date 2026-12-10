@@ -1,10 +1,10 @@
 //! Fila de downloads: limite fixo de simultâneos (15, como o helios), `.part` + rename, hash conferido enquanto o
 //! arquivo chega, retomada por `Range` e as tentativas do helios (10, com 1 s entre elas, só em falha de conexão).
 
-use super::hash::{same, Algo, Hasher};
+use super::hash::{hash_file, same, Algo, Hasher};
 use super::Asset;
 use futures_util::{stream, TryStreamExt};
-use reqwest::header::RANGE;
+use reqwest::header::{CONTENT_RANGE, RANGE};
 use reqwest::StatusCode;
 use serde::Serialize;
 use std::collections::HashSet;
@@ -70,15 +70,27 @@ struct Meter {
 }
 
 impl Meter {
-    fn add(&mut self, n: u64, file: &str, progress: &(dyn Fn(Progress) + Sync)) {
+    /// Devolve o aviso a mandar, para quem chama mandar fora do lock.
+    fn add(&mut self, n: u64, file: &str) -> Option<Progress> {
         self.done += n;
         let dt = self.last_at.elapsed();
-        if dt >= EMIT_EVERY {
-            self.speed = (self.done.saturating_sub(self.last_done) as f64 / dt.as_secs_f64()) as u64;
-            self.last_at = Instant::now();
-            self.last_done = self.done;
-            progress(Progress { done: self.done, total: self.total, speed: self.speed, file: file.to_string() });
+        if dt < EMIT_EVERY {
+            return None;
         }
+        self.speed = (self.done.saturating_sub(self.last_done) as f64 / dt.as_secs_f64()) as u64;
+        self.last_at = Instant::now();
+        self.last_done = self.done;
+        Some(self.snapshot(file))
+    }
+
+    /// Bytes que já estavam no `.part` de antes: contam no total, não na velocidade.
+    fn resume(&mut self, n: u64) {
+        self.done += n;
+        self.last_done += n;
+    }
+
+    fn snapshot(&self, file: &str) -> Progress {
+        Progress { done: self.done, total: self.total, speed: self.speed, file: file.to_string() }
     }
 
     /// Bytes que vão ser baixados de novo (o arquivo recomeçou do zero).
@@ -110,6 +122,13 @@ impl Ctx<'_> {
     fn meter(&self) -> MutexGuard<'_, Meter> {
         self.meter.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn add(&self, n: u64, file: &str) {
+        let p = self.meter().add(n, file);
+        if let Some(p) = p {
+            (self.progress)(p);
+        }
+    }
 }
 
 fn io_fail(path: &Path) -> impl Fn(io::Error) -> Attempt + Copy + '_ {
@@ -129,7 +148,30 @@ fn feed(part: &Path, h: &mut Hasher) -> io::Result<()> {
     }
 }
 
-// shortcut: grava com std::fs dentro do async (pedaços pequenos, disco local); trocar por spawn_blocking se a medição mostrar a fila parada em disco.
+/// Troca o `.part` pelo arquivo final. No Windows a troca falha com o arquivo aberto (jogo, antivírus): tenta mais 3
+/// vezes e, se não der, deixa o `.part` inteiro para a próxima vez só renomear.
+async fn finish(part: &Path, path: &Path) -> Result<(), Attempt> {
+    let mut left = 3;
+    loop {
+        match fs::rename(part, path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && left > 0 => {
+                left -= 1;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                return Err(Attempt::Fail(DlError::Io {
+                    path: path.to_path_buf(),
+                    message: format!("{e} (o arquivo pode estar aberto pelo jogo)"),
+                }))
+            }
+            Err(e) => return Err(io_fail(path)(e)),
+        }
+    }
+}
+
+// shortcut: grava com std::fs dentro do async (pedaços pequenos, disco local), e `feed`/`hash_file` leem o `.part` que já
+// existia também de forma síncrona; trocar por spawn_blocking se a medição mostrar a fila parada em disco.
 async fn fetch(cx: &Ctx<'_>, a: &Asset, counted: &mut u64) -> Result<(), Attempt> {
     let part = part_path(&a.path);
     let fail = io_fail(&part);
@@ -137,11 +179,27 @@ async fn fetch(cx: &Ctx<'_>, a: &Asset, counted: &mut u64) -> Result<(), Attempt
         fs::create_dir_all(dir).map_err(fail)?;
     }
     let have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    let name = a.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // `.part` completo e certo (a troca falhou da outra vez): só renomeia.
+    if let (Some(size), Some((algo, want))) = (a.size, &a.hash) {
+        if have > 0 && have == size && hash_file(&part, *algo).is_ok_and(|h| same(&h, want)) {
+            cx.meter().resume(have.saturating_sub(*counted));
+            *counted = (*counted).max(have);
+            return finish(&part, &a.path).await;
+        }
+    }
     let mut req = cx.client.get(&a.url);
     if have > 0 {
         req = req.header(RANGE, format!("bytes={have}-"));
     }
-    let mut res = req.send().await.map_err(|e| Attempt::Retry(e.to_string()))?;
+    let mut res = req.send().await.map_err(|e| {
+        // URL inválida ou redirecionamento demais: tentar de novo não muda nada.
+        if e.is_builder() || e.is_redirect() {
+            Attempt::Fail(DlError::Network { url: a.url.clone(), message: e.to_string() })
+        } else {
+            Attempt::Retry(e.to_string())
+        }
+    })?;
     let status = res.status();
     if status == StatusCode::RANGE_NOT_SATISFIABLE {
         // `.part` maior que o arquivo (outra versão dele): recomeça.
@@ -152,14 +210,19 @@ async fn fetch(cx: &Ctx<'_>, a: &Asset, counted: &mut u64) -> Result<(), Attempt
         return Err(Attempt::Fail(DlError::Http { url: a.url.clone(), status: status.as_u16() }));
     }
     let algo: Option<Algo> = a.hash.as_ref().map(|(al, _)| *al);
-    let name = a.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let resumed = have > 0 && status == StatusCode::PARTIAL_CONTENT;
+    // 206 de outro trecho que não o pedido: trata como resposta inteira e recomeça com ela.
+    let range_ok = res
+        .headers()
+        .get(CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with(&format!("bytes {have}-")));
+    let resumed = have > 0 && status == StatusCode::PARTIAL_CONTENT && range_ok;
     let (mut file, mut hasher) = if resumed {
         let mut h = algo.map(Hasher::new);
         if let Some(h) = h.as_mut() {
             feed(&part, h).map_err(fail)?;
         }
-        cx.meter().add(have.saturating_sub(*counted), &name, cx.progress);
+        cx.meter().resume(have.saturating_sub(*counted));
         *counted = (*counted).max(have);
         (OpenOptions::new().append(true).open(&part).map_err(fail)?, h)
     } else {
@@ -178,7 +241,7 @@ async fn fetch(cx: &Ctx<'_>, a: &Asset, counted: &mut u64) -> Result<(), Attempt
                     h.update(&bytes);
                 }
                 *counted += bytes.len() as u64;
-                cx.meter().add(bytes.len() as u64, &name, cx.progress);
+                cx.add(bytes.len() as u64, &name);
             }
             Ok(None) => break,
             Err(e) => return Err(Attempt::Retry(e.to_string())),
@@ -199,7 +262,7 @@ async fn fetch(cx: &Ctx<'_>, a: &Asset, counted: &mut u64) -> Result<(), Attempt
             });
         }
     }
-    fs::rename(&part, &a.path).map_err(io_fail(&a.path))
+    finish(&part, &a.path).await
 }
 
 async fn one(cx: &Ctx<'_>, a: &Asset, opts: &Options) -> Result<(), DlError> {
@@ -243,8 +306,8 @@ pub async fn download_all(
     stream::iter(list.into_iter().map(Ok))
         .try_for_each_concurrent(opts.concurrency.max(1), |a| one(&cx, a, opts))
         .await?;
-    let m = cx.meter();
-    progress(Progress { done: m.done, total: m.total, speed: m.speed, file: String::new() });
+    let last = cx.meter().snapshot("");
+    progress(last);
     Ok(())
 }
 
@@ -371,6 +434,33 @@ mod tests {
         let (r, _) = run(std::slice::from_ref(&a), &quick()).await;
         r.unwrap();
         assert_eq!(fs::read_to_string(&a.path).unwrap(), BODY);
+    }
+
+    #[tokio::test]
+    async fn complete_part_with_the_right_hash_is_only_renamed() {
+        let srv = serve_routes(vec![Route::new("/a", 200, BODY)]);
+        let dir = tempfile::tempdir().unwrap();
+        let a = asset(&srv.base, dir.path(), "a", BODY);
+        fs::create_dir_all(a.path.parent().unwrap()).unwrap();
+        fs::write(part_path(&a.path), BODY).unwrap();
+        let (r, seen) = run(std::slice::from_ref(&a), &quick()).await;
+        r.unwrap();
+        assert_eq!(fs::read_to_string(&a.path).unwrap(), BODY);
+        assert!(!part_path(&a.path).exists());
+        assert_eq!(srv.requests().len(), 0);
+        assert_eq!(seen.last().unwrap().done, 36);
+    }
+
+    #[tokio::test]
+    async fn invalid_url_fails_without_retrying() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = asset("", dir.path(), "a", BODY);
+        a.url = "http://[bad".into();
+        let slow = Options { concurrency: 1, retries: 2, retry_delay: Duration::from_secs(1) };
+        let start = Instant::now();
+        let (r, _) = run(std::slice::from_ref(&a), &slow).await;
+        assert!(matches!(r, Err(DlError::Network { .. })), "{r:?}");
+        assert!(start.elapsed() < Duration::from_millis(500), "{:?}", start.elapsed());
     }
 
     #[tokio::test]
