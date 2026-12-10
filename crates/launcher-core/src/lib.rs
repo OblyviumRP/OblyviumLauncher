@@ -10,6 +10,7 @@ pub mod java;
 pub mod launch;
 pub mod mojang;
 pub mod prepare;
+pub mod profile_content;
 pub mod status;
 pub mod vac;
 
