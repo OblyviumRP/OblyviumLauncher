@@ -76,6 +76,13 @@ export async function createTauriBackend(): Promise<Backend> {
     return p
   }
   let seq = 0
+  // Contas: mesma regra da visão — falha volta ao último estado confirmado pelo Rust, e só na mudança mais nova.
+  let accSeq = 0
+  let confirmedAccounts = snap.accounts
+  const gotAccounts = (a: AccountsView) => {
+    snap.accounts = a
+    confirmedAccounts = a
+  }
   /** Aplica a mudança na visão na hora e manda o comando; se falhar e for a última mudança, volta a visão. */
   const send = (cmd: string, args: Record<string, unknown>, change?: (v: DistroView) => void) => {
     const id = ++seq
@@ -156,12 +163,16 @@ export async function createTauriBackend(): Promise<Backend> {
     accounts: () => snap.accounts.list,
     selectedAccountId: () => snap.accounts.selected,
     selectAccount(id) {
-      const before = snap.accounts
-      if (before.list.some((a) => a.id === id)) snap.accounts = { ...before, selected: id }
+      const mine = ++accSeq
+      if (snap.accounts.list.some((a) => a.id === id)) snap.accounts = { ...snap.accounts, selected: id }
       enqueue(() => invoke<AccountsView>('select_account', { id })).then(
-        (a) => { snap.accounts = a },
+        (a) => {
+          confirmedAccounts = a
+          if (mine === accSeq) snap.accounts = a
+        },
         (e) => {
-          snap.accounts = before
+          // Como send(): volta ao que o Rust confirmou, e só se nada mais novo mexeu nas contas.
+          if (mine === accSeq) snap.accounts = confirmedAccounts
           fail('select_account')(e)
         },
       )
@@ -177,9 +188,12 @@ export async function createTauriBackend(): Promise<Backend> {
     async loginMicrosoft() {
       // Fora da fila: a janela da Microsoft pode ficar aberta por minutos.
       try {
+        // Fora da fila, mas depois dela: uma troca de conta pendente chega ao Rust antes, e a resposta é a mais nova.
+        await queue.catch(() => {})
         const r = await invoke<LoginReply | null>('login_microsoft')
         if (!r) return null
-        snap.accounts = r.accounts
+        ++accSeq
+        gotAccounts(r.accounts)
         return r.account
       } catch (e) {
         throw toUserError(e, 'Não foi possível entrar com a Microsoft')
@@ -188,7 +202,8 @@ export async function createTauriBackend(): Promise<Backend> {
     async loginOffline(name) {
       try {
         const r = await enqueue(() => invoke<LoginReply>('login_offline', { name }))
-        snap.accounts = r.accounts
+        ++accSeq
+        gotAccounts(r.accounts)
         return r.account
       } catch (e) {
         throw toUserError(e, 'Não foi possível criar a conta')
@@ -196,9 +211,11 @@ export async function createTauriBackend(): Promise<Backend> {
     },
     async logout(id) {
       try {
+        await queue.catch(() => {})
         const a = await invoke<AccountsView | null>('logout', { id })
         if (!a) return false
-        snap.accounts = a
+        ++accSeq
+        gotAccounts(a)
         return true
       } catch (e) {
         throw toUserError(e, 'Não foi possível sair da conta')
