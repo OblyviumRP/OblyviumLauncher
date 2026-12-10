@@ -164,6 +164,15 @@ pub fn os_release() -> String {
 
 /// `ProcessBuilder.build()` até antes do `spawn`: grava as listas de mods, extrai os nativos, põe o VAC, apaga o
 /// `sentinel` e devolve o comando. O Java tem que estar dentro de `runtime` da pasta de dados.
+/// `<temp>/WCNatives/<32 hex>`: a pasta dos nativos de uma abertura (`getTempNativeFolder` e `pseudoRandomBytes(16)`
+/// da 5.x). Só o caminho: o `build` cria e o `game::spawn` apaga quando o jogo fecha.
+pub fn natives_dir(temp: &Path) -> io::Result<PathBuf> {
+    use ring::rand::SecureRandom;
+    let mut b = [0u8; 16];
+    ring::rand::SystemRandom::new().fill(&mut b).map_err(|_| io::Error::other("sem fonte de aleatório"))?;
+    Ok(temp.join("WCNatives").join(b.iter().map(|x| format!("{x:02x}")).collect::<String>()))
+}
+
 pub fn build(i: &Inputs) -> Result<Command, String> {
     std::fs::create_dir_all(i.game_dir).map_err(|e| format!("{}: {e}", i.game_dir.display()))?;
     let key = i.config_key;
@@ -209,5 +218,17 @@ mod tests {
         assert_eq!(address(&server("a.b:025570")).unwrap(), ("a.b".into(), "25570".into()), "Number() tira o zero");
         assert!(address(&server("a.b:x")).is_err());
         assert!(address(&server("a.b:1.5")).is_err());
+    }
+
+    #[test]
+    fn natives_dir_is_wcnatives_with_32_random_hex() {
+        let a = natives_dir(Path::new("/tmp")).unwrap();
+        let b = natives_dir(Path::new("/tmp")).unwrap();
+        assert_eq!(a.parent().unwrap(), Path::new("/tmp").join("WCNatives"));
+        let name = a.file_name().unwrap().to_str().unwrap();
+        assert_eq!(name.len(), 32);
+        assert!(name.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert_ne!(a, b);
+        assert!(!a.exists(), "só o caminho: o build cria");
     }
 }

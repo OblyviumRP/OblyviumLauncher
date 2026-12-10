@@ -78,16 +78,35 @@ fn random_name() -> std::io::Result<String> {
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
+/// O `vac.bin` do build, embutido quando o build-c.cjs gerou `vac-native/` (o mesmo arquivo que a 5.x leva nos recursos).
+#[cfg(vac_bundle)]
+const BUNDLE: Option<&[u8]> = Some(include_bytes!("../vac-native/vac.bin"));
+#[cfg(not(vac_bundle))]
+const BUNDLE: Option<&[u8]> = None;
+
+/// Decifra e grava agente e mod em `dir`; a cópia decifrada é zerada antes de sair.
+fn unpack_sealed(sealed: &[u8], dir: &std::path::Path) -> std::io::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let mut plain = open_bundle(sealed).ok_or_else(|| std::io::Error::other("vac.bin inválido"))?;
+    let out = split(&plain, dir, &random_name);
+    plain.fill(0);
+    out
+}
+
 /// `unpackVac` da 5.x: agente e mod do `vac.bin` em `dir` com nomes aleatórios. `None` sem o módulo ou sem o
 /// arquivo (o jogo abre sem o VAC, como na 5.x).
 pub fn unpack(bundle: &std::path::Path, dir: &std::path::Path) -> std::io::Result<Option<(std::path::PathBuf, std::path::PathBuf)>> {
     if !available() || !bundle.exists() {
         return Ok(None);
     }
-    let mut plain = open_bundle(&std::fs::read(bundle)?).ok_or_else(|| std::io::Error::other("vac.bin inválido"))?;
-    let out = split(&plain, dir, &random_name);
-    plain.fill(0);
-    out.map(Some)
+    unpack_sealed(&std::fs::read(bundle)?, dir).map(Some)
+}
+
+/// O `unpack` com o `vac.bin` embutido no executável.
+pub fn unpack_built_in(dir: &std::path::Path) -> std::io::Result<Option<(std::path::PathBuf, std::path::PathBuf)>> {
+    match BUNDLE {
+        Some(sealed) if available() => unpack_sealed(sealed, dir).map(Some),
+        _ => Ok(None),
+    }
 }
 
 #[cfg(test)]
@@ -132,5 +151,24 @@ mod tests {
     fn unpack_without_bundle_is_none() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(unpack(&dir.path().join("vac.bin"), dir.path()).unwrap(), None);
+    }
+
+    #[cfg(all(vac_native, vac_bundle))]
+    #[test]
+    fn built_in_bundle_unpacks_like_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vac-native").join("vac.bin");
+        let (a1, m1) = unpack(&file, &tmp.path().join("arquivo")).unwrap().unwrap();
+        let (a2, m2) = unpack_built_in(&tmp.path().join("embutido")).unwrap().unwrap();
+        assert_eq!(std::fs::read(a1).unwrap(), std::fs::read(a2).unwrap());
+        assert_eq!(std::fs::read(m1).unwrap(), std::fs::read(m2).unwrap());
+    }
+
+    #[cfg(not(all(vac_native, vac_bundle)))]
+    #[test]
+    fn without_the_vac_sources_the_game_opens_without_vac() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(unpack_built_in(tmp.path()).unwrap().is_none());
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
     }
 }
