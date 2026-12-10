@@ -3,6 +3,7 @@ pub mod config;
 pub mod distro;
 pub mod download;
 pub mod feeds;
+pub mod mojang;
 pub mod status;
 pub mod vac;
 
