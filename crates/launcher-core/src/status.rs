@@ -11,6 +11,7 @@ use tokio::time::timeout;
 const PROTOCOL: u32 = 47;
 /// Como o `socket.setTimeout(5000)` do helios: tempo sem nenhum byte, não tempo total.
 const IDLE: Duration = Duration::from_secs(5);
+const TOTAL: Duration = Duration::from_secs(15);
 /// shortcut: a 5.x desiste depois de 5 pedaços lidos; aqui o limite é o tamanho do pacote. Status com ícone cabe folgado.
 const MAX_FRAME: u32 = 1024 * 1024;
 
@@ -132,6 +133,11 @@ pub async fn ping(host: &str, port: u16, idle: Duration) -> Result<Value, String
 
 /// `None` em qualquer falha, como o `catch` do electron.ts. O ping conta desde antes do SRV, como na 5.x.
 pub async fn server_status(address: &str) -> Option<Status> {
+    // Prazo total (SRV + conexão + leituras): um servidor que manda um byte por vez não segura o card.
+    timeout(TOTAL, status_inner(address)).await.ok()?
+}
+
+async fn status_inner(address: &str) -> Option<Status> {
     let started = Instant::now();
     let (mut host, mut port) = parse_address(address)?;
     if let Some((h, p)) = srv(&host).await {
