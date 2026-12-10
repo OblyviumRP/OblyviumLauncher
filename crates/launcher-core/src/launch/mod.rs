@@ -7,6 +7,7 @@ pub mod maven;
 pub mod memory;
 pub mod mods;
 pub mod ticket;
+pub mod vulkan;
 
 use crate::config::Config;
 use crate::distro::{js_truthy, Server};
