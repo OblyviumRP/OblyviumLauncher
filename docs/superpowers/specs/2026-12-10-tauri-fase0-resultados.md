@@ -133,3 +133,36 @@ Configurações do jogador, arquivo estragado e troca de versão (mesma pasta, u
 Pasta de dados: 22962 itens, última gravação 09:51:16 antes e depois (nada gravado pelo exemplo). Pasta de teste apagada.
 
 Sem teste automático: rename travado pelo Windows no meio do conteúdo; o leitor de `oblyvium/` do jogo (não está em nenhum repositório local; o layout foi mantido igual byte a byte). Fica para depois: verificação em `spawn_blocking` e ligação com o Tauri (depois da conferência da 3c); lista de bloqueio do Modrinth com as telas de mods.
+
+## Fase 3c (Java, migração e lixeira do perfil)
+
+Commits: f65c733, 77fb1e8, c4f26bd, 33c624c (Java: conferir, achar, Adoptium/Corretto, baixar e extrair), e8e83f8 (migração dos ids com versão), 24a4be8 (lixeira do perfil), f53832b (exemplo `java`), 92dae01 e 2d0c23c (ajustes das duas revisões, ambas APROVADAS). `cargo test --workspace`: 248 no launcher-core (+1, 3, 1), 3 ignorados; clippy `-D warnings` limpo. O teste com a lixeira de verdade (`real_trash_round_trip`, ignorado por padrão) passou: a pasta foi para a lixeira e foi tirada de lá.
+
+Revisões:
+- Java: código igual ao plano; regex de versão, filtro e ordem iguais ao helios; a API real do Adoptium (78 entradas para o 25) dá `OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip` (~141 MB), cujo primeiro item é `jdk-25.0.5.1+2/`; zip 9 e tar recusam caminho que sai da pasta.
+- Migração e lixeira: paridade com `servermigration.js` e `profilemanager.remove`; a mudança de propósito (ids anteriores mantidos quando um falha) confere.
+- Ajustes: troca da pasta do JDK com repetição em acesso negado (antivírus logo depois de extrair) e sem apagar a pasta velha antes da nova entrar; `replacen` no `javaw.exe`; desfazer que falha na migração vai no erro com as pastas que não voltaram; versão do id só com dígitos ASCII; exemplos recusam a pasta do launcher pelo caminho absoluto (conferido rodando com `.` de dentro de uma `.OblyviumLauncher` falsa no temp).
+- Ficou de lado (menor): faixa de versão com espaço ou `||` não lê no Rust (a distribuição só gera `>=N.x`); candidatos perdedores da migração não são normalizados na config; parte de versão maior que u64.
+
+## Fim da Fase 3 (pasta vazia preparada pelo Rust inteiro)
+
+`%TEMP%\oblyvium-fase3`, 10/12 ~11:30, `pack` e depois `java` duas vezes, com a 5.x e o jogo abertos:
+- pack: 5283 conferidos (58 do pack), 685,8 MB em 69,0 s (a rede estava mais lenta que na 3b); rede e loja `Some(true)`.
+- java, 1ª: `Missing` → Adoptium → baixou e extraiu `jdk-25.0.5.1+2` em 4,8 s no total; busca depois acha o mesmo; `java.version` 25.0.5.1, Eclipse Adoptium (sondado de verdade). `runtime/x64` só com a pasta do JDK, sem `.zip`, `.extraindo` ou `.velho`.
+- java, 2ª: achou sem baixar, 0,7 s.
+
+Comparação sha256 com a `.OblyviumLauncher` (só leitura):
+- `common/`: 5258 iguais; diferentes só `versions/26.3/26.3.json` e `assets/indexes/34.json`, que a 5.x regrava com outra formatação (a 3a confere os dois pelo sha1 da Mojang); 0 objetos faltando (a 5.x baixou o índice novo às 11:27, ver abaixo).
+- `instances/oblyviumvulkan/`: 7855 iguais; diferenças só nas 10 configurações do jogador.
+- `runtime/x64`: a 5.x tem `jdk-25.0.4.1+1` e o Adoptium agora entrega `jdk-25.0.5.1+2`; a lista de arquivos é a mesma (431 = 431, nenhum a mais ou a menos). Conteúdo não comparado (versões diferentes).
+- Nenhum `.part`.
+
+Pasta de dados: 22962 itens / 09:51:16 antes; 22997 / 11:28:12 depois. A diferença é do jogador: às 11:27:39 a 5.x abriu o jogo (`javaw`) na instância de modpack `inst-4f3c6f02` (26.2 Forge) e gravou `common/assets/indexes` (2), `common/assets/objects` (64), `common/instancias-meta/26.2-forge-65.1.7.json` e arquivos de `instancias/inst-4f3c6f02`. Nenhum caminho que os exemplos gravam (só `%TEMP%`). Pastas de teste apagadas.
+
+Conclusão: a pasta vazia preparada pelo Rust (3a + 3b + 3c) bate com a da 5.x hash a hash, menos as configurações do jogador, a formatação dos 2 JSONs da Mojang e a versão do JDK que o Adoptium publicou depois.
+
+O que liga no app na fase seguinte:
+- migração (`Config::migrate_versioned_ids`) no carregamento e no `distro::sync`, gravando a config quando `moved` não vem vazio;
+- Jogar = `prepare::run` + `java::find` (`Other` → gravar o executável; `Missing` → perguntar e `java::install::install`) + gravar a config;
+- apagar perfil = `instance::remove_profile` com `move_to_trash` + gravar a config;
+- `spawn_blocking` na verificação, na sondagem do Java e na extração; progresso do download do Java na interface.
