@@ -93,4 +93,17 @@ mod tests {
         assert!(!migrate_legacy_data_directory(&mut json!({}), &sys(), &data()));
         assert!(!migrate_legacy_data_directory(&mut json!({"settings":null}), &sys(), &data()));
     }
+
+    #[test]
+    fn nation_network_launcher2_folder_is_not_the_old_one() {
+        let dir = sys().join(".NationNetworkLauncher2");
+        let mut c = json!({
+            "settings":{"launcher":{"dataDirectory": dir.to_string_lossy()}},
+            "javaConfig":{"a":{"executable": dir.join("runtime/bin/javaw.exe").to_string_lossy()}}
+        });
+        let java = c["javaConfig"]["a"]["executable"].clone();
+        assert!(!migrate_legacy_data_directory(&mut c, &sys(), &data()));
+        assert_eq!(c["settings"]["launcher"]["dataDirectory"], dir.to_string_lossy().as_ref());
+        assert_eq!(c["javaConfig"]["a"]["executable"], java);
+    }
 }
