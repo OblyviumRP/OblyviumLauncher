@@ -105,6 +105,7 @@ impl AuthError {
 
 /// Cliente das chamadas de conta.
 /// shortcut: a 5.x não tinha prazo; 30 s só evita esperar para sempre, e falha de rede não derruba a conta.
+/// Sem as duas novas tentativas que o got fazia no GET do perfil: numa rede instável a conta só fica como está.
 pub fn client() -> Result<Client, AuthError> {
     Client::builder().timeout(Duration::from_secs(30)).build().map_err(|_| AuthError::unknown())
 }
@@ -253,6 +254,11 @@ pub(crate) mod tests {
         let login: Value = serde_json::from_str(&r[3].body).unwrap();
         assert_eq!(login["identityToken"], "XBL3.0 x=UHS;XSTS");
         assert_eq!(r[4].headers["authorization"], "Bearer MC");
+        assert_eq!(r[0].headers["content-type"], "application/x-www-form-urlencoded");
+        for x in &r[1..4] {
+            assert_eq!(x.headers["accept"], "application/json", "{}", x.path);
+            assert_eq!(x.headers["content-type"], "application/json", "{}", x.path);
+        }
     }
 
     #[tokio::test]
