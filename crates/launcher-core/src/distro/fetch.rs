@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 pub const REMOTE_URL: &str = "https://launcher.oblyvium.com.br/distribution.json";
-/// Mensagem do boot da 5.x quando não há distribuição nenhuma.
+/// Mensagem nova (a 5.x só mostrava o erro cru) quando não há distribuição nenhuma.
 pub const LOAD_ERROR: &str = "Não foi possível carregar a lista de servidores. Verifique a conexão e abra o launcher de novo.";
 const FILE: &str = "distribution.json";
 
@@ -27,7 +27,9 @@ fn pull_local(dir: &Path) -> Option<Distribution> {
 fn write_local(dir: &Path, raw: &Value) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join("distribution.json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(raw)?)?;
+    let mut f = std::fs::File::create(&tmp)?;
+    std::io::Write::write_all(&mut f, &serde_json::to_vec(raw)?)?;
+    f.sync_all()?;
     std::fs::rename(tmp, dir.join(FILE))
 }
 
