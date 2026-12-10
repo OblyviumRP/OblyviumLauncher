@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod java;
 pub mod legacy;
+pub mod migration;
 pub mod profiles;
 pub mod ram;
 pub mod settings;
