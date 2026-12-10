@@ -104,16 +104,19 @@ fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     fs::remove_file(from)
 }
 
-pub fn load(launcher_dir: &Path, sys_root: &Path) -> io::Result<Loaded> {
+/// `move_legacy`: adota a config antiga (`<sys_root>/.OblyviumLauncher/config.json`) quando não há
+/// `config.json` na pasta do launcher. Com `false` a antiga fica onde está e não conta para `first_launch`.
+pub fn load(launcher_dir: &Path, sys_root: &Path, move_legacy: bool) -> io::Result<Loaded> {
     let data_path = sys_root.join(DATA_DIR);
     let path = launcher_dir.join("config.json");
     let legacy_path = data_path.join("config.json");
-    let first_launch = !path.exists() && !legacy_path.exists();
+    let legacy_exists = move_legacy && legacy_path.exists();
+    let first_launch = !path.exists() && !legacy_exists;
     let defaults = default_config(&data_path);
 
     if !path.exists() {
         fs::create_dir_all(launcher_dir)?;
-        if legacy_path.exists() {
+        if legacy_exists {
             move_file(&legacy_path, &path)?;
         } else {
             let config = Config { path, value: defaults };
@@ -189,14 +192,14 @@ mod tests {
         let (_t, launcher, sys) = dirs();
         fs::create_dir_all(&launcher).unwrap();
         fs::write(launcher.join("config.json"), r#"{"settings":null}"#).unwrap();
-        let l = load(&launcher, &sys).unwrap();
+        let l = load(&launcher, &sys, true).unwrap();
         assert_eq!(l.config.value["settings"]["game"]["resWidth"], 1280);
     }
 
     #[test]
     fn first_launch_writes_defaults() {
         let (_t, launcher, sys) = dirs();
-        let l = load(&launcher, &sys).unwrap();
+        let l = load(&launcher, &sys, true).unwrap();
         assert!(l.first_launch);
         let saved: Value = serde_json::from_slice(&fs::read(launcher.join("config.json")).unwrap()).unwrap();
         assert_eq!(saved["settings"]["game"]["resWidth"], 1280);
@@ -207,7 +210,7 @@ mod tests {
     #[test]
     fn save_replaces_the_whole_file_and_leaves_no_tmp() {
         let (_t, launcher, sys) = dirs();
-        let l = load(&launcher, &sys).unwrap();
+        let l = load(&launcher, &sys, true).unwrap();
         l.config.save().unwrap();
         assert!(!launcher.join("config.json.tmp").exists());
         let text = fs::read_to_string(launcher.join("config.json")).unwrap();
@@ -219,7 +222,7 @@ mod tests {
         let (_t, launcher, sys) = dirs();
         fs::create_dir_all(&launcher).unwrap();
         fs::write(launcher.join("config.json"), "{ quebrado").unwrap();
-        let l = load(&launcher, &sys).unwrap();
+        let l = load(&launcher, &sys, true).unwrap();
         assert!(!l.first_launch);
         assert_eq!(fs::read_to_string(launcher.join("config.json.corrupt")).unwrap(), "{ quebrado");
         assert_eq!(l.config.value()["settings"]["game"]["resHeight"], 720);
@@ -230,7 +233,7 @@ mod tests {
         let (_t, launcher, sys) = dirs();
         fs::create_dir_all(&launcher).unwrap();
         fs::write(launcher.join("config.json"), "null").unwrap();
-        load(&launcher, &sys).unwrap();
+        load(&launcher, &sys, true).unwrap();
         assert!(launcher.join("config.json.corrupt").exists());
     }
 
@@ -239,7 +242,7 @@ mod tests {
         let (_t, launcher, sys) = dirs();
         // Uma pasta no lugar do arquivo: a leitura falha sem ser JSON inválido.
         fs::create_dir_all(launcher.join("config.json")).unwrap();
-        assert!(load(&launcher, &sys).is_err());
+        assert!(load(&launcher, &sys, true).is_err());
         assert!(!launcher.join("config.json.corrupt").exists());
     }
 
@@ -252,7 +255,7 @@ mod tests {
             r#"{"settings":{"game":{"resWidth":1920}},"authenticationDatabase":{"a":{"x":1}},"extra":true}"#,
         )
         .unwrap();
-        let l = load(&launcher, &sys).unwrap();
+        let l = load(&launcher, &sys, true).unwrap();
         let v = l.config.value();
         assert_eq!(v["settings"]["game"]["resWidth"], 1920);
         assert_eq!(v["settings"]["game"]["resHeight"], 720);
@@ -267,9 +270,22 @@ mod tests {
         let legacy = sys.join(".OblyviumLauncher");
         fs::create_dir_all(&legacy).unwrap();
         fs::write(legacy.join("config.json"), r#"{"selectedServer":"rp"}"#).unwrap();
-        let l = load(&launcher, &sys).unwrap();
+        let l = load(&launcher, &sys, true).unwrap();
         assert!(!l.first_launch);
         assert!(!legacy.join("config.json").exists());
         assert_eq!(l.config.value()["selectedServer"], "rp");
+    }
+
+    #[test]
+    fn legacy_config_stays_when_not_moving() {
+        let (_t, launcher, sys) = dirs();
+        let legacy = sys.join(".OblyviumLauncher");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("config.json"), r#"{"selectedServer":"rp"}"#).unwrap();
+        let l = load(&launcher, &sys, false).unwrap();
+        assert!(l.first_launch);
+        assert_eq!(fs::read_to_string(legacy.join("config.json")).unwrap(), r#"{"selectedServer":"rp"}"#);
+        assert!(l.config.value()["selectedServer"].is_null());
+        assert!(launcher.join("config.json").exists());
     }
 }

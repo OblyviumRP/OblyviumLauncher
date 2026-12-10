@@ -24,7 +24,8 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| tray::show_launcher(app)))
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let loaded = launcher_core::config::load(&launcher_dir(), &launcher_core::config::sys_root())?;
+            // Até a Fase 7 o launcher em Tauri não é o launcher do jogador e não pode levar a config da 5.x.
+            let loaded = launcher_core::config::load(&launcher_dir(), &launcher_core::config::sys_root(), false)?;
             app.manage(commands::AppState { config: Mutex::new(loaded.config), first_launch: loaded.first_launch });
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

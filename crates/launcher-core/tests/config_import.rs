@@ -11,7 +11,7 @@ fn imports_a_5x_config_without_losing_anything() {
     fs::create_dir_all(&launcher).unwrap();
     fs::write(launcher.join("config.json"), FIXTURE).unwrap();
 
-    let loaded = config::load(&launcher, &tmp.path().join("sys")).unwrap();
+    let loaded = config::load(&launcher, &tmp.path().join("sys"), true).unwrap();
     assert!(!loaded.first_launch);
     let c = loaded.config;
 
