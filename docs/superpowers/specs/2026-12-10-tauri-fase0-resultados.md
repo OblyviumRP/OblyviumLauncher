@@ -104,3 +104,32 @@ Feita em 2026-12-10, commits ebc4feb..0665ea0 (local, sem push). 184 testes no l
 - **Ajustes das revisões:** nomes reservados do Windows ignorados no `safe_join`; data do cache em ns; temporário do cache por processo; troca do `.part` tenta de novo quando o jogo segura o arquivo; `.part` completo e certo só é renomeado; URL inválida falha sem retentar; progresso fora do lock; resposta 206 com faixa errada recomeça; mensagens do JSON da versão mais claras.
 - **Sem teste automático:** troca com o arquivo preso pelo Windows e 206 com faixa errada.
 - **Para depois:** 5xx/429 da CDN ainda param a instalação (igual à 5.x); cancelar pode levar até 30 s com a conexão parada; o exemplo refaz o hash dos baixados para encher o cache (alguns segundos na primeira instalação); em 3b, hash vazio no índice da distribuição vira "sem hash".
+
+## Fase 3b (pack da distribuição, configurações do jogador e conteúdo)
+
+Commits: f09b11a, af1fb8b, 1a5e9a0 (pasta do jogo, configurações, pack), f8a6c13, 3eda4a8 (formatos, assinatura, rede e loja), 2fdb405 (`prepare::run` e `examples/pack.rs`), be358ba e 856e0be (ajustes das duas revisões, ambas APROVADAS). `cargo test --workspace`: 215 no launcher-core (+1, 3, 1), 2 ignorados; clippy `-D warnings` limpo.
+
+Revisões:
+- Tasks 1–3: a distribuição real (3 servidores) passada pelo helios-core e pelo Rust deu as mesmas 197 linhas (url, caminho, MD5, tamanho); nenhum módulo de fora. Configurações do jogador por servidor (15/23/23) iguais ao `isPlayerSetting`.
+- Tasks 4–6: paridade linha a linha com `conteudo.js`; assinatura Ed25519 sem prehash, base64 tolerante não deixa assinatura ruim passar, hash validado antes de virar caminho ou URL.
+- Ajustes: mods por link e ordem sem maiúsculas; cancelar antes de desligar mods e antes do conteúdo; cache salvo mesmo com erro; pedido pequeno cancelável no meio; BOM e espaços na assinatura como no Node; exemplo recusa também `Oblyvium Launcher`; checagem de `Send` em tempo de compilação; testes de repetição (503 = 3 pedidos, 404 = 1) e de manifesto local com assinatura errada.
+
+Instalação limpa do `oblyviumvulkan` numa pasta de teste (`%TEMP%\oblyvium-fase3b`), 10/12 ~10:45, com a 5.x e o jogo abertos:
+- 1ª passada: 5283 conferidos (58 do pack, igual à contagem de módulos com `artifact.url` na distribuição), 5283 baixados, 685,8 MB em 45,4 s (Mojang + pack + rede + loja); `rede: Some(true); loja: Some(true)`.
+- 2ª passada (cache): 0 baixados, 0,8 s, sem status "Baixando…".
+- 3ª passada (`--full`, Verificar arquivos): 0 baixados, 0,4 s, conteúdo não roda (`None`).
+
+Comparação sha256 com a `.OblyviumLauncher` (só leitura):
+- `common/`: 5225 iguais; diferentes só `versions/26.3/26.3.json` e `assets/indexes/34.json`, e 33 objetos "falta na 5.x" — a mesma atualização da Mojang de 10/12 explicada na 3a.
+- `instances/oblyviumvulkan/`: 7855 iguais, incluindo `oblyvium/` inteiro (7796 arquivos da loja, 40 manifestos e `.sig`, `em-uso.txt` com 20 manifestos, `principal.zip`, `cobre.txt`) e `.versao-minecraft`. Diferenças só nas 10 configurações do jogador (`options.txt`, `servers.dat`, configs de sodium, modmenu, voxy, NoChatReports, voicechat): as da pasta real são do Erick, as da pasta de teste são as do pack.
+- Nenhum `.part` sobrando.
+
+Configurações do jogador, arquivo estragado e troca de versão (mesma pasta, um Jogar depois de mexer):
+- `options.txt` com linha a mais e `sodium-options.json` = `{"teste":true}`: mantidos.
+- `modmenu.json` zerado, `servers.dat` apagado, jar do lithium com 1 byte a mais, 1 arquivo da loja apagado: voltaram (3 baixados do pack, 0,9 MB, mais o da loja).
+- `mods/teste.jar` com `.versao-minecraft` = 26.2: virou `teste.jar.disabled`, `.versao-minecraft` = 26.3.
+- Conferência depois: igual à anterior, mais só o `teste.jar.disabled` do próprio teste.
+
+Pasta de dados: 22962 itens, última gravação 09:51:16 antes e depois (nada gravado pelo exemplo). Pasta de teste apagada.
+
+Sem teste automático: rename travado pelo Windows no meio do conteúdo; o leitor de `oblyvium/` do jogo (não está em nenhum repositório local; o layout foi mantido igual byte a byte). Fica para depois: verificação em `spawn_blocking` e ligação com o Tauri (depois da conferência da 3c); lista de bloqueio do Modrinth com as telas de mods.
