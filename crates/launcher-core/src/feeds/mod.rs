@@ -1,5 +1,6 @@
 //! Arquivos que o site publica para o launcher (notificações, changelog) e o RSS de notícias.
 
+pub mod news;
 pub mod text;
 
 use std::time::Duration;
