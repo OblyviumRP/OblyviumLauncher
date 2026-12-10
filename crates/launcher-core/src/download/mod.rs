@@ -25,7 +25,7 @@ pub fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
     let mut any = false;
     for c in Path::new(rel).components() {
         match c {
-            Component::Normal(p) => {
+            Component::Normal(p) if windows_safe(&p.to_string_lossy()) => {
                 out.push(p);
                 any = true;
             }
@@ -34,6 +34,16 @@ pub fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
         }
     }
     any.then_some(out)
+}
+
+/// Nomes que o Windows trata de outro jeito (fluxo alternativo, dispositivo, ponto ou espaço no fim) e que fariam o
+/// download falhar ou cair em outro lugar: ficam de fora em todos os sistemas, para a lista ser a mesma.
+fn windows_safe(name: &str) -> bool {
+    const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let device = RESERVED.contains(&stem.as_str())
+        || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
+    !name.contains(':') && !name.chars().any(char::is_control) && !name.ends_with(['.', ' ']) && !device
 }
 
 /// Cliente dos downloads: sem prazo total (arquivos grandes), mas com prazo para conectar e entre pedaços.
@@ -61,10 +71,10 @@ mod tests {
     #[test]
     fn safe_join_rejects_escapes() {
         let base = Path::new("base");
-        for bad in ["", ".", "../x", "a/../../x", "/etc/passwd"] {
+        for bad in ["", ".", "../x", "a/../../x", "/etc/passwd", "a/b.jar:ads", "CON", "a/nul.txt", "a/com1", "a/b.", "a/b ", "a/\u{1}b"] {
             assert_eq!(safe_join(base, bad), None, "{bad}");
         }
-        // No Linux/macOS estes sÃ£o nomes normais de arquivo.
+        // No Linux/macOS estes são nomes normais de arquivo.
         if cfg!(windows) {
             for bad in ["C:/Windows/x", "C:x", "\\\\srv\\share\\x"] {
                 assert_eq!(safe_join(base, bad), None, "{bad}");

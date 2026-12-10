@@ -37,7 +37,8 @@ fn valid(a: &Asset, mode: Mode, cache: &Mutex<VerifyCache>) -> bool {
 }
 
 /// Os inválidos, na ordem da lista. Bloqueia: quem está em código assíncrono chama dentro de `spawn_blocking`.
-/// `progress(feitos, total)` é chamado de várias threads.
+/// `progress(feitos, total)` é chamado de várias threads, sem intervalo mínimo e fora de ordem às vezes:
+/// quem mostra guarda o maior valor e limita a frequência.
 pub fn invalid(
     assets: &[Asset],
     mode: Mode,
@@ -47,7 +48,7 @@ pub fn invalid(
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
     let bad = Mutex::new(Vec::new());
-    let workers = thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    let workers = thread::available_parallelism().map_or(4, |n| n.get()).min(16).min(assets.len()).max(1);
     thread::scope(|s| {
         for _ in 0..workers {
             s.spawn(|| loop {

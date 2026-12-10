@@ -11,7 +11,7 @@ use std::time::UNIX_EPOCH;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
     size: u64,
-    mtime_ms: u64,
+    mtime_ns: u64,
     hash: String,
 }
 
@@ -23,8 +23,8 @@ pub struct VerifyCache {
 }
 
 fn stamp(meta: &Metadata) -> Option<(u64, u64)> {
-    let ms = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis();
-    Some((meta.len(), u64::try_from(ms).ok()?))
+    let ns = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    Some((meta.len(), u64::try_from(ns).ok()?))
 }
 
 fn key(file: &Path) -> String {
@@ -38,15 +38,15 @@ impl VerifyCache {
     }
 
     pub fn hit(&self, file: &Path, meta: &Metadata, hash: &str) -> bool {
-        let (Some(e), Some((size, mtime_ms))) = (self.entries.get(&key(file)), stamp(meta)) else {
+        let (Some(e), Some((size, mtime_ns))) = (self.entries.get(&key(file)), stamp(meta)) else {
             return false;
         };
-        e.size == size && e.mtime_ms == mtime_ms && e.hash.eq_ignore_ascii_case(hash)
+        e.size == size && e.mtime_ns == mtime_ns && e.hash.eq_ignore_ascii_case(hash)
     }
 
     pub fn record(&mut self, file: &Path, meta: &Metadata, hash: &str) {
-        let Some((size, mtime_ms)) = stamp(meta) else { return };
-        let e = Entry { size, mtime_ms, hash: hash.to_ascii_lowercase() };
+        let Some((size, mtime_ns)) = stamp(meta) else { return };
+        let e = Entry { size, mtime_ns, hash: hash.to_ascii_lowercase() };
         if self.entries.get(&key(file)) != Some(&e) {
             self.entries.insert(key(file), e);
             self.dirty = true;
@@ -67,7 +67,8 @@ impl VerifyCache {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let tmp = path.with_extension("tmp");
+        // Nome por processo: dois launchers gravando juntos não misturam o temporário.
+        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
         fs::write(&tmp, serde_json::to_vec(self).map_err(io::Error::other)?)?;
         fs::rename(&tmp, path)?;
         self.dirty = false;
