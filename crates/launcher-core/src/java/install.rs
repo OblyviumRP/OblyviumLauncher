@@ -59,23 +59,48 @@ pub async fn install(
 }
 
 /// Abre o arquivo numa pasta temporária ao lado e põe a pasta de cima dele em `dir`, no lugar de uma de mesmo
-/// nome (que não passou na conferência, senão o Java não seria baixado). Apaga o arquivo e a temporária no fim,
-/// dando certo ou não. Devolve a pasta do JDK.
+/// nome (que não passou na conferência, senão o Java não seria baixado): a velha só é apagada depois que a nova
+/// entrou, e volta se a troca falhar. Apaga o arquivo e a temporária no fim, dando certo ou não. Devolve a pasta
+/// do JDK.
 fn extract(archive: &Path, dir: &Path) -> io::Result<PathBuf> {
     let name = archive.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let tmp = dir.join(format!(".{name}.extraindo"));
     let _ = fs::remove_dir_all(&tmp);
     let result = unpack(archive, &tmp, name.ends_with("zip")).and_then(|top| {
         let target = child(dir, &top).ok_or_else(|| io::Error::other(format!("pasta inválida no arquivo do JDK: {top}")))?;
-        if target.exists() {
-            fs::remove_dir_all(&target)?;
+        let old = dir.join(format!(".{top}.velho"));
+        let _ = fs::remove_dir_all(&old);
+        let had_old = target.exists();
+        if had_old {
+            rename_retrying(&target, &old)?;
         }
-        fs::rename(tmp.join(&top), &target)?;
+        if let Err(e) = rename_retrying(&tmp.join(&top), &target) {
+            if had_old {
+                let _ = fs::rename(&old, &target);
+            }
+            return Err(e);
+        }
+        let _ = fs::remove_dir_all(&old);
         Ok(target)
     });
     let _ = fs::remove_dir_all(&tmp);
     let _ = fs::remove_file(archive);
     result
+}
+
+/// Logo depois de extrair, o antivírus do Windows ainda segura arquivos da pasta nova e o rename dá acesso negado
+/// por um instante (o motor de download repete pelo mesmo motivo).
+fn rename_retrying(from: &Path, to: &Path) -> io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            other => return other,
+        }
+    }
 }
 
 /// Extrai em `into` e devolve a pasta de cima do primeiro item (`jdk-25.0.4.1+1`), como o `extractJdk` da 5.x.

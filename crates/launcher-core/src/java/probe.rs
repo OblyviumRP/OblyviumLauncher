@@ -92,7 +92,7 @@ pub fn probe(exec: &Path) -> Option<Props> {
         return None;
     }
     let s = exec.to_string_lossy();
-    let program = if s.contains("javaw.exe") { PathBuf::from(s.replace("javaw.exe", "java.exe")) } else { exec.to_path_buf() };
+    let program = if s.contains("javaw.exe") { PathBuf::from(s.replacen("javaw.exe", "java.exe", 1)) } else { exec.to_path_buf() };
     let mut cmd = Command::new(program);
     cmd.args(["-XshowSettings:properties", "-version"]);
     #[cfg(windows)]
