@@ -166,3 +166,24 @@ O que liga no app na fase seguinte:
 - Jogar = `prepare::run` + `java::find` (`Other` → gravar o executável; `Missing` → perguntar e `java::install::install`) + gravar a config;
 - apagar perfil = `instance::remove_profile` com `move_to_trash` + gravar a config;
 - `spawn_blocking` na verificação, na sondagem do Java e na extração; progresso do download do Java na interface.
+
+## Fase 4a
+
+Plano: `docs/superpowers/plans/2026-12-10-tauri-fase4a.md` (0d31e25, com os casos dourados). Commits: 468215d (ids Maven), 76198f5 (mods), ad4c613 (carregador), e570bb5 (classpath, nativos, argumentos, VAC e `build`; as Tasks 4 e 5 foram juntas porque a 4 sozinha deixava código sem uso), 23a568f (teste dourado), 9429bd0 (correções da revisão).
+
+Resultado:
+- `launch::build` dá o mesmo comando que o `ProcessBuilder` da 5.x nos quatro casos (`fabric-26.3-microsoft`, `fabric-26.3-offline-perfil`, `forge-1.7.10`, `forge-1.20.1`): programa, pasta, argumentos um a um, nativos extraídos, listas de mods, JSON gravado e `sentinel` apagado.
+- O teste pega diferença: com `launcher_name` trocado de propósito ele falha no argumento 9 do primeiro caso.
+- `gerar.cjs` rodado de novo depois da implementação: `esperado/` não mudou.
+- 274 testes do core passando (3 ignorados), clippy limpo.
+- Revisão independente contra `processbuilder.js`, `vac.js` e o helios: nada crítico nem importante. Corrigidos: nome do VAC sem aleatório vira erro (antes o mod sobrescreveria o agente), config de mod em lista liga o mod como no JS, entrada de nativo que não abre é pulada, `Number()` não aceita `inf`/`nan`, teste do macOS confere o separador de verdade.
+- Ficaram como estão (anotados): `extract: {}` sem `exclude` extrai tudo (a 5.x quebra); `mc_version_at_least`/`parse_int` repetidos em `distro/java.rs`; `required.value` não booleano (`0`) vale obrigatório no Rust e opcional no JS (código da Fase 2).
+
+Não coberto: o dourado só roda no Windows; macOS tem só o teste de formato e Linux nenhum. Comportamento com `sentinel` sendo junção do Windows e nomes não UTF-8 dentro dos jars não foi conferido.
+
+Para a 4b:
+- abrir o processo com `blocked_env` fora do ambiente, `cwd` do comando, desanexado;
+- os caminhos passados ao `build` (pasta do jogo, `common`, nativos) têm que estar com o separador do sistema, senão os argumentos saem diferentes da 5.x;
+- log com o token escondido, detectar que o jogo abriu, parar;
+- apagar a pasta dos nativos quando o jogo fecha;
+- `vac::unpack` com o `vac.bin` dos recursos do app; ticket do VAC; aviso de memória; checagem de Vulkan.
