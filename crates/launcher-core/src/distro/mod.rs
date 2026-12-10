@@ -1,6 +1,7 @@
 //! Distribuição (distribution.json) no formato do helios-core da 5.x.
 
 pub mod java;
+pub mod packmods;
 
 use serde_json::Value;
 
