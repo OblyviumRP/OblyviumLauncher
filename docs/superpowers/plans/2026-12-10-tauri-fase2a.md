@@ -130,7 +130,8 @@ mod tests {
         });
         // A opção exata não traz `supported` nem `distribution`: eles caem no padrão, não no nível de cima.
         assert_eq!(effective(&s, "win32", "x64"), opts("8.x", 22, "TEMURIN"));
-        assert_eq!(effective(&s, "win32", "arm64"), opts(">=21.x", 21, "TEMURIN"));
+        // Como no helios: a opção x64 é a última da mesma plataforma e vence também no arm64.
+        assert_eq!(effective(&s, "win32", "arm64"), opts("8.x", 22, "TEMURIN"));
         assert_eq!(effective(&s, "linux", "x64"), opts(">=17.x", 17, "ZULU"));
     }
 
