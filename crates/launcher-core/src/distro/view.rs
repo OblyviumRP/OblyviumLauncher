@@ -50,7 +50,11 @@ pub fn scene_for(id: &str, main: bool) -> &'static str {
     if main {
         return SCENES[0];
     }
-    let h = id.encode_utf16().fold(7u32, |h, c| h.wrapping_mul(31).wrapping_add(u32::from(c)));
+    // `for (const c of id)` + `charCodeAt(0)`: só a primeira metade UTF-16 de cada caractere entra.
+    let h = id
+        .chars()
+        .map(|c| c.encode_utf16(&mut [0u16; 2])[0])
+        .fold(7u32, |h, c| h.wrapping_mul(31).wrapping_add(u32::from(c)));
     SCENES[1 + (h % 5) as usize]
 }
 
@@ -150,6 +154,7 @@ mod tests {
         assert_eq!(scene_for("oblyviumvulkan-26.3", false), "dusk");
         assert_eq!(scene_for("oblyvium-opengl", false), "grove");
         assert_eq!(scene_for("servidor-ção", false), "dusk");
+        assert_eq!(scene_for("rp-🎃", false), "frost");
     }
 
     #[test]
