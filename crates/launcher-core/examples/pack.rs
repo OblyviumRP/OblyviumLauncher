@@ -21,7 +21,8 @@ async fn main() -> Result<(), String> {
         let n = c.as_os_str().to_string_lossy().trim_end_matches(['.', ' ']).to_lowercase();
         n == ".oblyviumlauncher" || n == "oblyvium launcher"
     };
-    if data.components().any(protected) {
+    // Caminho absoluto: um relativo rodado de dentro da pasta do launcher também é recusado.
+    if std::path::absolute(&data).map_err(|e| e.to_string())?.components().any(protected) {
         return Err("recusado: use uma pasta de teste, não a do launcher (.OblyviumLauncher ou Oblyvium Launcher)".into());
     }
     let profile = args.iter().position(|a| a == "--perfil").and_then(|i| args.get(i + 1)).map_or("padrao", String::as_str);

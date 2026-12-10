@@ -14,7 +14,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-static VERSIONED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+)-(\d+(?:\.\d+)*)$").expect("regex"));
+static VERSIONED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+)-([0-9]+(?:\.[0-9]+)*)$").expect("regex"));
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Moved {
@@ -111,13 +111,19 @@ impl Config {
                 Ok(())
             };
             if let Err(e) = attempt() {
+                // Desfazer que falha fica no erro, para o log dizer onde as pastas do jogador ficaram.
+                let mut stuck = Vec::new();
                 for (src, dst) in moved.iter().rev() {
-                    let _ = fs::rename(dst, src);
+                    if fs::rename(dst, src).is_err() {
+                        stuck.push(dst.display().to_string());
+                    }
                 }
                 if let Some(a) = aside.as_ref().filter(|a| a.exists()) {
-                    let _ = fs::rename(a, &target);
+                    if fs::rename(a, &target).is_err() {
+                        stuck.push(a.display().to_string());
+                    }
                 }
-                out.error = Some(e);
+                out.error = Some(if stuck.is_empty() { e } else { io::Error::other(format!("{e}; não voltou: {}", stuck.join(", "))) });
                 return out;
             }
 
