@@ -73,7 +73,7 @@ pub async fn run(job: &Job<'_>, ev: &Events<'_>) -> Result<Report, String> {
 }
 
 /// O hash de milhares de arquivos (o Verificar refaz todos) não pode parar uma thread do runtime do Tauri.
-fn blocking<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn blocking<T>(f: impl FnOnce() -> T) -> T {
     match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
         Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
         _ => f(),
