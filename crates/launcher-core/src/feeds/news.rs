@@ -79,6 +79,9 @@ fn field<'a>(item: &'a str, name: &str) -> Option<&'a str> {
 
 /// shortcut: só RFC 2822 (o padrão do RSS) e ISO; o `Date.parse` da 5.x aceita mais formatos. Ampliar se algum feed usar outro.
 fn parse_date(s: &str) -> Option<String> {
+    // O chrono não aceita a zona "UTC" (alguns geradores de RSS usam); "GMT" é o mesmo instante.
+    let gmt = s.strip_suffix(" UTC").map(|p| format!("{p} GMT"));
+    let s = gmt.as_deref().unwrap_or(s);
     // O chrono rejeita dia da semana errado; o Date.parse da 5.x ignora. Sem o prefixo "Sex," a data é lida igual.
     let no_weekday = s.split_once(',').map_or(s, |(_, rest)| rest.trim_start());
     let d = DateTime::parse_from_rfc2822(s)
@@ -138,6 +141,14 @@ mod tests {
 <item><title>Sem link</title><link>javascript:alert(1)</link></item>
 <item><title></title><link>https://oblyvium.com.br/n/3</link></item>
 </channel></rss>"#;
+
+    #[test]
+    fn parse_date_accepts_utc_zone_and_wrong_weekday() {
+        let want = Some("2026-10-24T18:00:00.000Z".to_string());
+        assert_eq!(parse_date("Sat, 24 Oct 2026 18:00:00 UTC"), want);
+        assert_eq!(parse_date("Fri, 24 Oct 2026 18:00:00 UTC"), want);
+        assert_eq!(parse_date("2026-10-24T18:00:00Z"), want);
+    }
 
     #[test]
     fn parse_feed_returns_only_text_and_skips_untitled() {
