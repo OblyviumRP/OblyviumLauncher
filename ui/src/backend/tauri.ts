@@ -1,11 +1,12 @@
 // Backend do launcher em Tauri. Fase 2b: janela, configurações, servidores, perfis, mods do modpack e contas vêm
-// do Rust; o resto ainda é a simulação (mock.ts) e é trocado método a método nas fases seguintes.
+// do Rust; a Fase 2c trouxe status, notícias, notificações e changelog. O resto ainda é a simulação (mock.ts) e é
+// trocado método a método nas fases seguintes.
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createMockBackend } from './mock'
 import { PROFILE_ICONS } from './profile-icons'
 import { UserError } from './types'
-import type { AccountInfo, Backend, GameSettings, LauncherSettings, PackMod, ProfileInfo, ProfileSettings, ServerInfo } from './types'
+import type { AccountInfo, Article, Backend, ChangelogRelease, FeedItem, GameSettings, LauncherSettings, PackMod, ProfileInfo, ProfileSettings, ServerInfo } from './types'
 
 /** Contas na ordem em que entraram e a selecionada (AccountsView do Rust). */
 type AccountsView = { list: AccountInfo[]; selected: string | null }
@@ -220,6 +221,45 @@ export async function createTauriBackend(): Promise<Backend> {
       } catch (e) {
         throw toUserError(e, 'Não foi possível sair da conta')
       }
+    },
+
+    async serverStatus(serverId) {
+      try {
+        return await invoke<{ online: number; max: number; pingMs: number } | null>('server_status', { serverId })
+      } catch (e) {
+        fail('server_status')(e)
+        return null
+      }
+    },
+    async news() {
+      try {
+        return await invoke<Article[] | null>('load_news')
+      } catch (e) {
+        fail('load_news')(e)
+        return null
+      }
+    },
+    async pollFeed() {
+      try {
+        return await invoke<FeedItem[]>('poll_feed')
+      } catch (e) {
+        fail('poll_feed')(e)
+        return []
+      }
+    },
+    markFeedSeen(ids) {
+      enqueue(() => invoke('mark_feed_seen', { ids })).catch(fail('mark_feed_seen'))
+    },
+    async changelog() {
+      try {
+        return await invoke<ChangelogRelease | null>('load_changelog')
+      } catch (e) {
+        fail('load_changelog')(e)
+        return null
+      }
+    },
+    openExternal(url) {
+      invoke('open_external', { url }).catch(fail('open_external'))
     },
 
     launcherSettings: () => ({ ...snap.launcherSettings }),
