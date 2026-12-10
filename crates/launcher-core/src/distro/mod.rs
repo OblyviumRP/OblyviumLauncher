@@ -2,6 +2,8 @@
 
 pub mod java;
 pub mod packmods;
+pub mod sync;
+pub mod view;
 
 use serde_json::Value;
 
