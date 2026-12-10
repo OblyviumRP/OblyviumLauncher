@@ -218,7 +218,7 @@ Para a 4c:
 Plano: `docs/superpowers/plans/2026-12-10-tauri-fase4c.md` (b7e4245). Commits: 868c889 (pasta dos nativos e `vac.bin` embutido), 69c3e57 (Discord), 9bb3f09 (Jogar/Verificar/Parar/memória/Vulkan no app, pasta de dados isolada), b2c3ede (interface), b1ade75 (correções da revisão).
 
 Resultado:
-- O launcher em Tauri entrou no servidor de verdade (2026-12-10, conta offline `teste123`): ticket emitido pelo site com a chave da 6.0.0, VAC 26.3-0.9 carregado, Erick andou e jogou normalmente. Janela escondida ao abrir o jogo e de volta ao fechar, status no Discord, Parar no jogo e na preparação, e a pasta `WCNatives` apagada no fim: tudo conferido por ele.
+- O launcher em Tauri entrou no servidor de verdade (2026-12-10, com a conta offline `teste123` e depois com a conta Microsoft do Erick): ticket emitido pelo site com a chave da 6.0.0, VAC 26.3-0.9 carregado, Erick andou e jogou normalmente. Janela escondida ao abrir o jogo e de volta ao fechar, status no Discord, Parar no jogo e na preparação, e a pasta `WCNatives` apagada no fim: tudo conferido por ele.
 - A versão de teste se apresenta como 6.0.0. A chave dela foi registrada no site pelo Erick com o `registerReleaseKey` de sempre (a chave de publicação não passou por mim).
 - A pasta de dados fica em `%APPDATA%\Oblyvium Launcher Tauri\.OblyviumLauncher`. Nenhum arquivo das pastas da 5.x foi mexido pelo teste: os que mudaram ali vieram do jogo e do launcher 5.x abertos ao mesmo tempo.
 - Linha de comando igual à da 5.x aberta ao mesmo tempo (mesmas 61 entradas do classpath, na mesma ordem, mesmo agente), menos a versão e a memória do perfil.
@@ -234,4 +234,4 @@ Desvios do plano: `.map(drop)` no `ensure_java` para um aviso de guard sem uso; 
 
 Ficaram como estão (menores da revisão): título de erro do conteúdo antes de qualquer status; "Carregando informações do servidor.." duas vezes; falha ao abrir o processo mostra um diálogo em vez do fim com -1; sem `onDistro` nem mapeamento do `t()`; Parar durante a busca do Java ainda pergunta; Jogar fica preso se a página recarregar com a pergunta do Java aberta ou se algo entrar em pânico; recusar o download do Java conta como "não"; leitura do Discord sem tempo-limite e sem PONG; `Started` pode chegar depois do `Exit` (como na 5.x).
 
-Não coberto: conta Microsoft no servidor (só a offline foi testada); Linux e macOS.
+Não coberto: Linux e macOS.
