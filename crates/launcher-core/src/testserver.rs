@@ -29,14 +29,19 @@ pub struct Route {
     path: String,
     status: u16,
     headers: Vec<(String, String)>,
-    body: String,
+    body: Vec<u8>,
     ranges: bool,
     cut_first: Option<usize>,
 }
 
 impl Route {
     pub fn new(path: &str, status: u16, body: &str) -> Self {
-        Route { path: path.into(), status, headers: Vec::new(), body: body.into(), ranges: false, cut_first: None }
+        Route { path: path.into(), status, headers: Vec::new(), body: body.as_bytes().to_vec(), ranges: false, cut_first: None }
+    }
+
+    /// Rota com corpo binário (um zip, por exemplo).
+    pub fn bytes(path: &str, status: u16, body: Vec<u8>) -> Self {
+        Route { body, ..Route::new(path, status, "") }
     }
 
     pub fn header(mut self, name: &str, value: &str) -> Self {
@@ -99,7 +104,7 @@ pub fn serve_routes(routes: Vec<Route>) -> Server {
             *hit += 1;
             let first = *hit == 1;
             let (mut status, mut extra, mut resp, ranges, cut) = match routes.get(&path) {
-                Some(r) => (r.status, r.headers.clone(), r.body.clone().into_bytes(), r.ranges, r.cut_first),
+                Some(r) => (r.status, r.headers.clone(), r.body.clone(), r.ranges, r.cut_first),
                 None => (404, Vec::new(), Vec::new(), false, None),
             };
             let from = headers
