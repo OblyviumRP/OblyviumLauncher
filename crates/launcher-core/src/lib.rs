@@ -2,6 +2,7 @@ pub mod auth;
 pub mod config;
 pub mod distro;
 pub mod feeds;
+pub mod status;
 pub mod vac;
 
 #[cfg(test)]
