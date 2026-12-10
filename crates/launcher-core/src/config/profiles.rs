@@ -160,8 +160,7 @@ impl Config {
         Ok(())
     }
 
-    // shortcut: só tira o perfil da config; mandar a pasta `.perfis/<id>` para a lixeira (profilemanager.js:
-    // remove) é escrita na pasta de dados e entra na Fase 3.
+    /// Só a config. Para apagar de verdade use `instance::remove_profile`, que manda a pasta para a lixeira antes.
     pub fn remove_profile(&mut self, server: &str, profile: &str, now: &str) -> Result<(), String> {
         if profile == DEFAULT_ID {
             return Err("The default profile cannot be removed".into());
