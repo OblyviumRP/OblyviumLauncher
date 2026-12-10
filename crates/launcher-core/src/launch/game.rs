@@ -136,8 +136,9 @@ fn pump(stream: impl Read, stderr: bool, watch: Arc<Mutex<Watch>>, on: Sink, sta
             Ok(_) => {}
         }
         let text = String::from_utf8_lossy(&buf);
-        let events = lock(&watch).line(stderr, text.trim_end_matches(['\n', '\r']));
-        for e in events {
+        // A trava fica durante o envio: a outra saída não passa um `Joining` na frente do `Detected`.
+        let mut w = lock(&watch);
+        for e in w.line(stderr, text.trim_end_matches(['\n', '\r'])) {
             let detected = e == Event::Detected;
             on(e);
             if detected {
@@ -188,10 +189,8 @@ fn wait(child: &Mutex<Child>) -> Option<i32> {
 /// O jogo aberto.
 pub struct Game {
     pid: u32,
-    #[cfg_attr(unix, allow(dead_code))]
     child: Arc<Mutex<Child>>,
     stopped: Arc<AtomicBool>,
-    done: Arc<AtomicBool>,
 }
 
 impl Game {
@@ -202,18 +201,20 @@ impl Game {
     /// `proc.kill()` da 5.x: `SIGTERM` fora do Windows, `TerminateProcess` no Windows. A saída fica marcada como
     /// pedida pelo jogador.
     pub fn stop(&self) {
-        if self.done.load(SeqCst) {
+        // Com a trava, ninguém espera o processo no meio: se ainda não saiu, o pid continua sendo dele.
+        let mut child = lock(&self.child);
+        if !matches!(child.try_wait(), Ok(None)) {
             return;
         }
         self.stopped.store(true, SeqCst);
         #[cfg(unix)]
         {
-            // SAFETY: kill só manda o sinal; o processo ainda não foi esperado (`done` falso), então o pid é dele.
+            // SAFETY: kill só manda o sinal; o processo não foi esperado (trava acima), então o pid é dele.
             unsafe { libc::kill(self.pid as libc::pid_t, libc::SIGTERM) };
         }
         #[cfg(not(unix))]
         {
-            let _ = lock(&self.child).kill();
+            let _ = child.kill();
         }
     }
 }
@@ -249,9 +250,8 @@ pub fn spawn(s: &Spawn, on: Sink) -> io::Result<Game> {
     let pid = child.id();
     let child = Arc::new(Mutex::new(child));
     let stopped = Arc::new(AtomicBool::new(false));
-    let done = Arc::new(AtomicBool::new(false));
     {
-        let (child, stopped, done) = (child.clone(), stopped.clone(), done.clone());
+        let (child, stopped) = (child.clone(), stopped.clone());
         let natives = s.natives.map(Path::to_path_buf);
         let game_dir = c.cwd.clone();
         thread::spawn(move || {
@@ -259,7 +259,6 @@ pub fn spawn(s: &Spawn, on: Sink) -> io::Result<Game> {
                 let _ = r.join();
             }
             let code = wait(&child);
-            done.store(true, SeqCst);
             if let Some(n) = natives {
                 let _ = std::fs::remove_dir_all(n);
             }
@@ -268,7 +267,7 @@ pub fn spawn(s: &Spawn, on: Sink) -> io::Result<Game> {
             on(Event::Exit(Exit { code, started, stopped_by_player: stopped.load(SeqCst), crash_report }));
         });
     }
-    Ok(Game { pid, child, stopped, done })
+    Ok(Game { pid, child, stopped })
 }
 
 #[cfg(test)]
@@ -363,12 +362,12 @@ mod tests {
         p.to_string_lossy().into_owned()
     }
 
-    /// Devolve a primeira linha do stdin, diz que abriu, escreve no stderr, mostra a pasta e sai com 3. Só comandos
+    /// Lê o stdin até o fim (o segundo `set /p`/`cat` trava se o stdin não fechar), devolve a primeira linha, diz que abriu, escreve no stderr, mostra a pasta e sai com 3. Só comandos
     /// internos: sem console (`DETACHED_PROCESS`), um `more` ou `findstr` aberto pelo cmd espera um console e trava.
     #[cfg(windows)]
-    const RUNS: &str = "set /p A=\necho %A%\necho [12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.17.2\necho erro 1>&2\ncd\nexit /b 3";
+    const RUNS: &str = "set /p A=\nset /p B=\necho %A%\necho [12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.17.2\necho erro 1>&2\ncd\nexit /b 3";
     #[cfg(unix)]
-    const RUNS: &str = "read A\necho \"$A\"\necho '[12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.17.2'\necho erro >&2\npwd\nexit 3";
+    const RUNS: &str = "read A\ncat >/dev/null\necho \"$A\"\necho '[12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.17.2'\necho erro >&2\npwd\nexit 3";
     /// Diz que abriu e fica rodando (sem processo filho, para o pipe fechar quando ele morre).
     #[cfg(windows)]
     const WAITS: &str = "echo [12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.17.2\n:loop\ngoto loop";

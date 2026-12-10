@@ -188,10 +188,11 @@ fn powershell(script: &str, timeout: std::time::Duration) -> Option<String> {
         .spawn()
         .ok()?;
     let mut out = child.stdout.take()?;
+    // Sem UTF-8 válido (página de código OEM) a saída vem trocada, não vazia, como no `execFile`.
     let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out.read_to_string(&mut s);
-        s
+        let mut b = Vec::new();
+        let _ = out.read_to_end(&mut b);
+        String::from_utf8_lossy(&b).into_owned()
     });
     let deadline = std::time::Instant::now() + timeout;
     let ok = loop {

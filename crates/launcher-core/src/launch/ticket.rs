@@ -167,10 +167,10 @@ pub async fn request(client: &reqwest::Client, url: &str, r: &Request<'_>) -> Re
     }
     if let Some(prove) = r.prove {
         let (_, data) = post(client, &format!("{url}/desafio"), r.launcher_version, &json!({})).await?;
-        let (Some(id), Some(nonce)) = (data.get("id"), data["nonce"].as_str()) else {
+        let (Some(id), Some(nonce)) = (data["id"].as_str(), data["nonce"].as_str()) else {
             return Err(failure(None, None));
         };
-        body["desafio"] = id.clone();
+        body["desafio"] = id.into();
         let proof = proof_data(nonce, nick, kind, r.launcher_version).and_then(|d| prove(&d)).ok_or_else(|| failure(None, None))?;
         body["prova"] = B64.encode(proof).into();
     }
@@ -363,6 +363,8 @@ mod tests {
         let no_nonce = serve(&[(challenge_path.as_str(), 200, r#"{"data":{"id":"d1"}}"#)]);
         assert_eq!(ask(&no_nonce.base, &with_proof).await.unwrap_err().code, "REDE");
         assert_eq!(no_nonce.requests().len(), 1, "não pede o ticket sem a prova");
+        let numeric_id = serve(&[(challenge_path.as_str(), 200, r#"{"data":{"id":1,"nonce":"BwcH"}}"#)]);
+        assert_eq!(ask(&numeric_id.base, &with_proof).await.unwrap_err().code, "REDE", "id tem que ser texto");
     }
 
     const NOW: i64 = 1_000_000_000;
