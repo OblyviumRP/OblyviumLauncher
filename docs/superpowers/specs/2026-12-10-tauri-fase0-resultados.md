@@ -1,0 +1,50 @@
+# Tauri · Fase 0: resultados (rascunho)
+
+Data: 2026-12-10. Plano: `../plans/2026-12-09-tauri-fase0.md`. Em andamento: só o Windows foi medido.
+
+## Respostas do Erick
+- Alvos: os dois Macs (Intel e Apple Silicon) e as distribuições Linux mais usadas (2026-12-09).
+- Máquinas de teste Mac/Linux: pendente.
+- Lançamentos com VAC (de onde sai o `npm run dist`): pendente.
+
+## Ferramentas
+- Rust 1.100.1 (stable-msvc), tauri-cli 2.13.0, VS 2022 Build Tools (C++).
+
+## VAC
+- `cargo test -p launcher-core` em debug e release: 2 de unidade + 3 de paridade passam (`provar` = HMAC-SHA256
+  com a chave gerada; `abrir` devolve agente e mod com o `vac` esperado; cifra e tag adulteradas recusadas).
+- Chave em claro no binário de release (`vac_parity-*.exe`): nenhuma.
+- O MSVC compilou o `cripto.c` sem ajuste.
+
+## fps no Início
+| Webview | Máquina | Parado | Ponteiro | Maximizado |
+|---|---|---|---|---|
+| Chromium (referência) | … | … | … | … |
+| WebView2 (build de debug, interface de produção) | PC do Erick, monitor de 144 Hz | 144 (pior 80) | 144 (pior 137) | 144 |
+| WKWebView | … | … | … | … |
+| WebKitGTK | … | … | … | … |
+
+## Tamanho e memória (Windows)
+| | 5.4.2 (Electron) | Fase 0 (Tauri) |
+|---|---|---|
+| Instalador | 94,3 MB | 2,6 MB (NSIS; WebView2 baixado pelo bootstrapper quando falta) |
+| Executável | 210,8 MB | 9,5 MB |
+| Instalado | 342,7 MB | … |
+| Memória no Início | … | 512 MB no build de debug, somando processos do WebView2 pelo filtro do plano (não comparável ainda) |
+
+## Downloads
+- CDN (`launcher.oblyvium.com.br`): responde `206` com `Content-Range` nos módulos da distribuição e no
+  `conteudo/` (retomada possível); só HTTP/1.1 (sem HTTP/2); 68,5 MB/s num jar de 20,3 MB a partir desta máquina.
+- `helios-core` 2.3: fila de 15 downloads simultâneos (`fastq`); cada tentativa recomeça o arquivo do zero
+  (até 10 tentativas, só em timeout, 1 s entre elas); o hash é conferido depois, relendo o arquivo
+  (MD5 nos módulos da distribuição, SHA-1 nos da Mojang).
+- `core/conteudo.js` da 5.4.2: 12 simultâneos.
+- Instalação limpa, Jogar com tudo instalado, queda de conexão: pendentes (conta de medida).
+
+## Portão
+| Critério | Resultado |
+|---|---|
+| Início fluido no WebView2 | passou: 144 fps a 144 Hz parado, com ponteiro e maximizado (sem referência Chromium: no teto do monitor não há o que comparar) |
+| Idem no WKWebView e no WebKitGTK | pendente (máquinas) |
+| `provar` e `abrir` idênticos, sem chave em claro | passou |
+| Perguntas da seção 6 da spec respondidas | pendente |
