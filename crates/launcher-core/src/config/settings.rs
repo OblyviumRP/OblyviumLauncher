@@ -102,6 +102,8 @@ impl Config {
 
     // shortcut: sem a distribuição (Fase 2) os limites não consideram o mínimo e o recomendado de cada
     // servidor; trocar `&[]` pelas opções de RAM dos servidores quando o módulo distro existir.
+    // Sem a distribuição, sem maxRAM global o valor cai no recomendado, e não no maxRAM atual do servidor
+    // selecionado como faz o gameSettings do electron.ts.
     pub fn game_settings(&self, total_mem: u64) -> GameSettings {
         let b = ram::bounds(&[], total_mem);
         GameSettings {

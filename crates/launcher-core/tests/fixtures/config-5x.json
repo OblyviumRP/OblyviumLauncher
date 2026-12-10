@@ -1,0 +1,31 @@
+{
+    "settings": {
+        "game": {
+            "resWidth": 1600,
+            "resHeight": 900,
+            "fullscreen": true,
+            "autoConnectServer": true,
+            "hideLauncherWhilePlaying": false
+        },
+        "launcher": {
+            "allowPrerelease": true,
+            "discordPresence": false,
+            "dataDirectory": "D:\\Jogos\\Oblyvium",
+            "language": "es",
+            "maximized": true
+        }
+    },
+    "newsCache": { "date": "2026-12-01T10:00:00.000Z", "content": "abc", "dismissed": true },
+    "clientToken": "00000000-0000-0000-0000-000000000000",
+    "selectedServer": "oblyviumvulkan-26.3",
+    "selectedAccount": "c0ffee",
+    "authenticationDatabase": {
+        "c0ffee": { "type": "microsoft", "accessToken": "falso", "username": "Jogador", "uuid": "c0ffee", "displayName": "Jogador", "expiresAt": "2026-12-02T00:00:00.000Z", "microsoft": { "access_token": "falso", "refresh_token": "falso", "expires_at": "2026-12-02T00:00:00.000Z" } }
+    },
+    "modConfigurations": [ { "id": "oblyviumvulkan-26.3", "mods": { "x:y:1@jar": true } } ],
+    "javaConfig": { "oblyviumvulkan-26.3": { "minRAM": "4G", "maxRAM": "6G", "executable": "D:\\Jogos\\Oblyvium\\runtime\\x64\\jdk-25\\bin\\javaw.exe", "jvmOptions": [] } },
+    "gameConfig": {},
+    "profiles": { "oblyviumvulkan-26.3": { "selected": "padrao", "list": [ { "id": "padrao", "name": "Padrão", "icon": "espada" } ] } },
+    "notificationsSeen": [ "n1", "n2" ],
+    "campoDeUmaVersaoFutura": { "a": 1 }
+}
