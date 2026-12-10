@@ -24,15 +24,21 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| tray::show_launcher(app)))
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            let dir = launcher_dir();
             // Até a Fase 7 o launcher em Tauri não é o launcher do jogador e não pode levar a config da 5.x.
-            let loaded = launcher_core::config::load(&launcher_dir(), &launcher_core::config::sys_root(), false)?;
+            let loaded = launcher_core::config::load(&dir, &launcher_core::config::sys_root(), false)?;
             // O ouvinte do menu da bandeja é global e nunca sai: registrar uma vez só, não a cada hide_to_tray.
             app.on_menu_event(|app, e| match e.id().as_ref() {
                 "open" => tray::show_launcher(app),
                 "quit" => app.exit(0),
                 _ => {}
             });
-            app.manage(commands::AppState { config: Mutex::new(loaded.config), first_launch: loaded.first_launch });
+            app.manage(commands::AppState {
+                config: Mutex::new(loaded.config),
+                first_launch: loaded.first_launch,
+                launcher_dir: dir,
+                distro: Mutex::new(None),
+            });
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Oblyvium Launcher")
@@ -53,6 +59,12 @@ fn main() {
             commands::set_language,
             commands::set_maximized,
             commands::open_data_folder,
+            commands::load_distribution,
+            commands::select_server,
+            commands::select_profile,
+            commands::update_profile,
+            commands::remove_profile,
+            commands::set_pack_mod_enabled,
             tray::hide_to_tray,
             tray::show_launcher_window,
         ])
