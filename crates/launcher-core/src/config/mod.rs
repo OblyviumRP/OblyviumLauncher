@@ -28,10 +28,10 @@ pub struct Loaded {
 /// Onde fica a pasta de dados: `APPDATA` se existir, senão `~/Library/Application Support` no macOS e `HOME`
 /// no resto, como o `sysRoot` da 5.x.
 pub fn sys_root() -> PathBuf {
-    if let Some(appdata) = std::env::var_os("APPDATA") {
+    if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
         return appdata.into();
     }
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let home = PathBuf::from(std::env::var_os("HOME").filter(|v| !v.is_empty()).unwrap_or_default());
     if cfg!(target_os = "macos") {
         home.join("Library/Application Support")
     } else {
@@ -156,7 +156,11 @@ impl Config {
         let mut ser = serde_json::Serializer::with_formatter(&mut out, formatter);
         serde::Serialize::serialize(&self.value, &mut ser).map_err(io::Error::other)?;
         let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, out)?;
+        // sync_all antes do rename: uma queda de energia não pode deixar o config.json vazio.
+        let mut f = fs::File::create(&tmp)?;
+        io::Write::write_all(&mut f, &out)?;
+        f.sync_all()?;
+        drop(f);
         fs::rename(&tmp, &self.path)
     }
 
@@ -179,6 +183,15 @@ mod tests {
         let sys = tmp.path().join("sys");
         fs::create_dir_all(&sys).unwrap();
         (tmp, launcher, sys)
+    }
+
+    #[test]
+    fn null_settings_loads_with_defaults() {
+        let (_t, launcher, sys) = dirs();
+        fs::create_dir_all(&launcher).unwrap();
+        fs::write(launcher.join("config.json"), r#"{"settings":null}"#).unwrap();
+        let l = load(&launcher, &sys).unwrap();
+        assert_eq!(l.config.value["settings"]["game"]["resWidth"], 1280);
     }
 
     #[test]
