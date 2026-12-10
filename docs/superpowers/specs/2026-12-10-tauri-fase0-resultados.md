@@ -81,3 +81,11 @@ Data: 2026-12-10. Plano: `../plans/2026-12-09-tauri-fase0.md`. Em andamento: só
 - Correções que saíram das revisões: duplo clique no login/logout devolve "já aberto" em vez de erro; login e logout esperam a fila de comandos antes de trocar a lista; troca de conta que falha volta ao último estado confirmado pelo Rust.
 - Ficou para a fase das skins: token do Minecraft para trocar skin (`mcToken`).
 - Contas Mojang (legado): continuam na lista, valem sem checar e saem sem chamar a Mojang.
+
+## Fase 2c (status, notícias, notificações, changelog)
+
+- `cargo test --workspace`: 158 passaram (153 no launcher-core); testes de rede (`--ignored`): 2 passaram — feeds de verdade sem descartes e status de `jogar.oblyvium.com.br` pelo SRV (porta 25572); clippy sem avisos; build da interface sem erro.
+- Conferência na janela (2026-12-10), feita pelo Erick: card do servidor com 0 de 500 jogadores e 141 ms; notícias com "Não foi possível carregar as notícias agora." (o `rss` da distribuição é texto de exemplo); sino sem erro; changelog vazio para a 0.1.0 como na 5.x; botões do repositório e de issues abrem no navegador. Achado: o Jogar ainda caía no mock e dizia "Entre em uma conta" com conta logada — agora avisa que abrir o jogo ainda não está na versão de teste (a6561de), até a Fase 4.
+- Pasta de dados: 22 568 itens, última alteração 07/12/2026 19:23:03, igual antes e depois. A pasta temporária foi apagada.
+- Correções que saíram das revisões: prazo total de 15 s no status do servidor; data de notícia com zona "UTC" e com dia da semana errado; sem `If-None-Match` vazio; lista de notificações vistas gravada na mesma trava do poll (sem perder id) e sem repetidos; marcar como vista fora da fila de comandos.
+- Diferenças da 5.x: datas do RSS só em RFC 2822/ISO; o ping limita o pacote a 1 MiB em vez de 5 leituras; quem espera uma leitura do changelog que falhou tenta de novo.
