@@ -28,6 +28,9 @@ pub struct AppState {
     /// Feed de notificações entre uma leitura e outra (electron.ts: feedCache, feedEtag, feedClock).
     pub feed: Mutex<FeedState>,
     pub changelog: changelog::Cache,
+    /// Uma abertura por vez, o jogo rodando e a pergunta do Java (`busy`/`running` do launchservice).
+    pub play: crate::play::PlayState,
+    pub discord: launcher_core::discord::Discord,
 }
 
 /// Tudo que a interface lê de forma síncrona, entregue de uma vez no início.
@@ -43,12 +46,12 @@ pub struct Snapshot {
     accounts: AccountsView,
 }
 
-fn lock(state: &AppState) -> MutexGuard<'_, Config> {
+pub(crate) fn lock(state: &AppState) -> MutexGuard<'_, Config> {
     state.config.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Muda uma cópia e só troca o estado depois de gravar: uma falha na gravação não deixa memória e disco diferentes.
-fn update(
+pub(crate) fn update(
     state: &AppState,
     change: impl FnOnce(&mut Config) -> Result<(), String>,
 ) -> Result<MutexGuard<'_, Config>, String> {
@@ -60,7 +63,7 @@ fn update(
     Ok(c)
 }
 
-fn distro(state: &AppState) -> Option<Arc<Distribution>> {
+pub(crate) fn distro(state: &AppState) -> Option<Arc<Distribution>> {
     state.distro.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
@@ -137,22 +140,32 @@ pub fn open_data_folder(app: AppHandle, state: State<'_, AppState>) -> Result<()
 }
 
 /// Boot e "atualizar lista". Sem servidor e sem cópia local, fica a distribuição já aberta; sem nenhuma, erro.
-#[tauri::command]
-pub async fn load_distribution(state: State<'_, AppState>) -> Result<DistroView, String> {
+/// `refreshDistributionOrFallback` + `syncDistribution`: a distribuição nova (ou a da memória, se o site falhar) e
+/// a config acertada com ela.
+pub(crate) async fn refresh_distribution(state: &AppState) -> Result<(Arc<Distribution>, DistroView), String> {
     let fresh = fetch::load(fetch::REMOTE_URL, &state.launcher_dir).await.map(Arc::new);
     let d = match fresh {
         Some(d) => {
             *state.distro.lock().unwrap_or_else(PoisonError::into_inner) = Some(d.clone());
             d
         }
-        None => distro(&state).ok_or_else(|| fetch::LOAD_ERROR.to_string())?,
+        None => distro(state).ok_or_else(|| fetch::LOAD_ERROR.to_string())?,
     };
     let total = ram::total_memory();
-    let c = update(&state, |c| {
+    let c = update(state, |c| {
         sync::sync(c, &d, total, &profiles::now_iso());
         Ok(())
     })?;
-    Ok(view::view(&c, &d, total))
+    let v = view::view(&c, &d, total);
+    Ok((d, v))
+}
+
+#[tauri::command]
+pub async fn load_distribution(state: State<'_, AppState>) -> Result<DistroView, String> {
+    let (_, v) = refresh_distribution(&state).await?;
+    // O boot da 5.x põe o "No launcher" no Discord depois de carregar a distribuição.
+    crate::play::launcher_presence(&state, false);
+    Ok(v)
 }
 
 #[tauri::command(async)]
@@ -211,7 +224,7 @@ pub struct UserErr {
 }
 
 impl UserErr {
-    fn new(title: &str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(title: &str, message: impl Into<String>) -> Self {
         UserErr { title: title.into(), message: message.into() }
     }
 }
@@ -229,7 +242,7 @@ pub struct LoginReply {
     accounts: AccountsView,
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or_default()
 }
 
@@ -248,21 +261,21 @@ pub fn select_account(state: State<'_, AppState>, id: String) -> Result<Accounts
 }
 
 /// electron.ts validateSelectedAccount: sem conta selecionada, ou em qualquer erro, a conta vale.
-#[tauri::command]
-pub async fn validate_selected_account(state: State<'_, AppState>) -> Result<bool, String> {
-    let Some(account) = lock(&state).selected_account().cloned() else {
-        return Ok(true);
+/// `AuthManager.validateSelected`: renova a sessão Microsoft se precisar. Sem conta ou sem rede, vale.
+pub(crate) async fn validate_selected(state: &AppState) -> bool {
+    let Some(account) = lock(state).selected_account().cloned() else {
+        return true;
     };
     let Ok(client) = microsoft::client() else {
-        return Ok(true);
+        return true;
     };
-    Ok(match auth::validate(&client, &microsoft::Endpoints::live(), &account, now_ms()).await {
+    match auth::validate(&client, &microsoft::Endpoints::live(), &account, now_ms()).await {
         auth::Validation::Valid => true,
         auth::Validation::Expired => false,
         auth::Validation::Refreshed(t) => {
             let uuid = account["uuid"].as_str().unwrap_or_default();
             // Na 5.x a falha ao gravar também cai no "vale": a sessão nova só não fica para a próxima abertura.
-            if let Err(e) = update(&state, |c| {
+            if let Err(e) = update(state, |c| {
                 c.update_microsoft_account(uuid, &t);
                 Ok(())
             }) {
@@ -270,7 +283,12 @@ pub async fn validate_selected_account(state: State<'_, AppState>) -> Result<boo
             }
             true
         }
-    })
+    }
+}
+
+#[tauri::command]
+pub async fn validate_selected_account(state: State<'_, AppState>) -> Result<bool, String> {
+    Ok(validate_selected(&state).await)
 }
 
 #[tauri::command(async)]

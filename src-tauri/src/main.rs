@@ -2,6 +2,7 @@
 
 mod commands;
 mod msft;
+mod play;
 mod tray;
 
 use std::path::PathBuf;
@@ -20,14 +21,19 @@ fn launcher_dir() -> PathBuf {
 }
 
 fn main() {
+    // A sonda do Vulkan roda neste mesmo executável, num processo à parte: um driver com defeito derruba só ela.
+    if std::env::args().nth(1).as_deref() == Some(play::VULKAN_PROBE_ARG) {
+        std::process::exit(play::vulkan_probe_exit_code());
+    }
     tauri::Builder::default()
         // Primeiro plugin: a segunda cópia só traz a janela da primeira para a frente.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| tray::show_launcher(app)))
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let dir = launcher_dir();
-            // Até a Fase 7 o launcher em Tauri não é o launcher do jogador e não pode levar a config da 5.x.
-            let loaded = launcher_core::config::load(&dir, &launcher_core::config::sys_root(), false)?;
+            // Até a Fase 7 o launcher em Tauri não leva a config nem a pasta de dados da 5.x.
+            // Pasta de dados padrão dentro da pasta do launcher de teste: até a Fase 7 nada vai para a da 5.x.
+            let loaded = launcher_core::config::load(&dir, &dir, false)?;
             // O ouvinte do menu da bandeja é global e nunca sai: registrar uma vez só, não a cada hide_to_tray.
             app.on_menu_event(|app, e| match e.id().as_ref() {
                 "open" => tray::show_launcher(app),
@@ -41,6 +47,8 @@ fn main() {
                 distro: Mutex::new(None),
                 feed: Mutex::new(Default::default()),
                 changelog: launcher_core::feeds::changelog::Cache::new(),
+                play: Default::default(),
+                discord: launcher_core::discord::Discord::start(),
             });
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -79,6 +87,12 @@ fn main() {
             commands::mark_feed_seen,
             commands::load_changelog,
             commands::open_external,
+            play::play,
+            play::verify_files,
+            play::answer_java,
+            play::stop_game,
+            play::memory_warning,
+            play::vulkan_problem,
             tray::hide_to_tray,
             tray::show_launcher_window,
         ])
