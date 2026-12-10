@@ -86,8 +86,13 @@ pub async fn login(app: &AppHandle) -> Result<Login, String> {
         .on_page_load(move |_, payload| {
             load(payload.url());
         })
-        .build()
-        .map_err(|e| e.to_string())?;
+        .build();
+    // Dois cliques seguidos passam os dois pela checagem acima; o segundo bate no rótulo repetido.
+    let win = match win {
+        Ok(w) => w,
+        Err(_) if app.get_webview_window(LOGIN).is_some() => return Ok(Login::AlreadyOpen),
+        Err(e) => return Err(e.to_string()),
+    };
     let closed = reply.clone();
     win.on_window_event(move |e| {
         if let WindowEvent::Destroyed = e {
@@ -127,8 +132,12 @@ pub async fn logout(app: &AppHandle) -> Result<Logout, String> {
             true
         })
         .on_page_load(move |_, payload| load(payload.url()))
-        .build()
-        .map_err(|e| e.to_string())?;
+        .build();
+    let win = match win {
+        Ok(w) => w,
+        Err(_) if app.get_webview_window(LOGOUT).is_some() => return Ok(Logout::AlreadyOpen),
+        Err(e) => return Err(e.to_string()),
+    };
     let closed = reply.clone();
     win.on_window_event(move |e| {
         if let WindowEvent::Destroyed = e {
