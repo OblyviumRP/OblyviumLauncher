@@ -48,7 +48,7 @@ pub fn boot_snapshot(app: AppHandle, state: State<'_, AppState>) -> Snapshot {
         app_version: app.package_info().version.to_string(),
         first_launch: state.first_launch,
         launcher_settings: c.launcher_settings(),
-        game_settings: c.game_settings(ram::total_memory()),
+        game_settings: c.game_settings(&[], ram::total_memory()),
         language: c.language(),
         maximized: c.maximized(),
     }
@@ -63,7 +63,7 @@ pub fn set_launcher_setting(state: State<'_, AppState>, key: String, value: Valu
 #[tauri::command(async)]
 pub fn set_game_setting(state: State<'_, AppState>, key: String, value: Value) -> Result<GameSettings, String> {
     let c = update(&state, |c| c.set_game_setting(&key, &value).map_err(|e| e.to_string()))?;
-    Ok(c.game_settings(ram::total_memory()))
+    Ok(c.game_settings(&[], ram::total_memory()))
 }
 
 #[tauri::command(async)]

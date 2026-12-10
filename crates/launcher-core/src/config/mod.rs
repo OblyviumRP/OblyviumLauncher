@@ -1,5 +1,6 @@
 //! `config.json` no mesmo formato da 5.x (configmanager.js).
 
+pub mod java;
 pub mod legacy;
 pub mod ram;
 pub mod settings;
@@ -145,6 +146,14 @@ pub fn load(launcher_dir: &Path, sys_root: &Path, move_legacy: bool) -> io::Resu
 }
 
 impl Config {
+    pub fn selected_server(&self) -> Option<&str> {
+        self.value["selectedServer"].as_str()
+    }
+
+    pub fn set_selected_server(&mut self, id: &str) {
+        self.value["selectedServer"] = id.into();
+    }
+
     pub fn value(&self) -> &Value {
         &self.value
     }
@@ -173,6 +182,13 @@ impl Config {
     fn section_mut(&mut self, section: &str) -> Option<&mut serde_json::Map<String, Value>> {
         self.value.pointer_mut(&format!("/settings/{section}")).and_then(Value::as_object_mut)
     }
+}
+
+/// Config em memória com os padrões, para testes.
+#[cfg(test)]
+pub(crate) fn test_config(mut value: Value) -> Config {
+    validate_key_set(&default_config(Path::new("/dados/.OblyviumLauncher")), &mut value);
+    Config { path: "config.json".into(), value }
 }
 
 #[cfg(test)]

@@ -96,18 +96,21 @@ impl Config {
         Ok(())
     }
 
-    fn global_max_ram(&self) -> Option<f64> {
+    pub(crate) fn global_max_ram(&self) -> Option<f64> {
         self.read("game", "maxRAM").as_f64().filter(|gb| *gb > 0.0)
     }
 
-    // shortcut: sem a distribuição (Fase 2) os limites não consideram o mínimo e o recomendado de cada
-    // servidor; trocar `&[]` pelas opções de RAM dos servidores quando o módulo distro existir.
-    // Sem a distribuição, sem maxRAM global o valor cai no recomendado, e não no maxRAM atual do servidor
-    // selecionado como faz o gameSettings do electron.ts.
-    pub fn game_settings(&self, total_mem: u64) -> GameSettings {
-        let b = ram::bounds(&[], total_mem);
+    /// `rams`: o `javaOptions.ram` de cada servidor da lista (vazio antes de a distribuição carregar).
+    pub fn game_settings(&self, rams: &[Option<Value>], total_mem: u64) -> GameSettings {
+        let b = ram::bounds(rams, total_mem);
+        // Sem memória global, a do servidor selecionado (gameSettings do electron.ts).
+        let fallback = self
+            .selected_server()
+            .and_then(|s| self.value["javaConfig"][s]["maxRAM"].as_str())
+            .and_then(super::java::parse_ram)
+            .unwrap_or(b.recommended);
         GameSettings {
-            max_ram_gb: self.global_max_ram().unwrap_or(b.recommended).clamp(b.min, b.max),
+            max_ram_gb: self.global_max_ram().unwrap_or(fallback).clamp(b.min, b.max),
             ram_min_gb: b.min,
             ram_max_gb: b.max,
             ram_recommended_gb: b.recommended,
@@ -176,7 +179,7 @@ mod tests {
             ["discordPresence", "allowPrerelease", "autoConnect", "launcherOnPlay", "dataDirectory"]
         );
         assert_eq!(
-            keys(serde_json::to_value(c.game_settings(16 * ram::GB)).unwrap()),
+            keys(serde_json::to_value(c.game_settings(&[], 16 * ram::GB)).unwrap()),
             ["maxRamGB", "ramMinGB", "ramMaxGB", "ramRecommendedGB", "systemRamGB", "width", "height", "fullscreen"]
         );
     }
@@ -212,17 +215,25 @@ mod tests {
         c.set_game_setting("width", &json!(1920)).unwrap();
         assert!(c.set_game_setting("height", &json!(-1)).is_err());
         assert!(c.set_game_setting("height", &json!(10.5)).is_err());
-        let g = c.game_settings(16 * ram::GB);
+        let g = c.game_settings(&[], 16 * ram::GB);
         assert_eq!((g.width, g.height), (1920, 720));
     }
 
     #[test]
     fn max_ram_is_clamped_to_bounds_and_falls_back_to_recommended() {
         let mut c = config(json!({}));
-        let g = c.game_settings(16 * ram::GB);
+        let g = c.game_settings(&[], 16 * ram::GB);
         assert_eq!(g.max_ram_gb, g.ram_recommended_gb);
         c.set_game_setting("maxRamGB", &json!(64)).unwrap();
-        assert_eq!(c.game_settings(16 * ram::GB).max_ram_gb, 12.0);
+        assert_eq!(c.game_settings(&[], 16 * ram::GB).max_ram_gb, 12.0);
+    }
+
+    #[test]
+    fn without_global_memory_the_selected_server_memory_is_shown() {
+        let c = config(json!({ "selectedServer": "rp", "javaConfig": { "rp": { "maxRAM": "6G" } } }));
+        let g = c.game_settings(&[Some(json!({ "minimum": 2048, "recommended": 4096 }))], 16 * ram::GB);
+        assert_eq!(g.max_ram_gb, 6.0);
+        assert_eq!(g.ram_recommended_gb, 4.0);
     }
 
     #[test]

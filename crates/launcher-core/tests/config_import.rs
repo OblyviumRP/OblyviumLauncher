@@ -19,7 +19,7 @@ fn imports_a_5x_config_without_losing_anything() {
     assert!(!s.discord_presence && s.allow_prerelease && s.auto_connect);
     assert_eq!(s.launcher_on_play, "keep");
     assert_eq!(s.data_directory, "D:\\Jogos\\Oblyvium");
-    let g = c.game_settings(16 * ram::GB);
+    let g = c.game_settings(&[], 16 * ram::GB);
     assert_eq!((g.width, g.height, g.fullscreen), (1600, 900, true));
     assert_eq!(c.language().as_deref(), Some("es"));
     assert!(c.maximized());
