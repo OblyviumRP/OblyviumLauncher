@@ -69,6 +69,10 @@ pub fn number(s: &str) -> f64 {
     if t.is_empty() {
         return 0.0;
     }
+    // `f64::parse` aceita `inf` e `nan`; o `Number` do JS não.
+    if !t.bytes().all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b)) {
+        return f64::NAN;
+    }
     t.parse().unwrap_or(f64::NAN)
 }
 
@@ -139,6 +143,7 @@ mod tests {
         assert_eq!(number(""), 0.0);
         assert_eq!(number(" 25570 "), 25570.0);
         assert!(number("1614a").is_nan());
+        assert!(number("inf").is_nan() && number("NaN").is_nan());
     }
 
     #[test]

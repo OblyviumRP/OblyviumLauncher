@@ -38,7 +38,8 @@ pub(super) fn extract(jar: &Path, dir: &Path, exclude: &[String], flat: bool) ->
     let file = fs::File::open(jar).map_err(|e| format!("{}: {e}", jar.display()))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", jar.display()))?;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(|e| format!("{}: {e}", jar.display()))?;
+        // Entrada que não abre (compressão sem suporte) é pulada, como o `catch` por entrada da 5.x.
+        let Ok(mut entry) = zip.by_index(i) else { continue };
         if entry.is_dir() {
             continue;
         }

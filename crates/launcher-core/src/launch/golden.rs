@@ -198,7 +198,7 @@ fn macos_shape() {
     assert!(!args.iter().any(|a| a.starts_with("-XX:HeapDumpPath")));
     assert!(!has("-Dos.name=Windows 10"));
     let cp = &args[args.iter().position(|a| a == "-cp").unwrap() + 1];
-    assert!(cp.contains(':') && !cp.contains(';'), "{cp}");
+    assert!(cp.contains(".jar:") && !cp.contains(';'), "{cp}");
     assert!(!cp.contains("text2speech"), "disallow osx");
     assert!(args.iter().any(|a| a.contains("bootstraplauncher-1.1.2.jar:")), "separador do -p");
 }

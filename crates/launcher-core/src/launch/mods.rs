@@ -11,6 +11,8 @@ pub fn is_mod_enabled(cfg: Option<&Value>, required: &Required) -> bool {
         None | Some(Value::Null) => required.def,
         Some(Value::Bool(b)) => *b,
         Some(Value::Object(o)) => o.get("value").is_none_or(js_truthy),
+        // `typeof [] === 'object'` e `[].value` é undefined: ligado.
+        Some(Value::Array(_)) => true,
         Some(_) => false,
     }
 }
@@ -89,6 +91,7 @@ mod tests {
         assert!(!is_mod_enabled(Some(&json!({ "value": false })), &on_by_default));
         assert!(!is_mod_enabled(Some(&json!({ "value": null })), &on_by_default));
         assert!(!is_mod_enabled(Some(&json!("sim")), &on_by_default), "texto não é booleano nem objeto");
+        assert!(is_mod_enabled(Some(&json!([])), &opt), "lista é objeto no JS");
     }
 
     #[test]

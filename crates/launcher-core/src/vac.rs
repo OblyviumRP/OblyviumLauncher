@@ -58,24 +58,24 @@ pub fn open_bundle(_sealed: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Grava o agente (`u32` grande-endian com o tamanho, depois os bytes) e o mod (o resto) em `dir`.
-fn split(plain: &[u8], dir: &std::path::Path, name: &dyn Fn() -> String) -> std::io::Result<(std::path::PathBuf, std::path::PathBuf)> {
+fn split(plain: &[u8], dir: &std::path::Path, name: &dyn Fn() -> std::io::Result<String>) -> std::io::Result<(std::path::PathBuf, std::path::PathBuf)> {
     let bad = || std::io::Error::other("vac.bin menor que o tamanho que declara");
     let len = u32::from_be_bytes(plain.get(..4).ok_or_else(bad)?.try_into().map_err(|_| bad())?) as usize;
     let agent_bytes = plain.get(4..4 + len).ok_or_else(bad)?;
     std::fs::create_dir_all(dir)?;
-    let agent = dir.join(format!("{}.jar", name()));
-    let module = dir.join(format!("{}.jar", name()));
+    let agent = dir.join(format!("{}.jar", name()?));
+    let module = dir.join(format!("{}.jar", name()?));
     std::fs::write(&agent, agent_bytes)?;
     std::fs::write(&module, &plain[4 + len..])?;
     Ok((agent, module))
 }
 
-fn random_name() -> String {
+/// Sem fonte de aleatório é erro, como o `randomBytes` da 5.x (nomes iguais fariam o mod sobrescrever o agente).
+fn random_name() -> std::io::Result<String> {
     use ring::rand::SecureRandom;
     let mut b = [0u8; 8];
-    // Sem fonte de aleatório o nome repete, e o arquivo só é sobrescrito na mesma pasta temporária.
-    let _ = ring::rand::SystemRandom::new().fill(&mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    ring::rand::SystemRandom::new().fill(&mut b).map_err(|_| std::io::Error::other("sem fonte de aleatório"))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
 /// `unpackVac` da 5.x: agente e mod do `vac.bin` em `dir` com nomes aleatórios. `None` sem o módulo ou sem o
@@ -118,7 +118,7 @@ mod tests {
         let n = std::cell::Cell::new(0);
         let name = || {
             n.set(n.get() + 1);
-            format!("n{}", n.get())
+            Ok(format!("n{}", n.get()))
         };
         let (agent, m) = split(&plain, &dir.path().join("x"), &name).unwrap();
         assert_eq!(std::fs::read(&agent).unwrap(), b"AG");
