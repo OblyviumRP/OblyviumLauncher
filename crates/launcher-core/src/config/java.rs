@@ -64,6 +64,11 @@ fn norm(p: &Path) -> String {
     }
 }
 
+/// `exec` fica dentro de `<dados>/runtime` (configmanager.js: isManagedJava).
+pub fn is_under_runtime(data: &Path, exec: &str) -> bool {
+    norm(Path::new(exec)).starts_with(&format!("{}{}", norm(&data.join("runtime")), std::path::MAIN_SEPARATOR))
+}
+
 impl Config {
     /// Cria `javaConfig[key]` se ainda não existe (configmanager.js: ensureJavaConfig).
     pub fn ensure_java_config(&mut self, key: &str, server_ram: Option<&Value>, total: u64) {
@@ -102,8 +107,24 @@ impl Config {
 
     /// Java baixado pelo launcher, dentro de `<dados>/runtime` (configmanager.js: isManagedJava). Só lê.
     pub fn is_managed_java(&self, exec: &str) -> bool {
-        let runtime = Path::new(&self.launcher_settings().data_directory).join("runtime");
-        norm(Path::new(exec)).starts_with(&format!("{}{}", norm(&runtime), std::path::MAIN_SEPARATOR))
+        is_under_runtime(Path::new(&self.launcher_settings().data_directory), exec)
+    }
+
+    pub fn java_executable(&self, key: &str) -> Option<&str> {
+        self.value["javaConfig"][key]["executable"].as_str()
+    }
+
+    /// configmanager.js: setJavaExecutable. Quem chama grava.
+    pub fn set_java_executable(&mut self, key: &str, exec: &str) {
+        let java = &mut self.value["javaConfig"];
+        if !java.is_object() {
+            *java = json!({});
+        }
+        let entry = &mut java[key];
+        if !entry.is_object() {
+            *entry = json!({});
+        }
+        entry["executable"] = exec.into();
     }
 
     pub fn profile_settings(&self, key: &str, java_supported: &str) -> ProfileSettings {
@@ -242,5 +263,24 @@ mod tests {
         assert_eq!(c.value()["modConfigurations"].as_array().unwrap().len(), 1);
         assert!(c.value()["javaConfig"].get("rp@a1b2c3d4").is_none());
         assert!(c.value()["gameConfig"].get("rp@a1b2c3d4").is_none());
+    }
+
+    #[test]
+    fn java_executable_is_read_and_written() {
+        let mut c = test_config(json!({ "javaConfig": { "rp": { "minRAM": "3G", "maxRAM": "3G", "executable": null } } }));
+        assert_eq!(c.java_executable("rp"), None);
+        c.set_java_executable("rp", "/d/runtime/x64/jdk-25/bin/java");
+        assert_eq!(c.java_executable("rp"), Some("/d/runtime/x64/jdk-25/bin/java"));
+        assert_eq!(c.value()["javaConfig"]["rp"]["maxRAM"], "3G");
+        c.set_java_executable("novo", "/x");
+        assert_eq!(c.java_executable("novo"), Some("/x"));
+    }
+
+    #[test]
+    fn under_runtime_means_inside_the_data_folder_runtime() {
+        let data = Path::new("/d/dados");
+        assert!(is_under_runtime(data, &data.join("runtime").join("x64").join("jdk").to_string_lossy()));
+        assert!(!is_under_runtime(data, &data.join("runtime-velho").join("java").to_string_lossy()));
+        assert!(!is_under_runtime(data, "/usr/bin/java"));
     }
 }
