@@ -248,7 +248,8 @@ export async function createTauriBackend(): Promise<Backend> {
       }
     },
     markFeedSeen(ids) {
-      enqueue(() => invoke('mark_feed_seen', { ids })).catch(fail('mark_feed_seen'))
+      // Fora da fila: o Rust grava sem corrida, e esperar atrás de um comando lento deixaria o poll trazer de volta o que já foi limpo.
+      invoke('mark_feed_seen', { ids }).catch(fail('mark_feed_seen'))
     },
     async changelog() {
       try {
