@@ -67,8 +67,8 @@ pub fn effective(server: &Value, platform: &str, arch: &str) -> JavaOptions {
         if o["platform"].as_str() == Some(platform) {
             if o["architecture"].as_str() == Some(arch) {
                 exact = Some(o);
-            } else if o["architecture"].is_null() {
-                // Só a opção sem arquitetura vale para qualquer arquitetura da plataforma.
+            } else {
+                // Como no helios: outra arquitetura da mesma plataforma também cai aqui, e a última vence.
                 same_platform = Some(o);
             }
         }
@@ -159,7 +159,8 @@ mod tests {
         });
         // A opção exata não traz `supported` nem `distribution`: eles caem no padrão, não no nível de cima.
         assert_eq!(effective(&s, "win32", "x64"), opts("8.x", 22, "TEMURIN"));
-        assert_eq!(effective(&s, "win32", "arm64"), opts(">=21.x", 21, "TEMURIN"));
+        // A opção x64 é a última da mesma plataforma, então vence também para arm64.
+        assert_eq!(effective(&s, "win32", "arm64"), opts("8.x", 22, "TEMURIN"));
         assert_eq!(effective(&s, "linux", "x64"), opts(">=17.x", 17, "ZULU"));
     }
 
