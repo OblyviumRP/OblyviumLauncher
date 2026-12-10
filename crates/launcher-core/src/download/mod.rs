@@ -1,7 +1,9 @@
 //! Motor de download da Fase 3: hash conferido enquanto o arquivo chega, `.part` + rename, retomada por `Range`,
 //! fila com limite fixo e verificação em paralelo com cache. Grava só nos caminhos que recebe.
 
+pub mod cache;
 pub mod hash;
+pub mod verify;
 
 use hash::Algo;
 use std::path::{Component, Path, PathBuf};
