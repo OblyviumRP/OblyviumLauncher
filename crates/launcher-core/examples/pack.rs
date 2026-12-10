@@ -16,8 +16,13 @@ async fn main() -> Result<(), String> {
     let (Some(data), Some(server_id)) = (args.first(), args.get(1)) else { return Err(USAGE.into()) };
     let data = PathBuf::from(data);
     // Fase 3: a pasta da 5.x só recebe gravação depois da conferência hash a hash.
-    if data.components().any(|c| c.as_os_str().eq_ignore_ascii_case(".OblyviumLauncher")) {
-        return Err("recusado: use uma pasta de teste, não a .OblyviumLauncher".into());
+    // O Windows ignora '.' e espaço no fim do nome de pasta.
+    let protected = |c: std::path::Component| {
+        let n = c.as_os_str().to_string_lossy().trim_end_matches(['.', ' ']).to_lowercase();
+        n == ".oblyviumlauncher" || n == "oblyvium launcher"
+    };
+    if data.components().any(protected) {
+        return Err("recusado: use uma pasta de teste, não a do launcher (.OblyviumLauncher ou Oblyvium Launcher)".into());
     }
     let profile = args.iter().position(|a| a == "--perfil").and_then(|i| args.get(i + 1)).map_or("padrao", String::as_str);
     let full = args.iter().any(|a| a == "--full");

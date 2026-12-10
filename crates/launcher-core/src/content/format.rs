@@ -53,7 +53,7 @@ pub fn parse_manifest(text: &str) -> Result<Vec<StoreFile>, String> {
 /// `oblyvium-rede 1`, depois `pack <sha256> <tamanho>` (o último vale) e `cobre <sha1>`. Linhas aparadas
 /// (CRLF serve) e vazias puladas.
 pub fn parse_network(text: &str) -> Result<NetworkList, String> {
-    let lines: Vec<&str> = text.split('\n').map(str::trim).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<&str> = text.trim_start_matches('\u{feff}').split('\n').map(str::trim).filter(|l| !l.is_empty()).collect();
     if lines.first() != Some(&"oblyvium-rede 1") {
         return Err("lista do pack da rede inválida".into());
     }
@@ -109,7 +109,9 @@ mod tests {
     fn network_list_accepts_crlf_and_the_last_pack_wins() {
         let (b, e) = ("b".repeat(64), "e".repeat(64));
         let text = format!("oblyvium-rede 1\r\npack {b} 1\r\n\r\npack {e} 2\r\n");
-        assert_eq!(parse_network(&text).unwrap(), NetworkList { sha256: e, size: Some(2), covers: vec![] });
+        assert_eq!(parse_network(&text).unwrap(), NetworkList { sha256: e.clone(), size: Some(2), covers: vec![] });
+        // BOM no começo: o trim do JS o remove.
+        assert_eq!(parse_network(&format!("\u{feff}{text}")).unwrap().sha256, e);
         assert!(parse_network(&format!("oblyvium-rede 1\npack {b} 1\ncobre {}\n", "C".repeat(40))).is_err());
     }
 }

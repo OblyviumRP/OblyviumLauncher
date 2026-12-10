@@ -40,7 +40,9 @@ pub fn raw_key(spki_b64: &str) -> Option<[u8; 32]> {
 
 /// Como o `Buffer.from(…, 'base64')` do Node: aceita sem `=` e o alfabeto de URL.
 fn decode(signature: &str) -> Option<Vec<u8>> {
-    let s = signature.trim();
+    // O Node ignora espaço em branco no meio do base64.
+    let s: String = signature.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    let s = s.as_str();
     [STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD].iter().find_map(|e| e.decode(s).ok())
 }
 
@@ -110,6 +112,8 @@ mod tests {
         let bytes = STANDARD.decode(sign(&kp, b"x")).unwrap();
         assert!(verify_any(b"x", &format!(" {}\n", URL_SAFE_NO_PAD.encode(&bytes)), &[raw]));
         assert!(verify_any(b"x", &STANDARD_NO_PAD.encode(&bytes), &[raw]));
+        let b64 = STANDARD.encode(&bytes);
+        assert!(verify_any(b"x", &format!("{}\r\n {}\n", &b64[..40], &b64[40..]), &[raw]));
         assert!(!verify_any(b"x", "não é base64", &[raw]));
         assert!(!verify_any(b"x", "", &[raw]));
     }

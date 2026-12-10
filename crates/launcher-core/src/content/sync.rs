@@ -45,22 +45,34 @@ impl Remote<'_> {
             if self.cancelled() {
                 return Err(DlError::Cancelled.to_string());
             }
-            let sent = self.client.get(&url).header("cache-control", "no-cache").timeout(Duration::from_secs(120)).send().await;
-            let err = match sent {
-                Ok(res) if res.status().is_success() => match res.bytes().await {
-                    Ok(b) => return Ok(b.to_vec()),
-                    Err(e) => DlError::Network { url: url.clone(), message: e.to_string() }.to_string(),
-                },
-                Ok(res) => {
-                    let status = res.status().as_u16();
-                    let msg = DlError::Http { url: url.clone(), status }.to_string();
-                    if !RETRY_STATUS.contains(&status) {
-                        return Err(msg);
+            let once = async {
+                let sent = self.client.get(&url).header("cache-control", "no-cache").timeout(Duration::from_secs(120)).send().await;
+                // Erro = (mensagem, vale repetir).
+                match sent {
+                    Ok(res) if res.status().is_success() => match res.bytes().await {
+                        Ok(b) => Ok(b.to_vec()),
+                        Err(e) => Err((DlError::Network { url: url.clone(), message: e.to_string() }.to_string(), true)),
+                    },
+                    Ok(res) => {
+                        let status = res.status().as_u16();
+                        Err((DlError::Http { url: url.clone(), status }.to_string(), RETRY_STATUS.contains(&status)))
                     }
-                    msg
+                    Err(e) => Err((DlError::Network { url: url.clone(), message: e.to_string() }.to_string(), !e.is_builder())),
                 }
-                Err(e) if e.is_builder() => return Err(DlError::Network { url, message: e.to_string() }.to_string()),
-                Err(e) => DlError::Network { url: url.clone(), message: e.to_string() }.to_string(),
+            };
+            // Cancelar vale também com o pedido em andamento.
+            let cancelled = async {
+                while !self.cancelled() {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            };
+            let err = tokio::select! {
+                r = once => match r {
+                    Ok(b) => return Ok(b),
+                    Err((msg, false)) => return Err(msg),
+                    Err((msg, true)) => msg,
+                },
+                () = cancelled => return Err(DlError::Cancelled.to_string()),
             };
             if attempt == 2 {
                 return Err(err);
@@ -118,6 +130,7 @@ pub async fn sync_network(r: &Remote<'_>, game_dir: &Path, cache: &Mutex<VerifyC
         hash: Some((Algo::Sha256, net.sha256.clone())),
     };
     let zip = slice::from_ref(&zip);
+    // shortcut: hash bloqueante dentro do async (um arquivo, com cache); mover para spawn_blocking junto com a loja.
     if !verify::invalid(zip, verify::Mode::Quick, cache, &|_, _| {}).is_empty() {
         (ev.status)("Baixando as texturas do Oblyvium");
         download(r, zip, 1, cache, ev).await?;
@@ -167,7 +180,7 @@ async fn manifest(r: &Remote<'_>, root: &Path, hash: &str) -> Result<Option<Vec<
 pub async fn sync_store(r: &Remote<'_>, game_dir: &Path, cache: &Mutex<VerifyCache>, ev: &Events<'_>) -> Result<bool, String> {
     let root = game_dir.join("oblyvium");
     let wanted: Vec<String> = match r.fetch("em-uso.txt").await {
-        Ok(b) => String::from_utf8_lossy(&b).split('\n').map(str::trim).filter(|l| is_sha256(l)).map(str::to_string).collect(),
+        Ok(b) => String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').split('\n').map(str::trim).filter(|l| is_sha256(l)).map(str::to_string).collect(),
         Err(e) => return r.skipped("loja: lista de manifestos indisponível", &e),
     };
     let mut accepted: Vec<(String, Vec<StoreFile>)> = Vec::new();
@@ -186,6 +199,7 @@ pub async fn sync_store(r: &Remote<'_>, game_dir: &Path, cache: &Mutex<VerifyCac
         .filter(|f| seen.insert(f.sha256.as_str()))
         .map(|f| store_asset(r.base, &root, f))
         .collect();
+    // shortcut: hash bloqueante dentro do async; no 1º uso sobre uma loja preenchida pela 5.x cada arquivo é lido uma vez; mover para spawn_blocking quando o comando do Tauri chamar isto.
     let missing = verify::invalid(&files, verify::Mode::Quick, cache, &|_, _| {});
     if !missing.is_empty() {
         (ev.status)("Baixando o conteúdo do Oblyvium");
@@ -363,7 +377,7 @@ mod tests {
         let (other, _) = pair();
         let (c, rc) = manifest_routes(&other, &manifest_text(&[("z", "z.obm")]));
         let mut routes = vec![
-            Route::new("/em-uso.txt", 200, &format!("{a}\n{c}\nnão é hash\n{b}\n")),
+            Route::new("/em-uso.txt", 200, &format!("\u{feff}{a}\n{c}\nnão é hash\n{b}\n")),
             store_route("x"),
             store_route("y"),
             store_route("z"),
@@ -416,5 +430,77 @@ mod tests {
         let (out, _) = run(Which::Store, &format!("{}/", srv.base), &f.keys, game.path()).await;
         assert!(out.is_err());
         assert!(!game.path().join("oblyvium/em-uso.txt").exists());
+    }
+
+    fn hits(srv: &crate::testserver::Server, path: &str) -> usize {
+        srv.requests().iter().filter(|q| q.path == path).count()
+    }
+
+    #[tokio::test]
+    async fn fetch_retries_only_the_statuses_the_5x_retries() {
+        let f = fx();
+        let game = tempfile::tempdir().unwrap();
+        let srv = serve_routes(vec![Route::new("/em-uso.txt", 503, "")]);
+        let (out, _) = run(Which::Store, &format!("{}/", srv.base), &f.keys, game.path()).await;
+        assert_eq!(out, Ok(false));
+        assert_eq!(hits(&srv, "/em-uso.txt"), 3);
+        let srv = serve_routes(vec![Route::new("/em-uso.txt", 404, "")]);
+        let (out, _) = run(Which::Store, &format!("{}/", srv.base), &f.keys, game.path()).await;
+        assert_eq!(out, Ok(false));
+        assert_eq!(hits(&srv, "/em-uso.txt"), 1);
+    }
+
+    #[tokio::test]
+    async fn local_manifest_with_a_wrong_signature_is_downloaded_again() {
+        let f = fx();
+        let text = manifest_text(&[("x", "x.obm")]);
+        let (a, mut routes) = manifest_routes(&f.store, &text);
+        routes.extend([Route::new("/em-uso.txt", 200, &format!("{a}\n")), store_route("x")]);
+        let game = tempfile::tempdir().unwrap();
+        let dir = game.path().join("oblyvium/manifestos");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("{a}.manifesto")), &text).unwrap();
+        fs::write(dir.join(format!("{a}.manifesto.sig")), sign(&pair().0, text.as_bytes())).unwrap();
+        let srv = serve_routes(routes);
+        let (out, _) = run(Which::Store, &format!("{}/", srv.base), &f.keys, game.path()).await;
+        assert_eq!(out, Ok(true));
+        assert_eq!(hits(&srv, &format!("/manifestos/{a}.manifesto")), 1);
+        let root = game.path().join("oblyvium");
+        assert_eq!(fs::read_to_string(root.join("em-uso.txt")).unwrap(), format!("{a}\n"));
+        assert_eq!(fs::read_to_string(dir.join(format!("{a}.manifesto.sig"))).unwrap(), sign(&f.store, text.as_bytes()));
+    }
+
+    #[tokio::test]
+    async fn cancel_interrupts_a_request_in_flight() {
+        let f = fx();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        // Aceita e nunca responde.
+        std::thread::spawn(move || {
+            let held: Vec<_> = listener.incoming().flatten().collect();
+            std::thread::sleep(Duration::from_secs(10));
+            drop(held);
+        });
+        let client = client("teste").unwrap();
+        let cancel = AtomicBool::new(false);
+        let r = Remote { client: &client, base: &base, keys: &f.keys, retry_delay: Duration::from_millis(10), cancel: &cancel };
+        let cache = Mutex::new(VerifyCache::load(Path::new("nada.json")));
+        let ev = Events { status: &|_| {}, progress: &|_| {} };
+        let game = tempfile::tempdir().unwrap();
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            cancel.store(true, Relaxed);
+        };
+        let (out, ()) = tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(sync_store(&r, game.path(), &cache, &ev), stop) })
+            .await
+            .expect("o cancelamento não interrompeu o pedido");
+        assert!(out.unwrap_err().contains("cancelado"));
+    }
+
+    // Os dois rodam dentro de um comando async do Tauri: os futuros precisam ser Send.
+    fn _assert_send<T: Send>(_: T) {}
+    fn _sync_is_send(r: &Remote<'_>, g: &Path, c: &Mutex<VerifyCache>, ev: &Events<'_>) {
+        _assert_send(sync_network(r, g, c, ev));
+        _assert_send(sync_store(r, g, c, ev));
     }
 }

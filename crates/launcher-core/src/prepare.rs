@@ -5,10 +5,11 @@
 use crate::content;
 use crate::distro::{files, settings, Server};
 use crate::download::cache::VerifyCache;
-use crate::download::{engine, verify, Events};
+use crate::download::engine::{self, DlError};
+use crate::download::{verify, Asset, Events};
 use crate::{instance, mojang};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 pub struct Job<'a> {
@@ -50,10 +51,26 @@ pub async fn run(job: &Job<'_>, ev: &Events<'_>) -> Result<Report, String> {
 
     (ev.status)("Validando integridade dos arquivos..");
     let cache = Mutex::new(VerifyCache::load(job.cache));
+    let result = run_steps(job, ev, &cache, &mojang_files, &pack, &game_dir).await;
+    // Salva o cache seja qual for o resultado: o que já foi conferido não se perde numa falha ou num cancelamento.
+    if let Err(e) = cache.into_inner().unwrap_or_else(PoisonError::into_inner).save(job.cache) {
+        eprintln!("[prepare] não gravou o cache de verificação: {e}");
+    }
+    result
+}
+
+async fn run_steps(
+    job: &Job<'_>,
+    ev: &Events<'_>,
+    cache: &Mutex<VerifyCache>,
+    mojang_files: &[Asset],
+    pack: &files::Pack,
+    game_dir: &Path,
+) -> Result<Report, String> {
     // shortcut: a verificação bloqueia a thread do runtime (~0,1 s com cache numa SSD); trocar por
     // spawn_blocking quando o comando do Tauri chamar isto.
-    let mut bad = verify::invalid(&mojang_files, job.mode, &cache, &|_, _| {});
-    bad.extend(settings::keep_player_settings(verify::invalid(&pack.assets, job.mode, &cache, &|_, _| {}), &pack.settings));
+    let mut bad = verify::invalid(mojang_files, job.mode, cache, &|_, _| {});
+    bad.extend(settings::keep_player_settings(verify::invalid(&pack.assets, job.mode, cache, &|_, _| {}), &pack.settings));
     let mut report = Report {
         checked: mojang_files.len() + pack.assets.len(),
         pack_files: pack.assets.len(),
@@ -66,19 +83,34 @@ pub async fn run(job: &Job<'_>, ev: &Events<'_>) -> Result<Report, String> {
         engine::download_all(job.client, &bad, &engine::Options::default(), job.cancel, ev.progress)
             .await
             .map_err(|e| e.to_string())?;
-        verify::remember(&cache, &bad);
+        verify::remember(cache, &bad);
     }
 
-    match instance::disable_mods_on_version_change(&game_dir, job.server.mc_version()) {
+    // Como na 5.x, o cancelamento é conferido antes de mexer nos mods do perfil.
+    if job.cancel.load(Relaxed) {
+        return Err(DlError::Cancelled.to_string());
+    }
+    match instance::disable_mods_on_version_change(game_dir, job.server.mc_version()) {
         Ok(d) => report.mods_disabled = d,
         Err(e) => eprintln!("[prepare] não deu para conferir os mods do perfil contra a versão do Minecraft: {e}"),
     }
     if let Some(remote) = &job.content {
-        report.network = Some(content::sync_network(remote, &game_dir, &cache, ev).await?);
-        report.store = Some(content::sync_store(remote, &game_dir, &cache, ev).await?);
-    }
-    if let Err(e) = cache.into_inner().unwrap_or_else(PoisonError::into_inner).save(job.cache) {
-        eprintln!("[prepare] não gravou o cache de verificação: {e}");
+        if job.cancel.load(Relaxed) {
+            return Err(DlError::Cancelled.to_string());
+        }
+        report.network = Some(content::sync_network(remote, game_dir, cache, ev).await?);
+        report.store = Some(content::sync_store(remote, game_dir, cache, ev).await?);
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // O Jogar roda dentro de um comando async do Tauri: o futuro precisa ser Send.
+    fn _assert_send<T: Send>(_: T) {}
+    fn _run_is_send(job: &Job<'_>, ev: &Events<'_>) {
+        _assert_send(run(job, ev));
+    }
 }
