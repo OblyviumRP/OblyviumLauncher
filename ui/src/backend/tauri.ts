@@ -48,8 +48,11 @@ export async function createTauriBackend(): Promise<Backend> {
   const win = getCurrentWindow()
   const fail = (cmd: string) => (e: unknown) => console.error(`[tauri] ${cmd}`, e)
   let view: DistroView | null = null
+  // Último estado que o Rust confirmou: é para ele que a visão volta quando um comando falha.
+  let confirmed: DistroView | null = null
   const show = (v: DistroView) => {
     view = v
+    confirmed = structuredClone(v)
     snap.gameSettings = v.gameSettings
   }
   // Uma fila só: o Rust recebe e responde as mudanças na ordem em que foram feitas.
@@ -63,10 +66,10 @@ export async function createTauriBackend(): Promise<Backend> {
   /** Aplica a mudança na visão na hora e manda o comando; se falhar e for a última mudança, volta a visão. */
   const send = (cmd: string, args: Record<string, unknown>, change?: (v: DistroView) => void) => {
     const id = ++seq
-    const before = view && structuredClone(view)
     if (view && change) change(view)
     return enqueue(() => invoke<DistroView>(cmd, args)).then(show, (e) => {
-      if (id === seq) view = before
+      // A fila roda um comando por vez: sendo o último, todos os anteriores já terminaram e `confirmed` é o do Rust.
+      if (id === seq) view = confirmed && structuredClone(confirmed)
       throw e
     })
   }
