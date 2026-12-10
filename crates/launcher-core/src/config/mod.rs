@@ -14,6 +14,7 @@ pub const DATA_DIR: &str = ".OblyviumLauncher";
 /// Objetos que a validação não completa com padrões (configmanager.js: validationBlacklist).
 const VALIDATION_BLACKLIST: [&str; 2] = ["authenticationDatabase", "javaConfig"];
 
+#[derive(Clone)]
 pub struct Config {
     path: PathBuf,
     value: Value,

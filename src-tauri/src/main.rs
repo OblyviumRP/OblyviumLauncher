@@ -26,6 +26,12 @@ fn main() {
         .setup(|app| {
             // Até a Fase 7 o launcher em Tauri não é o launcher do jogador e não pode levar a config da 5.x.
             let loaded = launcher_core::config::load(&launcher_dir(), &launcher_core::config::sys_root(), false)?;
+            // O ouvinte do menu da bandeja é global e nunca sai: registrar uma vez só, não a cada hide_to_tray.
+            app.on_menu_event(|app, e| match e.id().as_ref() {
+                "open" => tray::show_launcher(app),
+                "quit" => app.exit(0),
+                _ => {}
+            });
             app.manage(commands::AppState { config: Mutex::new(loaded.config), first_launch: loaded.first_launch });
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -50,6 +56,13 @@ fn main() {
             tray::hide_to_tray,
             tray::show_launcher_window,
         ])
-        .run(tauri::generate_context!())
-        .expect("erro ao abrir o launcher");
+        .build(tauri::generate_context!())
+        .expect("erro ao abrir o launcher")
+        .run(|_app, _event| {
+            // macOS: clicar no ícone do Dock com o launcher escondido traz a janela de volta.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                tray::show_launcher(_app);
+            }
+        });
 }

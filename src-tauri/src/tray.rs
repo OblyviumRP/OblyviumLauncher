@@ -26,11 +26,6 @@ pub fn hide_to_tray(app: AppHandle) -> Result<(), String> {
             .tooltip("Oblyvium Launcher")
             .menu(&menu)
             .show_menu_on_left_click(false)
-            .on_menu_event(|app, e| match e.id().as_ref() {
-                "open" => show_launcher(app),
-                "quit" => app.exit(0),
-                _ => {}
-            })
             .on_tray_icon_event(|tray, e| {
                 if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
                     show_launcher(tray.app_handle());
