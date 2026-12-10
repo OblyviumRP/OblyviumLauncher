@@ -24,12 +24,36 @@ impl Server {
     }
 }
 
+/// Uma rota do servidor de teste, com cabeçalhos extras.
+pub struct Route {
+    path: String,
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Route {
+    pub fn new(path: &str, status: u16, body: &str) -> Self {
+        Route { path: path.into(), status, headers: Vec::new(), body: body.into() }
+    }
+
+    #[allow(dead_code)] // usado a partir das tasks de notificações e changelog
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.into(), value.into()));
+        self
+    }
+}
+
 /// `routes`: caminho sem query → (status, corpo JSON). Caminho sem rota responde 404 com corpo vazio.
 pub fn serve(routes: &[(&str, u16, &str)]) -> Server {
+    serve_routes(routes.iter().map(|(p, s, b)| Route::new(p, *s, b)).collect())
+}
+
+/// Como `serve`, com cabeçalhos por rota. Nenhuma resposta leva `Date`; 304 vai sem corpo.
+pub fn serve_routes(routes: Vec<Route>) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let routes: HashMap<String, (u16, String)> =
-        routes.iter().map(|(p, s, b)| (p.to_string(), (*s, b.to_string()))).collect();
+    let routes: HashMap<String, Route> = routes.into_iter().map(|r| (r.path.clone(), r)).collect();
     let requests = Arc::new(Mutex::new(Vec::new()));
     let log = requests.clone();
     std::thread::spawn(move || {
@@ -56,13 +80,20 @@ pub fn serve(routes: &[(&str, u16, &str)]) -> Server {
             let _ = reader.read_exact(&mut body);
             drop(reader);
             let path = target.split('?').next().unwrap_or("").to_string();
-            let (status, resp) = routes.get(&path).cloned().unwrap_or((404, String::new()));
-            log.lock().unwrap().push(Request { path, headers, body: String::from_utf8_lossy(&body).into() });
-            let _ = write!(
-                s,
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}",
-                resp.len()
-            );
+            log.lock().unwrap().push(Request { path: path.clone(), headers, body: String::from_utf8_lossy(&body).into() });
+            let (status, extra, resp) = match routes.get(&path) {
+                Some(r) => (r.status, r.headers.clone(), r.body.clone()),
+                None => (404, Vec::new(), String::new()),
+            };
+            let mut head = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nConnection: close\r\n");
+            for (k, v) in extra {
+                head.push_str(&format!("{k}: {v}\r\n"));
+            }
+            let _ = if status == 304 {
+                write!(s, "{head}\r\n")
+            } else {
+                write!(s, "{head}Content-Length: {}\r\n\r\n{resp}", resp.len())
+            };
         }
     });
     Server { base, requests }

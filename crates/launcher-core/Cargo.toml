@@ -15,7 +15,12 @@ tempfile = "3.27.0"
 tokio = { version = "1", features = ["macros", "rt"] }
 
 [dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+hickory-resolver = "0.26"
+regex = "1.13.2"
 reqwest = { version = "0.13", features = ["form", "json"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+tokio = { version = "1", features = ["net", "time", "io-util", "sync"] }
+url = "2.5.9"
