@@ -212,3 +212,26 @@ Para a 4c:
 - `Detected` esconde ou minimiza conforme `launcherOnPlay`; `Exit` mostra a janela de volta; `Started`/`Joining`/`Joined` no Discord;
 - `memory::warning(ram_mb(maxRAM do perfil))` e `vulkan::problem()` só quando `applies`: os dois bloqueiam (PowerShell até 10 s, carregar o driver), então `spawn_blocking`;
 - decidir se a sonda do Vulkan roda num processo à parte (um driver com defeito derruba quem roda a sonda).
+
+## Fase 4c
+
+Plano: `docs/superpowers/plans/2026-12-10-tauri-fase4c.md` (b7e4245). Commits: 868c889 (pasta dos nativos e `vac.bin` embutido), 69c3e57 (Discord), 9bb3f09 (Jogar/Verificar/Parar/memória/Vulkan no app, pasta de dados isolada), b2c3ede (interface), b1ade75 (correções da revisão).
+
+Resultado:
+- O launcher em Tauri entrou no servidor de verdade (2026-12-10, conta offline `teste123`): ticket emitido pelo site com a chave da 6.0.0, VAC 26.3-0.9 carregado, Erick andou e jogou normalmente. Janela escondida ao abrir o jogo e de volta ao fechar, status no Discord, Parar no jogo e na preparação, e a pasta `WCNatives` apagada no fim: tudo conferido por ele.
+- A versão de teste se apresenta como 6.0.0. A chave dela foi registrada no site pelo Erick com o `registerReleaseKey` de sempre (a chave de publicação não passou por mim).
+- A pasta de dados fica em `%APPDATA%\Oblyvium Launcher Tauri\.OblyviumLauncher`. Nenhum arquivo das pastas da 5.x foi mexido pelo teste: os que mudaram ali vieram do jogo e do launcher 5.x abertos ao mesmo tempo.
+- Linha de comando igual à da 5.x aberta ao mesmo tempo (mesmas 61 entradas do classpath, na mesma ordem, mesmo agente), menos a versão e a memória do perfil.
+- 317 testes passando (5 ignorados), clippy limpo.
+- Revisão independente antes do teste no servidor: nada crítico. Corrigidos os três importantes (Parar logo antes de abrir ainda abria o jogo; Discord não mudava ao trocar de servidor nem ao desligar o status; a Verificação completa travava o runtime, sem progresso e sem Parar) e o `launcherOnPlay` lido na hora em que o jogo abre.
+
+Achados no caminho:
+- O `vac-native` ainda tinha o pacote de teste da Fase 0 (jars de mentira): o Java recusava o agente. Refeito para a 6.0.0 com o agente e o `vac-mod-26.3-0.9` compilados do `origin/main` do VacOblyvium (o checkout local estava no 0.6), e a chave registrada de novo. Quem gerar o `vac-native` daqui em diante precisa usar os jars de verdade.
+- Rodar o launcher de dentro do app do Claude (inclusive o terminal do app) quebra o jogo: o Windows redireciona o `%APPDATA%` do pacote para `…\Packages\Claude_…\LocalCache\Roaming`, o classpath diz `Roaming` e o Java abre o caminho redirecionado; o Fabric carrega o Mixin duas vezes (`cannot be cast to IMixinConfigPlugin`/`PreLaunchEntrypoint`). Provado rodando o mesmo comando com o caminho real: o erro some. Não afeta o jogador; o teste precisa rodar num PowerShell aberto pelo Win+R.
+- O `cargo tauri` não existe aqui: o CLI vem do npm (`npx tauri dev`).
+
+Desvios do plano: `.map(drop)` no `ensure_java` para um aviso de guard sem uso; a revisão rodou antes do teste no servidor (de propósito, para as correções entrarem antes); a conferência com cancelamento e progresso (`verify::invalid_until`) entrou no core; alguns passos de "teste falhando" só conferiram o erro de compilação.
+
+Ficaram como estão (menores da revisão): título de erro do conteúdo antes de qualquer status; "Carregando informações do servidor.." duas vezes; falha ao abrir o processo mostra um diálogo em vez do fim com -1; sem `onDistro` nem mapeamento do `t()`; Parar durante a busca do Java ainda pergunta; Jogar fica preso se a página recarregar com a pergunta do Java aberta ou se algo entrar em pânico; recusar o download do Java conta como "não"; leitura do Discord sem tempo-limite e sem PONG; `Started` pode chegar depois do `Exit` (como na 5.x).
+
+Não coberto: conta Microsoft no servidor (só a offline foi testada); Linux e macOS.
