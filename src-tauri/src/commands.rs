@@ -394,16 +394,19 @@ pub async fn poll_feed(app: AppHandle, state: State<'_, AppState>) -> Result<Vec
     };
     match fetched {
         Ok(notifications::Fetched::Changed { feed, etag, clock }) => {
-            let seen = lock(&state).notifications_seen();
+            // Ler e gravar na mesma trava: um mark_feed_seen no meio não perde o id.
+            let mut c = lock(&state);
+            let seen = c.notifications_seen();
             let pruned = notifications::prune_seen(&seen, &feed);
             if pruned != seen {
-                if let Err(e) = update(&state, |c| {
-                    c.set_notifications_seen(&pruned);
-                    Ok(())
-                }) {
-                    eprintln!("[feed] {e}");
+                let mut next = c.clone();
+                next.set_notifications_seen(&pruned);
+                match next.save() {
+                    Ok(()) => *c = next,
+                    Err(e) => eprintln!("[feed] não foi possível gravar a config: {e}"),
                 }
             }
+            drop(c);
             let mut f = feed_lock(&state);
             f.feed = Some(feed);
             f.etag = etag;
@@ -427,8 +430,9 @@ pub async fn poll_feed(app: AppHandle, state: State<'_, AppState>) -> Result<Vec
 #[tauri::command(async)]
 pub fn mark_feed_seen(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), String> {
     update(&state, |c| {
-        let mut seen = c.notifications_seen();
-        for id in ids {
+        // Como o Set da 5.x: tira repetidos que já estavam gravados.
+        let mut seen: Vec<String> = Vec::new();
+        for id in c.notifications_seen().into_iter().chain(ids) {
             if !seen.contains(&id) {
                 seen.push(id);
             }
