@@ -1045,7 +1045,7 @@ export function createElectronBackend(): Backend {
       })
       return res.canceled || res.filePaths.length === 0 ? null : (res.filePaths[0] as string)
     },
-    describeAdditions(file) {
+    async describeAdditions(file) {
       try {
         const d = Adicoes.describe(file)
         const target = distro?.getServerById(d.server.id)

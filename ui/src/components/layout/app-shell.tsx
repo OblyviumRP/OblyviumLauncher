@@ -48,6 +48,8 @@ function hasFiles(e: DragEvent) {
   return Array.from(e.dataTransfer?.types ?? []).includes('Files')
 }
 
+type Dropped = { name: string; path: string }
+
 function useMrpackDrop() {
   const [over, setOver] = useState(false)
   const importMrpack = useLauncher((s) => s.importMrpack)
@@ -55,6 +57,32 @@ function useMrpackDrop() {
   const selectServer = useLauncher((s) => s.selectServer)
   const navigate = useNavigate()
   useEffect(() => {
+    const handle = async (all: Dropped[]) => {
+      const additions = all.filter((f) => f.name.toLowerCase().endsWith('.oblyvium'))
+      for (const f of additions) {
+        const id = await importAdditions(f.path)
+        if (id) navigate('/perfil?aba=conteudo')
+      }
+      const files = all.filter((f) => f.name.toLowerCase().endsWith('.mrpack'))
+      if (files.length === 0 && additions.length === 0) {
+        toast.warning(t('Solte um arquivo .mrpack ou .oblyvium'))
+        return
+      }
+      for (const f of files) {
+        const id = await importMrpack(f.path)
+        if (id) {
+          selectServer(id)
+          navigate('/perfil')
+        }
+      }
+    }
+    const b = backend()
+    if (b.watchFileDrops) {
+      return b.watchFileDrops({
+        over: setOver,
+        drop: (paths) => void handle(paths.map((path) => ({ name: path.split(/[\\/]/).pop() ?? path, path }))),
+      })
+    }
     let depth = 0
     const enter = (e: DragEvent) => {
       if (!hasFiles(e)) return
@@ -72,29 +100,12 @@ function useMrpackDrop() {
       e.preventDefault()
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
     }
-    const drop = async (e: DragEvent) => {
+    const drop = (e: DragEvent) => {
       if (!hasFiles(e)) return
       e.preventDefault()
       depth = 0
       setOver(false)
-      const all = Array.from(e.dataTransfer?.files ?? [])
-      const additions = all.filter((f) => f.name.toLowerCase().endsWith('.oblyvium'))
-      for (const f of additions) {
-        const id = await importAdditions(backend().pathForFile(f))
-        if (id) navigate('/perfil?aba=conteudo')
-      }
-      const files = all.filter((f) => f.name.toLowerCase().endsWith('.mrpack'))
-      if (files.length === 0 && additions.length === 0) {
-        toast.warning(t('Solte um arquivo .mrpack ou .oblyvium'))
-        return
-      }
-      for (const f of files) {
-        const id = await importMrpack(backend().pathForFile(f))
-        if (id) {
-          selectServer(id)
-          navigate('/perfil')
-        }
-      }
+      void handle(Array.from(e.dataTransfer?.files ?? []).map((f) => ({ name: f.name, path: b.pathForFile(f) })))
     }
     window.addEventListener('dragenter', enter)
     window.addEventListener('dragleave', leave)

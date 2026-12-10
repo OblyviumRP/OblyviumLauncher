@@ -262,6 +262,8 @@ export interface Backend {
   sendCrashReport(draft: CrashDraft, description: string): Promise<void>
   prepareLogReport(serverId: string, profileId: string): Promise<CrashDraft>
   pathForFile(file: File): string
+  /** Só no Tauri: o drop do HTML não traz o caminho, então a janela avisa. Devolve como parar de ouvir. */
+  watchFileDrops?(h: { over: (on: boolean) => void; drop: (paths: string[]) => void }): () => void
   verifyFiles(h: Pick<LaunchHandlers, 'onStatus' | 'onProgress' | 'onModsDisabled'>): Promise<boolean>
 
   // Conteúdo do perfil
@@ -284,7 +286,7 @@ export interface Backend {
 
   exportAdditions(serverId: string, profileId: string, include: AdditionsInclude): Promise<{ file: string; counts: AdditionCounts } | null>
   pickAdditions(): Promise<string | null>
-  describeAdditions(file: string): AdditionsInfo
+  describeAdditions(file: string): Promise<AdditionsInfo>
   importAdditions(file: string, h: TaskHandlers): Promise<string>
 
   // Modpacks dos jogadores (não entram no Oblyvium)

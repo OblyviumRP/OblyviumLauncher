@@ -1,12 +1,16 @@
 // Backend do launcher em Tauri. Fase 2b: janela, configurações, servidores, perfis, mods do modpack e contas vêm
 // do Rust; a Fase 2c trouxe status, notícias, notificações e changelog. A Fase 4c trouxe o Jogar, o Verificar, o Parar
-// e os avisos de memória e de Vulkan. O resto ainda é a simulação (mock.ts) e é trocado método a método nas fases seguintes.
-import { Channel, invoke } from '@tauri-apps/api/core'
+// e os avisos de memória e de Vulkan. A Fase 5a trouxe a aba de conteúdo, a Descobrir (Modrinth e CurseForge), o `.oblyvium`,
+// as capturas e o log. O resto ainda é a simulação (mock.ts) e é trocado método a método nas fases seguintes.
+import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createMockBackend } from './mock'
+import { t } from '@/i18n'
 import { PROFILE_ICONS } from './profile-icons'
+import { render } from './richtext'
 import { UserError } from './types'
-import type { AccountInfo, Article, Backend, ChangelogRelease, ContentType, FeedItem, GameSettings, LaunchHandlers, LauncherSettings, LaunchProgress, PackMod, ProfileInfo, ProfileSettings, ServerInfo } from './types'
+import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, FeedItem, GameSettings, LaunchHandlers, LauncherSettings, LaunchProgress, PackMod, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo } from './types'
 
 /** Contas na ordem em que entraram e a selecionada (AccountsView do Rust). */
 type AccountsView = { list: AccountInfo[]; selected: string | null }
@@ -87,6 +91,13 @@ function toUserError(e: unknown, title: string): UserError {
     return new UserError(String(e.title), String(e.message))
   }
   return new UserError(title, String(e))
+}
+
+/** ProjectView do Rust: o corpo vem cru e vira `bodyHtml` aqui. */
+type ProjectRaw = Omit<ProjectDetails, 'bodyHtml'> & { body: string }
+
+const rethrow = (title: string) => (e: unknown): never => {
+  throw toUserError(e, title)
 }
 
 export async function createTauriBackend(): Promise<Backend> {
@@ -329,6 +340,65 @@ export async function createTauriBackend(): Promise<Backend> {
         return null
       }
     },
+    listContent: (serverId, profileId, type) =>
+      invoke<ContentFile[]>('list_content', { serverId, profileId, kind: type }).catch(rethrow('Não foi possível carregar o conteúdo')),
+    setContentEnabled: (serverId, profileId, type, fileName, enabled) =>
+      invoke<void>('set_content_enabled', { serverId, profileId, kind: type, fileName, enabled }).catch(rethrow('Não foi possível alterar o item')),
+    removeContent: (serverId, profileId, type, fileName) =>
+      invoke<void>('remove_content', { serverId, profileId, kind: type, fileName }).catch(rethrow('Não foi possível remover o item')),
+    // O versionId é ignorado, como na 5.x: o Rust usa a versão achada no último listContent.
+    updateContent: (serverId, profileId, type, fileName) =>
+      invoke<void>('update_content', { serverId, profileId, kind: type, fileName }).catch(rethrow('Não foi possível atualizar')),
+    openContentFolder(serverId, profileId, type) {
+      invoke('open_content_folder', { serverId, profileId, kind: type }).catch(fail('open_content_folder'))
+    },
+    async screenshots(serverId, profileId) {
+      const list = await invoke<{ name: string; path: string }[]>('screenshots', { serverId, profileId }).catch(() => [])
+      return list.map((s) => ({ name: s.name, url: convertFileSrc(s.path) }))
+    },
+    latestLog: (serverId, profileId) => invoke<string | null>('latest_log', { serverId, profileId }).catch(() => null),
+    openGameFolder(serverId, profileId, sub) {
+      invoke('open_game_folder', { serverId, profileId, sub: sub ?? null }).catch(fail('open_game_folder'))
+    },
+    uploadContent: (serverId, profileId, type) =>
+      invoke<number>('upload_content', { serverId, profileId, kind: type, title: t('Escolha os arquivos') }).catch(rethrow('Não foi possível adicionar os arquivos')),
+    showFile(path) {
+      invoke('show_file', { path }).catch(fail('show_file'))
+    },
+
+    categories: (type, source) => invoke<string[]>('content_categories', { kind: type, source }).catch(() => []),
+    search: (o) => invoke<{ hits: SearchHit[]; total: number; pageSize: number }>('content_search', { o }).catch(rethrow('Busca indisponível')),
+    async project(idOrSlug) {
+      const { body, ...rest } = await invoke<ProjectRaw>('content_project', { idOrSlug }).catch(rethrow('Projeto indisponível'))
+      return { ...rest, bodyHtml: render(body) }
+    },
+    install: (projectId) => invoke<void>('content_install', { projectId }).catch(rethrow('Não foi possível instalar')),
+
+    exportAdditions: (serverId, profileId, include) =>
+      invoke<{ file: string; counts: AdditionCounts } | null>('export_additions', { serverId, profileId, include, title: t('Compartilhar adições') }).catch(
+        rethrow('Não foi possível exportar as adições'),
+      ),
+    pickAdditions: () => invoke<string | null>('pick_additions', { title: t('Escolha um pacote de adições (.oblyvium)') }),
+    describeAdditions: (file) => invoke<AdditionsInfo>('describe_additions', { file }).catch(rethrow('Pacote inválido')),
+    importAdditions(file, h) {
+      const events = new Channel<number>()
+      events.onmessage = (percent) => h.onProgress(percent)
+      return invoke<string>('import_additions', { file, events }).catch(rethrow('Não foi possível importar as adições'))
+    },
+    pathForFile: () => '',
+    watchFileDrops(h) {
+      const stop = getCurrentWebview().onDragDropEvent((e) => {
+        const p = e.payload
+        if (p.type === 'drop') {
+          h.over(false)
+          h.drop(p.paths)
+        } else {
+          h.over(p.type !== 'leave')
+        }
+      })
+      return () => void stop.then((f) => f())
+    },
+
     // shortcut: os relatórios de queda e de falha chegam na Fase 5; até lá nada aparece (o mock mostraria um de mentira).
     async prepareCrashReport() {
       return null

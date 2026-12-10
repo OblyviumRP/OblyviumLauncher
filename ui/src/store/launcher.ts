@@ -252,7 +252,7 @@ export const useLauncher = create<State>()(
         if (!chosen) return null
         let info
         try {
-          info = b.describeAdditions(chosen)
+          info = await b.describeAdditions(chosen)
         } catch (err) {
           get().showError(err, 'Pacote inválido')
           return null

@@ -479,7 +479,7 @@ export function createMockBackend(): Backend {
     reloadInstances: async () => undefined,
     exportAdditions: async () => null,
     pickAdditions: async () => null,
-    describeAdditions: () => ({ serverId: 'oblyvium-rp', serverName: 'Oblyvium RP', available: true, minecraft: '1.20.1', mcMismatch: false, counts: { mods: 2, resourcepacks: 1, shaders: 0, configs: 3, options: 0 } }),
+    describeAdditions: async () => ({ serverId: 'oblyvium-rp', serverName: 'Oblyvium RP', available: true, minecraft: '1.20.1', mcMismatch: false, counts: { mods: 2, resourcepacks: 1, shaders: 0, configs: 3, options: 0 } }),
     importAdditions: async (_file, h) => {
       h.onProgress(100)
       return 'oblyvium-rp'
