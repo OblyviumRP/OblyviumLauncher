@@ -4,6 +4,7 @@
 //! - Resource pack ligado fica na linha `resourcePacks` do `options.txt`.
 //! - Um shader ativo por vez, gravado para OptiFine, Oculus e Iris.
 
+pub mod describe;
 pub mod error;
 
 pub use error::{Code, ContentError, Source};
@@ -265,7 +266,7 @@ pub fn remove(game_dir: &Path, kind: Kind, file_name: &str, trash: &dyn Fn(&Path
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
 

@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 pub(crate) mod fake;
+pub mod install;
 
 use crate::download::hash::Algo;
 use crate::modrinth::{request_json, Search, SearchPage, Target, PAGE_SIZE};

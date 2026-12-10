@@ -5,6 +5,7 @@
 
 #[cfg(test)]
 pub(crate) mod fake;
+pub mod install;
 
 use crate::distro::Server;
 use crate::download::hash::{same, Algo, Hasher};
