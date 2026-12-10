@@ -72,3 +72,12 @@ Data: 2026-12-10. Plano: `../plans/2026-12-09-tauri-fase0.md`. Em andamento: só
 - Ficou para a Fase 3: migração de pastas de servidor com versão no id; lixeira da pasta do perfil excluído.
 - Ficou para a Fase 4: travas "Jogo aberto" ao trocar e excluir perfil.
 - Pendências pequenas: falha de comando só vai para o console (a 5.x mostrava aviso), porque o contrato não tem evento de mudança; `..` no caminho do Java não é resolvido no Mac/Linux.
+
+## Fase 2b (contas)
+
+- `cargo test --workspace`: 110 passaram; clippy sem avisos; build da interface sem erro.
+- Conferência na janela (2026-12-10): o Erick passou pelos 7 itens da Task 7 e respondeu "Tudo certo" — primeira abertura sem conta, login Microsoft (janela fecha sozinha, nome do Minecraft aparece), fechar o login no meio sem efeito, conta offline com "Nome inválido" para nome com espaço, troca de conta persiste ao reabrir, logout Microsoft (janela fecha em ~5 s, conta sai, novo login mostra o seletor de contas), logout offline sem janela.
+- Pasta de dados: 22 568 itens (21 022 arquivos), última alteração 07/12/2026 19:23:03, igual antes e depois. A pasta temporária com os tokens foi apagada depois da conferência.
+- Correções que saíram das revisões: duplo clique no login/logout devolve "já aberto" em vez de erro; login e logout esperam a fila de comandos antes de trocar a lista; troca de conta que falha volta ao último estado confirmado pelo Rust.
+- Ficou para a fase das skins: token do Minecraft para trocar skin (`mcToken`).
+- Contas Mojang (legado): continuam na lista, valem sem checar e saem sem chamar a Mojang.
