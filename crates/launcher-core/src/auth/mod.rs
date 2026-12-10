@@ -1,5 +1,7 @@
 //! Contas da Microsoft: login e renovação da sessão (authmanager.js da 5.x).
 
+pub mod microsoft;
+
 /// Tokens de uma conta Microsoft; datas em milissegundos desde 1970, como a 5.x grava.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MicrosoftTokens {
