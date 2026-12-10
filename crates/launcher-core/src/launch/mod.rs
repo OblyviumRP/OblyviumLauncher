@@ -4,6 +4,7 @@ pub mod args;
 pub mod classpath;
 pub mod loader;
 pub mod maven;
+pub mod memory;
 pub mod mods;
 pub mod ticket;
 
