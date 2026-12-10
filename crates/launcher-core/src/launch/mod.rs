@@ -5,6 +5,7 @@ pub mod classpath;
 pub mod loader;
 pub mod maven;
 pub mod mods;
+pub mod ticket;
 
 use crate::config::Config;
 use crate::distro::{js_truthy, Server};
