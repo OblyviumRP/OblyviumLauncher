@@ -222,7 +222,7 @@ export type BootResult =
   | { ok: false; message: string }
 
 export interface Backend {
-  kind: 'electron' | 'mock'
+  kind: 'electron' | 'mock' | 'tauri'
   appVersion: string
   isDev: boolean
 

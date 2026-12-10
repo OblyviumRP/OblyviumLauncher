@@ -2,13 +2,15 @@ import type { Backend } from './types'
 
 export * from './types'
 
-// Dentro do Electron (nodeIntegration) a página tem window.require; no navegador usa a simulação.
+// No Tauri a página tem __TAURI_INTERNALS__; no Electron (nodeIntegration), window.require; no navegador usa a simulação.
 let current: Backend | null = null
 
 export async function initBackend(): Promise<Backend> {
   if (current) return current
-  const w = window as unknown as { require?: unknown }
-  if (typeof w.require === 'function') {
+  const w = window as unknown as { require?: unknown; __TAURI_INTERNALS__?: unknown }
+  if (w.__TAURI_INTERNALS__) {
+    current = await (await import('./tauri')).createTauriBackend()
+  } else if (typeof w.require === 'function') {
     current = (await import('./electron')).createElectronBackend()
   } else {
     current = (await import('./mock')).createMockBackend()
