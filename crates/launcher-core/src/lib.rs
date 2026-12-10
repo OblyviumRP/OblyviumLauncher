@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod config;
+pub mod curseforge;
 pub mod content;
 pub mod discord;
 pub mod distro;
