@@ -2,6 +2,7 @@
 
 pub mod args;
 pub mod classpath;
+pub mod game;
 pub mod loader;
 pub mod maven;
 pub mod memory;

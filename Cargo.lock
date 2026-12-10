@@ -2281,6 +2281,7 @@ dependencies = [
  "futures-util",
  "hickory-resolver",
  "hmac",
+ "libc",
  "md-5",
  "regex",
  "reqwest",
