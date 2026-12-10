@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod config;
 pub mod content;
+pub mod discord;
 pub mod distro;
 pub mod download;
 pub mod feeds;
