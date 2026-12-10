@@ -30,7 +30,7 @@ Data: 2026-12-10. Plano: `../plans/2026-12-09-tauri-fase0.md`. Em andamento: só
 | Instalador | 94,3 MB | 2,6 MB (NSIS; WebView2 baixado pelo bootstrapper quando falta) |
 | Executável | 210,8 MB | 9,5 MB |
 | Instalado | 342,7 MB | … |
-| Memória no Início | … | 512 MB no build de debug, somando processos do WebView2 pelo filtro do plano (não comparável ainda) |
+| Memória no Início (20 s após abrir, árvore de processos) | 470 MB working set, 370 MB privada, 4 processos | 471 MB working set, 276 MB privada, 7 processos (build de release; o WebView2 compartilha DLLs do Edge, por isso o working set não cai) |
 
 ## Downloads
 - CDN (`launcher.oblyvium.com.br`): responde `206` com `Content-Range` nos módulos da distribuição e no
