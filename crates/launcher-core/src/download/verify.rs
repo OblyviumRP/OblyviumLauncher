@@ -5,7 +5,7 @@ use super::cache::VerifyCache;
 use super::hash::{hash_file, same};
 use super::Asset;
 use std::fs;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 
@@ -45,6 +45,17 @@ pub fn invalid(
     cache: &Mutex<VerifyCache>,
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Vec<Asset> {
+    invalid_until(assets, mode, cache, progress, &AtomicBool::new(false))
+}
+
+/// O `invalid` que para de pegar arquivos quando `cancel` é marcado (o Parar). Cancelado, a lista não vale.
+pub fn invalid_until(
+    assets: &[Asset],
+    mode: Mode,
+    cache: &Mutex<VerifyCache>,
+    progress: &(dyn Fn(usize, usize) + Sync),
+    cancel: &AtomicBool,
+) -> Vec<Asset> {
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
     let bad = Mutex::new(Vec::new());
@@ -52,6 +63,9 @@ pub fn invalid(
     thread::scope(|s| {
         for _ in 0..workers {
             s.spawn(|| loop {
+                if cancel.load(Relaxed) {
+                    break;
+                }
                 let i = next.fetch_add(1, Relaxed);
                 let Some(a) = assets.get(i) else { break };
                 if !valid(a, mode, cache) {
@@ -89,6 +103,19 @@ mod tests {
             size: Some(body.len() as u64),
             hash: Some((Algo::Sha1, hex_of(Algo::Sha1, body))),
         }
+    }
+
+    #[test]
+    fn a_cancelled_check_stops_taking_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let list: Vec<Asset> = (0..50).map(|i| asset(dir.path(), &format!("f{i}"), b"x")).collect();
+        let cache = Mutex::new(VerifyCache::default());
+        let cancel = std::sync::atomic::AtomicBool::new(true);
+        let seen = AtomicUsize::new(0);
+        invalid_until(&list, Mode::Full, &cache, &|_, _| {
+            seen.fetch_add(1, Relaxed);
+        }, &cancel);
+        assert_eq!(seen.load(Relaxed), 0, "com o Parar já marcado nenhum arquivo é conferido");
     }
 
     #[test]

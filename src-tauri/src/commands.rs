@@ -95,8 +95,12 @@ pub fn boot_snapshot(app: AppHandle, state: State<'_, AppState>) -> Snapshot {
 
 #[tauri::command(async)]
 pub fn set_launcher_setting(state: State<'_, AppState>, key: String, value: Value) -> Result<LauncherSettings, String> {
-    let c = update(&state, |c| c.set_launcher_setting(&key, &value).map_err(|e| e.to_string()))?;
-    Ok(c.launcher_settings())
+    let settings = update(&state, |c| c.set_launcher_setting(&key, &value).map_err(|e| e.to_string()))?.launcher_settings();
+    // A 5.x atualiza o Discord quando o jogador liga ou desliga o status.
+    if key == "discordPresence" {
+        crate::play::launcher_presence(&state, false);
+    }
+    Ok(settings)
 }
 
 #[tauri::command(async)]
@@ -177,6 +181,7 @@ pub fn select_server(state: State<'_, AppState>, id: String) -> Result<DistroVie
         c.set_selected_server(&id);
         Ok(())
     })
+    .inspect(|_| crate::play::launcher_presence(&state, false))
 }
 
 #[tauri::command(async)]

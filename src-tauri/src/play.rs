@@ -304,13 +304,17 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
         }
     };
     eprintln!("[jogo] {}", game::loggable(&command.args, account["accessToken"].as_str()).join(" "));
-    let on_play = config.launcher_settings().launcher_on_play;
     let player = account["displayName"].as_str().unwrap_or_default();
     // A trava fica até o Discord estar ligado: um jogo que fecha na hora espera aqui e encontra o estado certo.
     let mut slot = lock(&state.play.game);
+    // O Parar marca o cancel antes de olhar o jogo: ou ele vê o jogo aberto, ou o jogo não abre aqui.
+    if cancel.load(SeqCst) {
+        let _ = std::fs::remove_dir_all(&natives);
+        return Ok(false);
+    }
     let spawned = game::spawn(
         &game::Spawn { command: &command, stdin: &ticket::stdin(saved.as_ref()), natives: Some(&natives), player, started_at },
-        sink(app.clone(), ev.clone(), on_play),
+        sink(app.clone(), ev.clone()),
     );
     let g = match spawned {
         Ok(g) => g,
@@ -332,13 +336,14 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
 }
 
 /// Os eventos do jogo viram janela, Discord e tela (`watchGame`).
-fn sink(app: AppHandle, ev: Channel<PlayEvent>, on_play: String) -> game::Sink {
+fn sink(app: AppHandle, ev: Channel<PlayEvent>) -> game::Sink {
     Arc::new(move |e| {
         let state = app.state::<AppState>();
         let rpc = state.play.game_rpc.load(SeqCst);
         match e {
             game::Event::Log { stderr, line } => send(&ev, PlayEvent::Log { stream: if stderr { "stderr" } else { "stdout" }, line }),
-            game::Event::Detected => match on_play.as_str() {
+            // `launcherOnPlay` lido na hora, como na 5.x.
+            game::Event::Detected => match commands::lock(&state).launcher_settings().launcher_on_play.as_str() {
                 "tray" => {
                     if let Err(e) = tray::hide_to_tray(app.clone()) {
                         eprintln!("[jogo] não escondeu o launcher: {e}");

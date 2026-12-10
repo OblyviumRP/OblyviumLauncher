@@ -9,7 +9,7 @@ use crate::download::engine::{self, DlError};
 use crate::download::{verify, Asset, Events};
 use crate::{instance, mojang};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 pub struct Job<'a> {
@@ -59,6 +59,14 @@ pub async fn run(job: &Job<'_>, ev: &Events<'_>) -> Result<Report, String> {
     result
 }
 
+/// O hash de milhares de arquivos (o Verificar refaz todos) não pode parar uma thread do runtime do Tauri.
+fn blocking<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
+
 async fn run_steps(
     job: &Job<'_>,
     ev: &Events<'_>,
@@ -67,10 +75,28 @@ async fn run_steps(
     pack: &files::Pack,
     game_dir: &Path,
 ) -> Result<Report, String> {
-    // shortcut: a verificação bloqueia a thread do runtime (~0,1 s com cache numa SSD); trocar por
-    // spawn_blocking quando o comando do Tauri chamar isto.
-    let mut bad = verify::invalid(mojang_files, job.mode, cache, &|_, _| {});
-    bad.extend(settings::keep_player_settings(verify::invalid(&pack.assets, job.mode, cache, &|_, _| {}), &pack.settings));
+    // Progresso da conferência numa conta só (Mojang e pack), um aviso por ponto percentual.
+    let total = mojang_files.len() + pack.assets.len();
+    let shown = AtomicU64::new(0);
+    let tick = |offset: usize| {
+        let shown = &shown;
+        move |done: usize, _: usize| {
+            let d = (offset + done) as u64;
+            let pct = d * 100 / total.max(1) as u64;
+            if shown.fetch_max(pct + 1, Relaxed) < pct + 1 {
+                (ev.progress)(engine::Progress { done: d, total: total as u64, speed: 0, file: String::new() });
+            }
+        }
+    };
+    let bad = blocking(|| {
+        let mut bad = verify::invalid_until(mojang_files, job.mode, cache, &tick(0), job.cancel);
+        let pack_bad = verify::invalid_until(&pack.assets, job.mode, cache, &tick(mojang_files.len()), job.cancel);
+        bad.extend(settings::keep_player_settings(pack_bad, &pack.settings));
+        bad
+    });
+    if job.cancel.load(Relaxed) {
+        return Err(DlError::Cancelled.to_string());
+    }
     let mut report = Report {
         checked: mojang_files.len() + pack.assets.len(),
         pack_files: pack.assets.len(),
