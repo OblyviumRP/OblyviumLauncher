@@ -92,7 +92,7 @@ fn protected_dirs() -> Vec<PathBuf> {
 }
 
 /// Até a Fase 7 o launcher de teste não grava na pasta de dados da 5.x.
-fn data_dir(state: &AppState) -> Result<PathBuf, UserErr> {
+pub(crate) fn data_dir(state: &AppState) -> Result<PathBuf, UserErr> {
     let data = PathBuf::from(commands::lock(state).launcher_settings().data_directory);
     if protected_5x(&data, &protected_dirs()) {
         return Err(UserErr::new(

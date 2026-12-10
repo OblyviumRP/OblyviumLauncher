@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod content;
 mod msft;
 mod play;
 mod tray;
@@ -29,6 +30,7 @@ fn main() {
         // Primeiro plugin: a segunda cópia só traz a janela da primeira para a frente.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| tray::show_launcher(app)))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = launcher_dir();
             // Até a Fase 7 o launcher em Tauri não leva a config nem a pasta de dados da 5.x.
@@ -55,6 +57,7 @@ fn main() {
                 modrinth,
                 curseforge,
             });
+            app.manage(content::ContentState::default());
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Oblyvium Launcher")
@@ -98,6 +101,16 @@ fn main() {
             play::stop_game,
             play::memory_warning,
             play::vulkan_problem,
+            content::list_content,
+            content::set_content_enabled,
+            content::remove_content,
+            content::update_content,
+            content::open_content_folder,
+            content::open_game_folder,
+            content::screenshots,
+            content::latest_log,
+            content::upload_content,
+            content::show_file,
             tray::hide_to_tray,
             tray::show_launcher_window,
         ])
