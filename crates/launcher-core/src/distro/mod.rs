@@ -53,6 +53,8 @@ pub struct Module {
     pub sub_modules: Vec<Module>,
     /// `None` sem `artifact.url`: o módulo não tem o que baixar.
     pub artifact: Option<Artifact>,
+    /// `classpath` da distribuição (`?? true` e verdade do JS): biblioteca que entra no classpath.
+    pub classpath: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -98,8 +100,21 @@ impl Module {
             version,
             sub_modules: v["subModules"].as_array().map(|a| a.iter().map(Module::parse).collect()).unwrap_or_default(),
             artifact: Artifact::parse(&v["artifact"]),
+            classpath: v.get("classpath").filter(|c| !c.is_null()).is_none_or(js_truthy),
             id,
         }
+    }
+}
+
+
+/// Verdade do JS: `false`, `0`, `NaN`, texto vazio e `null` são falsos.
+pub(crate) fn js_truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
     }
 }
 
@@ -228,5 +243,16 @@ mod tests {
     fn distribution_without_servers_or_ids_is_refused() {
         assert!(Distribution::parse(json!({})).is_err());
         assert!(Distribution::parse(json!({ "servers": [{ "name": "sem id" }] })).is_err());
+    }
+
+    #[test]
+    fn classpath_flag_follows_js_truthiness() {
+        let m = |v: serde_json::Value| Module::parse(&serde_json::json!({ "id": "g:a:1", "type": "Library", "classpath": v })).classpath;
+        assert!(m(serde_json::Value::Null));
+        assert!(Module::parse(&serde_json::json!({ "id": "g:a:1", "type": "Library" })).classpath);
+        assert!(!m(serde_json::json!(false)));
+        assert!(!m(serde_json::json!(0)));
+        assert!(!m(serde_json::json!("")));
+        assert!(m(serde_json::json!("não")));
     }
 }

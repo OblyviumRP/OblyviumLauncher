@@ -192,6 +192,7 @@ mod tests {
             version: Some("1.0.0".into()),
             sub_modules: subs,
             artifact: None,
+            classpath: true,
         }
     }
 

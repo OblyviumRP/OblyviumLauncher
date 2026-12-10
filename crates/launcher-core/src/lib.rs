@@ -6,6 +6,7 @@ pub mod download;
 pub mod feeds;
 pub mod instance;
 pub mod java;
+pub mod launch;
 pub mod mojang;
 pub mod prepare;
 pub mod status;
