@@ -1,16 +1,48 @@
 // Backend do launcher em Tauri. Fase 2b: janela, configurações, servidores, perfis, mods do modpack e contas vêm
-// do Rust; a Fase 2c trouxe status, notícias, notificações e changelog. O resto ainda é a simulação (mock.ts) e é
-// trocado método a método nas fases seguintes.
-import { invoke } from '@tauri-apps/api/core'
+// do Rust; a Fase 2c trouxe status, notícias, notificações e changelog. A Fase 4c trouxe o Jogar, o Verificar, o Parar
+// e os avisos de memória e de Vulkan. O resto ainda é a simulação (mock.ts) e é trocado método a método nas fases seguintes.
+import { Channel, invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createMockBackend } from './mock'
 import { PROFILE_ICONS } from './profile-icons'
 import { UserError } from './types'
-import type { AccountInfo, Article, Backend, ChangelogRelease, FeedItem, GameSettings, LauncherSettings, PackMod, ProfileInfo, ProfileSettings, ServerInfo } from './types'
+import type { AccountInfo, Article, Backend, ChangelogRelease, FeedItem, GameSettings, LaunchHandlers, LauncherSettings, LaunchProgress, PackMod, ProfileInfo, ProfileSettings, ServerInfo } from './types'
 
 /** Contas na ordem em que entraram e a selecionada (AccountsView do Rust). */
 type AccountsView = { list: AccountInfo[]; selected: string | null }
 type LoginReply = { account: AccountInfo; accounts: AccountsView }
+
+/** Eventos do Jogar e do Verificar (PlayEvent do Rust). */
+type PlayEvent =
+  | { kind: 'status'; text: string }
+  | { kind: 'progress'; phase: LaunchProgress['phase']; percent: number }
+  | { kind: 'askJava'; major: number }
+  | { kind: 'modsDisabled'; files: string[] }
+  | { kind: 'log'; stream: 'stdout' | 'stderr'; line: string }
+  | { kind: 'started' }
+  | { kind: 'exit'; code: number | null; started: boolean; crashReport: string | null; stoppedByPlayer: boolean }
+
+/** Canal que entrega os eventos aos handlers; a pergunta do Java volta pelo answer_java. */
+function playChannel(h: Partial<LaunchHandlers>): Channel<PlayEvent> {
+  const ch = new Channel<PlayEvent>()
+  ch.onmessage = (e) => {
+    switch (e.kind) {
+      case 'status': h.onStatus?.(e.text); break
+      case 'progress': h.onProgress?.({ phase: e.phase, percent: e.percent }); break
+      case 'askJava':
+        void Promise.resolve(h.askDownloadJava?.({ major: e.major }) ?? false)
+          .catch(() => false)
+          .then((accept) => invoke('answer_java', { accept }))
+          .catch((err) => console.error('[tauri] answer_java', err))
+        break
+      case 'modsDisabled': h.onModsDisabled?.(e.files); break
+      case 'log': h.onLog?.({ stream: e.stream, line: e.line }); break
+      case 'started': h.onStarted?.(); break
+      case 'exit': h.onExit?.({ code: e.code, started: e.started, crashReport: e.crashReport, stoppedByPlayer: e.stoppedByPlayer }); break
+    }
+  }
+  return ch
+}
 
 type Snapshot = {
   appVersion: string
@@ -262,10 +294,50 @@ export async function createTauriBackend(): Promise<Backend> {
     openExternal(url) {
       invoke('open_external', { url }).catch(fail('open_external'))
     },
-    // shortcut: abrir o jogo chega na Fase 4; até lá o Jogar avisa em vez de cair no mock (que tem contas de mentira).
-    async launch() {
-      throw new UserError('Não foi possível abrir o jogo', 'Abrir o jogo ainda não está nesta versão de teste.')
+    async launch(h) {
+      try {
+        return await invoke<boolean>('play', { events: playChannel(h) })
+      } catch (e) {
+        throw toUserError(e, 'Não foi possível abrir o jogo')
+      }
     },
+    stop() {
+      invoke('stop_game').catch(fail('stop_game'))
+    },
+    async verifyFiles(h) {
+      try {
+        return await invoke<boolean>('verify_files', { events: playChannel(h) })
+      } catch (e) {
+        throw toUserError(e, 'Erro Durante a Verificação de Arquivos')
+      }
+    },
+    async memoryWarning(serverId, profileId) {
+      try {
+        return await invoke<{ freeMb: number; needMb: number } | null>('memory_warning', { serverId, profileId })
+      } catch (e) {
+        fail('memory_warning')(e)
+        return null
+      }
+    },
+    async vulkanProblem(serverId) {
+      try {
+        return (await invoke<boolean>('vulkan_problem', { serverId })) ? true : null
+      } catch (e) {
+        fail('vulkan_problem')(e)
+        return null
+      }
+    },
+    // shortcut: os relatórios de queda e de falha chegam na Fase 5; até lá nada aparece (o mock mostraria um de mentira).
+    async prepareCrashReport() {
+      return null
+    },
+    async prepareLaunchFailureReport() {
+      return null
+    },
+    async pendingCrashReport() {
+      return null
+    },
+    async dismissCrashReport() {},
 
     launcherSettings: () => ({ ...snap.launcherSettings }),
     setLauncherSetting(key, value) {
