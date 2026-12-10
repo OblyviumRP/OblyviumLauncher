@@ -3,6 +3,9 @@
 //! nessa ordem.
 
 use crate::content;
+use crate::curseforge::CurseForge;
+use crate::modrinth::{self, Modrinth};
+use crate::profile_content::describe::{self, BlockedItem};
 use crate::distro::{files, settings, Server};
 use crate::download::cache::VerifyCache;
 use crate::download::engine::{self, DlError};
@@ -11,6 +14,12 @@ use crate::{instance, mojang};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
+
+/// Os clientes que conferem a lista de bloqueio da staff. A casca guarda um de cada por processo.
+pub struct Sources<'a> {
+    pub modrinth: &'a Modrinth,
+    pub curseforge: &'a CurseForge,
+}
 
 pub struct Job<'a> {
     pub client: &'a reqwest::Client,
@@ -21,6 +30,8 @@ pub struct Job<'a> {
     pub mojang: &'a mojang::Endpoints,
     /// `Some` no Jogar; `None` no "Verificar arquivos", que na 5.x não mexe no conteúdo.
     pub content: Option<content::Remote<'a>>,
+    /// `Some` no Jogar e no Verificar de servidor (a 5.x confere nos dois); `None` desliga o passo.
+    pub sources: Option<Sources<'a>>,
     pub mode: verify::Mode,
     /// Arquivo do cache de verificação.
     pub cache: &'a Path,
@@ -36,6 +47,8 @@ pub struct Report {
     /// Soma dos tamanhos conhecidos dos baixados (Mojang + pack).
     pub bytes: u64,
     pub mods_disabled: Vec<String>,
+    /// Arquivos proibidos pela staff que este preparo desligou.
+    pub blocked: Vec<BlockedItem>,
     /// `None` quando o conteúdo não roda (Verificar arquivos); `Some(false)` quando a lista não veio.
     pub network: Option<bool>,
     pub store: Option<bool>,
@@ -119,6 +132,9 @@ async fn run_steps(
     match instance::disable_mods_on_version_change(game_dir, job.server.mc_version()) {
         Ok(d) => report.mods_disabled = d,
         Err(e) => eprintln!("[prepare] não deu para conferir os mods do perfil contra a versão do Minecraft: {e}"),
+    }
+    if let Some(s) = &job.sources {
+        report.blocked = describe::disable_blocked(s.modrinth, s.curseforge, game_dir, &modrinth::blocklist(job.server)).await;
     }
     if let Some(remote) = &job.content {
         if job.cancel.load(Relaxed) {

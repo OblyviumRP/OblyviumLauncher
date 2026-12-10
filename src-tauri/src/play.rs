@@ -44,6 +44,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// O que a tela mostra de cada item desligado: `{ title, type }`.
+#[derive(Serialize, Clone)]
+pub struct BlockedView {
+    title: String,
+    #[serde(rename = "type")]
+    kind: launcher_core::profile_content::Kind,
+}
+
 /// O que a tela recebe durante o Jogar e o Verificar (os `LaunchHandlers` do contrato).
 #[derive(Serialize, Clone)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -52,6 +60,8 @@ pub enum PlayEvent {
     Progress { phase: &'static str, percent: f64 },
     AskJava { major: u64 },
     ModsDisabled { files: Vec<String> },
+    /// Itens proibidos pela staff que foram desligados (`onBlocked`).
+    Blocked { items: Vec<BlockedView> },
     Log { stream: &'static str, line: String },
     Started,
     Exit { code: Option<i32>, started: bool, crash_report: Option<String>, stopped_by_player: bool },
@@ -154,6 +164,7 @@ async fn prepare_files(
         mojang: &endpoints,
         // O Verificar da 5.x não mexe no conteúdo e refaz todos os hashes.
         content: play.then_some(remote),
+        sources: Some(prepare::Sources { modrinth: &state.modrinth, curseforge: &state.curseforge }),
         mode: if play { verify::Mode::Quick } else { verify::Mode::Full },
         cache: &cache,
         cancel,
@@ -172,6 +183,10 @@ async fn prepare_files(
         .map_err(|e| UserErr::new(prepare_error_title(&lock(&last)), e))?;
     if !report.mods_disabled.is_empty() {
         send(ev, PlayEvent::ModsDisabled { files: report.mods_disabled });
+    }
+    if !report.blocked.is_empty() {
+        let items = report.blocked.into_iter().map(|b| BlockedView { title: b.title, kind: b.kind }).collect();
+        send(ev, PlayEvent::Blocked { items });
     }
     Ok((d.clone(), server_id, profile))
 }

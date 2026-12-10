@@ -40,6 +40,9 @@ fn main() {
                 "quit" => app.exit(0),
                 _ => {}
             });
+            let version = app.package_info().version.to_string();
+            let modrinth = launcher_core::modrinth::Modrinth::new(&version).map_err(std::io::Error::other)?;
+            let curseforge = launcher_core::curseforge::CurseForge::new(&version).map_err(std::io::Error::other)?;
             app.manage(commands::AppState {
                 config: Mutex::new(loaded.config),
                 first_launch: loaded.first_launch,
@@ -49,6 +52,8 @@ fn main() {
                 changelog: launcher_core::feeds::changelog::Cache::new(),
                 play: Default::default(),
                 discord: launcher_core::discord::Discord::start(),
+                modrinth,
+                curseforge,
             });
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

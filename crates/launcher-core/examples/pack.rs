@@ -45,6 +45,7 @@ async fn main() -> Result<(), String> {
         profile,
         mojang: &endpoints,
         content: (!full).then_some(remote),
+        sources: None,
         mode: if full { verify::Mode::Full } else { verify::Mode::Quick },
         cache: &cache,
         cancel: &cancel,

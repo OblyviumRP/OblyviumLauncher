@@ -1,12 +1,13 @@
 //! A parte com rede da aba de conteúdo (`contentmanager.js:205-325`): reconhecer os arquivos na Modrinth e no
 //! CurseForge, achar atualizações, e saber o que o perfil e o modpack já têm.
 
-use super::{active_shader, enabled_resource_packs, folder, list_files, one_name, set_active_shader, set_enabled_resource_packs, Code, ContentError, Kind, LocalFile};
+use super::{active_shader, enabled_resource_packs, folder, list_files, one_name, set_active_shader, set_enabled, set_enabled_resource_packs, Code, ContentError, Kind, LocalFile};
 use crate::curseforge::{self, CurseForge};
 use crate::distro::files::local_path;
 use crate::distro::{Module, Server};
 use crate::download::hash::Algo;
 use crate::modrinth::{Modrinth, Project, Target, Version};
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -238,6 +239,71 @@ pub async fn modpack_projects(
     Ok(set)
 }
 
+/// Um arquivo ligado cujo projeto a staff proibiu.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BlockedItem {
+    pub file_name: String,
+    pub kind: Kind,
+    pub title: String,
+}
+
+/// Arquivos ligados de projetos proibidos. O que nenhuma das fontes reconhece não tem como ser conferido e fica.
+/// A Modrinth fora do ar faz falhar (quem chama decide); o CurseForge fora do ar só deixa os dele sem conferir.
+pub async fn find_blocked(m: &Modrinth, cf: &CurseForge, game_dir: &Path, blocklist: &HashSet<String>) -> Result<Vec<BlockedItem>, ContentError> {
+    if blocklist.is_empty() {
+        return Ok(Vec::new());
+    }
+    let files: Vec<LocalFile> = list_all(game_dir)?.into_iter().filter(|f| f.enabled).collect();
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let paths: Vec<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
+    let (versions, by_id) = modrinth_projects(m, &paths).await?;
+    let mut found = Vec::new();
+    for f in &files {
+        let Some(p) = versions.get(&f.path).and_then(|v| by_id.get(&v.project_id)) else { continue };
+        if crate::modrinth::is_blocked(blocklist, Some(p.id.as_str()), Some(p.slug.as_str())) {
+            found.push(BlockedItem { file_name: f.file_name.clone(), kind: f.kind, title: p.title.clone() });
+        }
+    }
+    let rest: Vec<&LocalFile> = files.iter().filter(|f| !versions.contains_key(&f.path)).collect();
+    if !rest.is_empty() {
+        let paths: Vec<PathBuf> = rest.iter().map(|f| f.path.clone()).collect();
+        match cf.identify_files(&paths).await {
+            Ok(cf_found) => {
+                for f in rest {
+                    let Some(x) = cf_found.get(&f.path) else { continue };
+                    if curseforge::is_blocked(blocklist, &x.project) {
+                        found.push(BlockedItem { file_name: f.file_name.clone(), kind: f.kind, title: x.project["name"].as_str().unwrap_or_default().to_string() });
+                    }
+                }
+            }
+            Err(e) => eprintln!("[conteudo] o CurseForge não conferiu o conteúdo: {e}"),
+        }
+    }
+    Ok(found)
+}
+
+/// O `disableBlockedContent` da 5.x: desliga o que `find_blocked` achar e devolve o que conseguiu desligar.
+/// Sem Modrinth, a conferência é pulada inteira (fail-open, como a 5.x).
+pub async fn disable_blocked(m: &Modrinth, cf: &CurseForge, game_dir: &Path, blocklist: &HashSet<String>) -> Vec<BlockedItem> {
+    let found = match find_blocked(m, cf, game_dir, blocklist).await {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("[conteudo] não deu para conferir o conteúdo contra a lista de bloqueio: {e}");
+            return Vec::new();
+        }
+    };
+    let mut disabled = Vec::new();
+    for item in found {
+        match set_enabled(game_dir, item.kind, &item.file_name, false) {
+            Ok(_) => disabled.push(item),
+            Err(e) => eprintln!("[conteudo] não desligou {} proibido: {e}", item.file_name),
+        }
+    }
+    disabled
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,7 +311,6 @@ mod tests {
     use crate::distro::Distribution;
     use crate::download::hash::hex_of;
     use crate::modrinth::fake as mr_fake;
-    use crate::profile_content::set_enabled;
     use crate::profile_content::tests::game;
     use serde_json::json;
     use std::fs;
@@ -415,5 +480,77 @@ mod tests {
         let err = modpack_projects(&mr(&fake), &cf_down(), d.server("teste-md5").unwrap(), common.path(), game_dir.path(), true, &PackCache::default()).await.unwrap_err();
         assert_eq!(err.code, Code::HashMismatch);
         assert!(!common.path().join("mods/fabric/sodium.jar").exists());
+    }
+
+    fn kinds(items: &[BlockedItem]) -> Vec<(Kind, String, String)> {
+        let mut v: Vec<(Kind, String, String)> = items.iter().map(|b| (b.kind, b.file_name.clone(), b.title.clone())).collect();
+        v.sort_by(|a, b| a.1.cmp(&b.1));
+        v
+    }
+
+    #[tokio::test]
+    async fn find_blocked_looks_at_every_type_but_only_enabled_files() {
+        let fake = mr_fake::start();
+        let dir = game(&[("mods/sodium-1.0.jar", "sodium 1.0"), ("mods/mapa-1.0.jar.disabled", "mapa 1.0"), ("resourcepacks/pacote-1.0.zip", "pacote 1.0")]);
+        set_enabled(dir.path(), Kind::ResourcePack, "pacote-1.0.zip", true).unwrap();
+        let list: HashSet<String> = ["sodium", "mapa", "pacote"].iter().map(|s| s.to_string()).collect();
+        let found = find_blocked(&mr(&fake), &cf_down(), dir.path(), &list).await.unwrap();
+        assert_eq!(kinds(&found), [
+            (Kind::ResourcePack, "pacote-1.0.zip".to_string(), "Pacote".to_string()),
+            (Kind::Mod, "sodium-1.0.jar".to_string(), "Sodium".to_string()),
+        ]);
+    }
+
+    #[tokio::test]
+    async fn two_identical_blocked_files_are_both_reported() {
+        let fake = mr_fake::start();
+        let dir = game(&[("mods/sodium-1.0.jar", "sodium 1.0"), ("mods/sodium-copia.jar", "sodium 1.0")]);
+        let list: HashSet<String> = ["sodium".to_string()].into();
+        let found = find_blocked(&mr(&fake), &cf_down(), dir.path(), &list).await.unwrap();
+        let mut names: Vec<String> = found.into_iter().map(|b| b.file_name).collect();
+        names.sort();
+        assert_eq!(names, ["sodium-1.0.jar", "sodium-copia.jar"]);
+    }
+
+    #[tokio::test]
+    async fn empty_list_asks_nobody() {
+        let fake = mr_fake::start();
+        let dir = game(&[("mods/sodium-1.0.jar", "sodium 1.0")]);
+        assert!(find_blocked(&mr(&fake), &cf_down(), dir.path(), &HashSet::new()).await.unwrap().is_empty());
+        assert!(fake.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn curseforge_files_are_checked_by_id_or_slug() {
+        let (mf, cf) = (mr_fake::start(), cf_fake::start());
+        let dir = game(&[("mods/lib.jar", "lib cf 1.0")]);
+        let curse = CurseForge::with_api("test", &cf.api(), None).unwrap();
+        for entry in ["cf:101", "cf-lib"] {
+            let list: HashSet<String> = [entry.to_string()].into();
+            let found = find_blocked(&mr(&mf), &curse, dir.path(), &list).await.unwrap();
+            assert_eq!(kinds(&found), [(Kind::Mod, "lib.jar".to_string(), "Lib CF".to_string())], "{entry}");
+        }
+    }
+
+    #[tokio::test]
+    async fn disable_blocked_turns_them_off_and_reports_them() {
+        let fake = mr_fake::start();
+        let dir = game(&[("mods/sodium-1.0.jar", "sodium 1.0"), ("resourcepacks/pacote-1.0.zip", "pacote 1.0"), ("mods/iris-1.0.jar", "iris 1.0")]);
+        set_enabled(dir.path(), Kind::ResourcePack, "pacote-1.0.zip", true).unwrap();
+        let list: HashSet<String> = ["sodium".to_string(), "pacote".to_string()].into();
+        let off = disable_blocked(&mr(&fake), &cf_down(), dir.path(), &list).await;
+        assert_eq!(off.len(), 2);
+        assert!(dir.path().join("mods/sodium-1.0.jar.disabled").exists());
+        assert!(dir.path().join("mods/iris-1.0.jar").exists());
+        assert!(enabled_resource_packs(dir.path()).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn disable_blocked_skips_everything_when_modrinth_is_down_like_5x() {
+        let dir = game(&[("mods/sodium-1.0.jar", "sodium 1.0")]);
+        let down = Modrinth::with_api("test", &crate::testserver::dead_base()).unwrap();
+        let list: HashSet<String> = ["sodium".to_string()].into();
+        assert!(disable_blocked(&down, &cf_down(), dir.path(), &list).await.is_empty());
+        assert!(dir.path().join("mods/sodium-1.0.jar").exists());
     }
 }

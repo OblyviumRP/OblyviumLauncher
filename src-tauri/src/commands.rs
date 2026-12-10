@@ -31,6 +31,9 @@ pub struct AppState {
     /// Uma abertura por vez, o jogo rodando e a pergunta do Java (`busy`/`running` do launchservice).
     pub play: crate::play::PlayState,
     pub discord: launcher_core::discord::Discord,
+    /// Clientes da Modrinth e do CurseForge, com os caches da sessão (hashes, projetos, categorias).
+    pub modrinth: launcher_core::modrinth::Modrinth,
+    pub curseforge: launcher_core::curseforge::CurseForge,
 }
 
 /// Tudo que a interface lê de forma síncrona, entregue de uma vez no início.

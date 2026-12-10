@@ -6,7 +6,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createMockBackend } from './mock'
 import { PROFILE_ICONS } from './profile-icons'
 import { UserError } from './types'
-import type { AccountInfo, Article, Backend, ChangelogRelease, FeedItem, GameSettings, LaunchHandlers, LauncherSettings, LaunchProgress, PackMod, ProfileInfo, ProfileSettings, ServerInfo } from './types'
+import type { AccountInfo, Article, Backend, ChangelogRelease, ContentType, FeedItem, GameSettings, LaunchHandlers, LauncherSettings, LaunchProgress, PackMod, ProfileInfo, ProfileSettings, ServerInfo } from './types'
 
 /** Contas na ordem em que entraram e a selecionada (AccountsView do Rust). */
 type AccountsView = { list: AccountInfo[]; selected: string | null }
@@ -18,6 +18,7 @@ type PlayEvent =
   | { kind: 'progress'; phase: LaunchProgress['phase']; percent: number }
   | { kind: 'askJava'; major: number }
   | { kind: 'modsDisabled'; files: string[] }
+  | { kind: 'blocked'; items: { title: string; type: ContentType }[] }
   | { kind: 'log'; stream: 'stdout' | 'stderr'; line: string }
   | { kind: 'started' }
   | { kind: 'exit'; code: number | null; started: boolean; crashReport: string | null; stoppedByPlayer: boolean }
@@ -36,6 +37,7 @@ function playChannel(h: Partial<LaunchHandlers>): Channel<PlayEvent> {
           .catch((err) => console.error('[tauri] answer_java', err))
         break
       case 'modsDisabled': h.onModsDisabled?.(e.files); break
+      case 'blocked': h.onBlocked?.(e.items); break
       case 'log': h.onLog?.({ stream: e.stream, line: e.line }); break
       case 'started': h.onStarted?.(); break
       case 'exit': h.onExit?.({ code: e.code, started: e.started, crashReport: e.crashReport, stoppedByPlayer: e.stoppedByPlayer }); break
