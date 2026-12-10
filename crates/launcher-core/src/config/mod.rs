@@ -1,5 +1,6 @@
 //! `config.json` no mesmo formato da 5.x (configmanager.js).
 
+pub mod accounts;
 pub mod java;
 pub mod legacy;
 pub mod profiles;
