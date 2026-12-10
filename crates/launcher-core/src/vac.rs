@@ -57,6 +57,39 @@ pub fn open_bundle(_sealed: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
+/// Grava o agente (`u32` grande-endian com o tamanho, depois os bytes) e o mod (o resto) em `dir`.
+fn split(plain: &[u8], dir: &std::path::Path, name: &dyn Fn() -> String) -> std::io::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let bad = || std::io::Error::other("vac.bin menor que o tamanho que declara");
+    let len = u32::from_be_bytes(plain.get(..4).ok_or_else(bad)?.try_into().map_err(|_| bad())?) as usize;
+    let agent_bytes = plain.get(4..4 + len).ok_or_else(bad)?;
+    std::fs::create_dir_all(dir)?;
+    let agent = dir.join(format!("{}.jar", name()));
+    let module = dir.join(format!("{}.jar", name()));
+    std::fs::write(&agent, agent_bytes)?;
+    std::fs::write(&module, &plain[4 + len..])?;
+    Ok((agent, module))
+}
+
+fn random_name() -> String {
+    use ring::rand::SecureRandom;
+    let mut b = [0u8; 8];
+    // Sem fonte de aleatório o nome repete, e o arquivo só é sobrescrito na mesma pasta temporária.
+    let _ = ring::rand::SystemRandom::new().fill(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// `unpackVac` da 5.x: agente e mod do `vac.bin` em `dir` com nomes aleatórios. `None` sem o módulo ou sem o
+/// arquivo (o jogo abre sem o VAC, como na 5.x).
+pub fn unpack(bundle: &std::path::Path, dir: &std::path::Path) -> std::io::Result<Option<(std::path::PathBuf, std::path::PathBuf)>> {
+    if !available() || !bundle.exists() {
+        return Ok(None);
+    }
+    let mut plain = open_bundle(&std::fs::read(bundle)?).ok_or_else(|| std::io::Error::other("vac.bin inválido"))?;
+    let out = split(&plain, dir, &random_name);
+    plain.fill(0);
+    out.map(Some)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,5 +109,28 @@ mod tests {
     fn without_native_sources_there_is_no_proof() {
         assert!(!available());
         assert!(prove(b"nonce").is_none());
+    }
+    #[test]
+    fn split_writes_agent_and_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut plain = vec![0, 0, 0, 2];
+        plain.extend_from_slice(b"AGmod");
+        let n = std::cell::Cell::new(0);
+        let name = || {
+            n.set(n.get() + 1);
+            format!("n{}", n.get())
+        };
+        let (agent, m) = split(&plain, &dir.path().join("x"), &name).unwrap();
+        assert_eq!(std::fs::read(&agent).unwrap(), b"AG");
+        assert_eq!(std::fs::read(&m).unwrap(), b"mod");
+        assert_eq!(agent.file_name().unwrap(), "n1.jar");
+        assert!(split(&[0, 0, 0, 9, 1], dir.path(), &name).is_err(), "menor que o tamanho declarado");
+        assert!(split(&[0, 0], dir.path(), &name).is_err());
+    }
+
+    #[test]
+    fn unpack_without_bundle_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(unpack(&dir.path().join("vac.bin"), dir.path()).unwrap(), None);
     }
 }
