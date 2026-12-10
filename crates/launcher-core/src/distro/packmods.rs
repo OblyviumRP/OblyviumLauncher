@@ -191,6 +191,7 @@ mod tests {
             versionless_id: id.to_string(),
             version: Some("1.0.0".into()),
             sub_modules: subs,
+            artifact: None,
         }
     }
 

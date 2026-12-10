@@ -1,6 +1,7 @@
 //! Distribuição (distribution.json) no formato do helios-core da 5.x.
 
 pub mod fetch;
+pub mod files;
 pub mod java;
 pub mod packmods;
 pub mod settings;
@@ -17,6 +18,28 @@ pub struct Required {
     pub def: bool,
 }
 
+/// `artifact` de um módulo: de onde baixar e como conferir.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Artifact {
+    pub url: String,
+    /// MD5 em hex. `None` (ausente ou vazio): basta o arquivo existir, como o `servers.dat`.
+    pub md5: Option<String>,
+    pub size: Option<u64>,
+    /// Caminho relativo; sem ele, o caminho sai do id Maven.
+    pub path: Option<String>,
+}
+
+impl Artifact {
+    fn parse(v: &Value) -> Option<Artifact> {
+        Some(Artifact {
+            url: v["url"].as_str()?.to_string(),
+            md5: v["MD5"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+            size: v["size"].as_u64(),
+            path: v["path"].as_str().map(str::to_string),
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Module {
     pub id: String,
@@ -28,6 +51,8 @@ pub struct Module {
     pub versionless_id: String,
     pub version: Option<String>,
     pub sub_modules: Vec<Module>,
+    /// `None` sem `artifact.url`: o módulo não tem o que baixar.
+    pub artifact: Option<Artifact>,
 }
 
 #[derive(Debug, Clone)]
@@ -72,6 +97,7 @@ impl Module {
             versionless_id,
             version,
             sub_modules: v["subModules"].as_array().map(|a| a.iter().map(Module::parse).collect()).unwrap_or_default(),
+            artifact: Artifact::parse(&v["artifact"]),
             id,
         }
     }
@@ -132,6 +158,17 @@ impl Distribution {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn artifact_is_parsed_and_empty_md5_means_no_hash() {
+        let m = Module::parse(&json!({ "id": "a:b:1", "type": "Library",
+            "artifact": { "url": "https://x/b.jar", "MD5": "AB", "size": 3, "path": "x/b.jar" } }));
+        assert_eq!(m.artifact, Some(Artifact { url: "https://x/b.jar".into(), md5: Some("AB".into()), size: Some(3), path: Some("x/b.jar".into()) }));
+        let m = Module::parse(&json!({ "id": "s", "type": "File", "artifact": { "url": "u", "MD5": "" } }));
+        assert_eq!(m.artifact.unwrap().md5, None);
+        assert_eq!(Module::parse(&json!({ "id": "s", "type": "File", "artifact": { "MD5": "aa" } })).artifact, None);
+        assert_eq!(Module::parse(&json!({ "id": "s", "type": "File" })).artifact, None);
+    }
 
     #[test]
     fn maven_id_gives_versionless_id_and_version() {
