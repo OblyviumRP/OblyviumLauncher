@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+#[allow(dead_code)] // temporário: as funções passam a ser usadas na Task 5
+mod msft;
 mod tray;
 
 use std::path::PathBuf;
