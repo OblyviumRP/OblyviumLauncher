@@ -187,3 +187,28 @@ Para a 4b:
 - log com o token escondido, detectar que o jogo abriu, parar;
 - apagar a pasta dos nativos quando o jogo fecha;
 - `vac::unpack` com o `vac.bin` dos recursos do app; ticket do VAC; aviso de memória; checagem de Vulkan.
+
+## Fase 4b
+
+Plano: `docs/superpowers/plans/2026-12-10-tauri-fase4b.md` (0ea3fc9). Commits: 686efa5 (ticket sem rede), 196a4fc (pedido do ticket e reserva), ebfee97 (memória), 5b4371a (Vulkan), 8d18e26 (processo do jogo), b35dfff (correções da revisão).
+
+Resultado:
+- `launch::ticket`: prova, motivo da falha, reserva e `obtain` (site fora do ar ou 5xx usa a reserva; outra falha recusa, menos em desenvolvimento). Testado contra servidor local, nunca o site.
+- `launch::game`: abre desanexado, sem `JAVA_TOOL_OPTIONS`/`_JAVA_OPTIONS`/`JDK_JAVA_OPTIONS`, ticket no stdin que fecha logo depois, log em linhas inteiras, eventos `Detected`/`Started`/`Joining`/`Joined`/`Exit`, parar, nativos apagados e relatório de queda no fim. Testado com um jogo falso (.bat); o teste falha se o stdin não fechar (conferido tirando o fechamento de propósito).
+- `launch::memory`: nesta máquina a paginação lida pelo Rust é a mesma que o `pageFilesFrom` da 5.x dá com a saída do mesmo PowerShell (29696 MB alocados, gerenciada, mesmo disco).
+- `launch::vulkan`: nesta máquina, mesma resposta que o `vulkan.js` da 5.x (sem problema). Trocando o nome da extensão de propósito o Rust passa a dizer `NoSupport`: a lista do driver é lida de verdade.
+- 300 testes do core passando (5 ignorados, rodados à mão os de memória e Vulkan), clippy limpo.
+- Revisão independente: nada crítico. Corrigido o importante (`stop` no Unix podia mandar `SIGTERM` para um pid já liberado; agora confere e mata com a trava do processo) e os menores baratos (ordem dos eventos entre stdout e stderr, `id` do desafio só em texto, saída do PowerShell sem UTF-8, teste do stdin fechado).
+
+Ficaram como estão: conta sem `displayName` manda `"nick":""` (a 5.x omitia; o site recusa os dois); `exp` em texto não vale na reserva (a 5.x convertia); tirar as variáveis da JVM do ambiente não tem teste próprio (mexer no ambiente do processo de teste afetaria outros testes); o teste do commit livre só confere que é maior que zero.
+
+Achado no caminho: no Windows, com `DETACHED_PROCESS`, um programa de console aberto pelo `cmd` (`more`, `findstr`) espera um console e trava. O Java é aberto direto pelo launcher com os pipes, então isso não afeta o jogo; afetou só o jogo falso dos testes, que usa comandos internos do `cmd`.
+
+Não coberto: o código só de Unix não foi compilado (lido na revisão); nada rodou com o Java e o Minecraft de verdade; Vulkan ausente ou sem suporte só pelo teste de mutação.
+
+Para a 4c:
+- ordem do Jogar: Java → `prepare::run` → sessão Microsoft → `ticket::obtain` (com `vac::available().then_some(&vac::prove)`, `ticket::url()`, `vac-ticket.json` na pasta do launcher; `LAUNCHER_DESATUALIZADO` dispara a atualização) → `build` com a pasta dos nativos (`<temp>/WCNatives/<32 hex>`) e `vac::unpack` com o `vac.bin` dos recursos → `game::spawn` com `ticket::stdin`;
+- `game::loggable` no log dos argumentos; `started_at` marcado antes do `build`;
+- `Detected` esconde ou minimiza conforme `launcherOnPlay`; `Exit` mostra a janela de volta; `Started`/`Joining`/`Joined` no Discord;
+- `memory::warning(ram_mb(maxRAM do perfil))` e `vulkan::problem()` só quando `applies`: os dois bloqueiam (PowerShell até 10 s, carregar o driver), então `spawn_blocking`;
+- decidir se a sonda do Vulkan roda num processo à parte (um driver com defeito derruba quem roda a sonda).
