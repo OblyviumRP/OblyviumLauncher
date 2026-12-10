@@ -186,6 +186,9 @@ pub fn build(i: &Inputs) -> Result<Command, String> {
 }
 
 #[cfg(test)]
+mod golden;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::distro::Distribution;
