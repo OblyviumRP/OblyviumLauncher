@@ -59,4 +59,6 @@ Data: 2026-12-10. Plano: `../plans/2026-12-09-tauri-fase0.md`. Em andamento: só
   `load(..., move_legacy)` — até a Fase 7 o launcher em Tauri não leva a config antiga da 5.x; menu da
   bandeja registrado uma vez; comandos assíncronos; gravação num clone antes de trocar o estado.
 - Não testado: bandeja no macOS/Linux e o clique no Dock (`RunEvent::Reopen`), por falta de máquina.
-- Decisão pendente para a Fase 2: a pasta de dados padrão do Tauri é a mesma da 5.x (`.OblyviumLauncher`).
+- Pasta de dados (decidido pelo Erick em 2026-12-10): o launcher em Tauri usa a mesma pasta da 5.x
+  (`.OblyviumLauncher`). Até a Fase 3 (download com hash conferido arquivo a arquivo) ele só lê dessa pasta;
+  gravar nela começa na Fase 3.
