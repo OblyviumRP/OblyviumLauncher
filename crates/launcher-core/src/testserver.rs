@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug)]
 pub struct Request {
-    #[allow(dead_code)] // os testes das próximas tasks conferem o caminho
     pub path: String,
     /// Nomes em minúsculas.
     pub headers: HashMap<String, String>,
