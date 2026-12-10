@@ -48,3 +48,15 @@ Data: 2026-12-10. Plano: `../plans/2026-12-09-tauri-fase0.md`. Em andamento: só
 | Idem no WKWebView e no WebKitGTK | pendente (máquinas) |
 | `provar` e `abrir` idênticos, sem chave em claro | passou |
 | Perguntas da seção 6 da spec respondidas | pendente |
+
+## Fase 1 (casca e contrato) — 2026-12-10
+- 11 commits (670d36d..6029d31), cada tarefa revisada antes da seguinte; `cargo test --workspace`: 34 passam;
+  clippy limpo; `npm --prefix ui run build` limpo.
+- Roteiro na janela (`npx tauri dev`, `OBLYVIUM_CONFIG_DIR` em %TEMP%), feito pelo Erick no Windows: tudo ok —
+  janela sem moldura, arrastar, maximizar, botões, todas as telas, configurações persistem ao reabrir,
+  reabre maximizado, instância única, bandeja (esconder, voltar, Sair), abrir pasta de dados.
+- Mudanças em relação ao plano: chaves `*GB` com `rename` explícito (o camelCase gerava `maxRamGb`);
+  `load(..., move_legacy)` — até a Fase 7 o launcher em Tauri não leva a config antiga da 5.x; menu da
+  bandeja registrado uma vez; comandos assíncronos; gravação num clone antes de trocar o estado.
+- Não testado: bandeja no macOS/Linux e o clique no Dock (`RunEvent::Reopen`), por falta de máquina.
+- Decisão pendente para a Fase 2: a pasta de dados padrão do Tauri é a mesma da 5.x (`.OblyviumLauncher`).

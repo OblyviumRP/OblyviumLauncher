@@ -194,6 +194,8 @@ Cada fase termina com algo que roda e com o critério de saída verificado.
 | **7. Beta paralelo** | "Oblyvium Launcher Beta", com identificador próprio, instalado ao lado da 5.x e usando a mesma pasta de dados | Critérios da seção 9 |
 | **8. Corte** | 5.x atualiza para a 6.0; remoção do código Electron | Seção 9 |
 
+Perfis, `javaConfig`, `servermigration` e a cópia da memória global para cada servidor saíram da Fase 1 para a 2, porque dependem da distribuição (decidido em 2026-12-10).
+
 As fases 2 a 5 dependem da 1. A 3 e a 5 podem andar em paralelo com a 2; a 4 precisa da 2 e da 3.
 
 **Congelamento.** A linha 5.x recebeu 37 commits entre 2026-11-07 e 2026-12-06, com funções grandes
