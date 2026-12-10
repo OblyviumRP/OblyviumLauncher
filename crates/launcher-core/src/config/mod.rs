@@ -166,7 +166,6 @@ impl Config {
 
     /// Objeto `settings.<section>` para alterar. A validação garante que existe; se o arquivo trouxe outra
     /// coisa no lugar, a alteração é ignorada em vez de apagar o que está lá.
-    #[allow(dead_code)] // usado pelas Tasks 3 e 4
     fn section_mut(&mut self, section: &str) -> Option<&mut serde_json::Map<String, Value>> {
         self.value.pointer_mut(&format!("/settings/{section}")).and_then(Value::as_object_mut)
     }
