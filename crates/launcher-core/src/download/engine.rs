@@ -210,13 +210,21 @@ async fn fetch(cx: &Ctx<'_>, a: &Asset, counted: &mut u64) -> Result<(), Attempt
         return Err(Attempt::Fail(DlError::Http { url: a.url.clone(), status: status.as_u16() }));
     }
     let algo: Option<Algo> = a.hash.as_ref().map(|(al, _)| *al);
-    // 206 de outro trecho que não o pedido: trata como resposta inteira e recomeça com ela.
-    let range_ok = res
-        .headers()
-        .get(CONTENT_RANGE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with(&format!("bytes {have}-")));
-    let resumed = have > 0 && status == StatusCode::PARTIAL_CONTENT && range_ok;
+    let resumed = have > 0 && status == StatusCode::PARTIAL_CONTENT;
+    if resumed {
+        let range_ok = res
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with(&format!("bytes {have}-")));
+        if !range_ok {
+            // 206 de outro trecho que não o pedido: recomeça do zero.
+            let _ = fs::remove_file(&part);
+            cx.meter().sub(*counted);
+            *counted = 0;
+            return Err(Attempt::Retry("retomada com faixa errada".into()));
+        }
+    }
     let (mut file, mut hasher) = if resumed {
         let mut h = algo.map(Hasher::new);
         if let Some(h) = h.as_mut() {
