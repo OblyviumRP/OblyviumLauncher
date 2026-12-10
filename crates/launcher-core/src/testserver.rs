@@ -37,7 +37,6 @@ impl Route {
         Route { path: path.into(), status, headers: Vec::new(), body: body.into() }
     }
 
-    #[allow(dead_code)] // usado a partir das tasks de notificações e changelog
     pub fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.into(), value.into()));
         self
