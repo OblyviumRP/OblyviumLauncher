@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
-#[allow(dead_code)] // temporário: as funções passam a ser usadas na Task 5
 mod msft;
 mod tray;
 
@@ -67,6 +66,11 @@ fn main() {
             commands::update_profile,
             commands::remove_profile,
             commands::set_pack_mod_enabled,
+            commands::select_account,
+            commands::validate_selected_account,
+            commands::login_offline,
+            commands::login_microsoft,
+            commands::logout,
             tray::hide_to_tray,
             tray::show_launcher_window,
         ])

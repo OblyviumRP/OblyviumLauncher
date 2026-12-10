@@ -1,3 +1,8 @@
+use crate::msft;
+use launcher_core::auth::{self, microsoft};
+use launcher_core::config::accounts::{AccountInfo, AccountsView};
+use launcher_core::distro::view::strip_tags;
+use std::time::{SystemTime, UNIX_EPOCH};
 use launcher_core::config::settings::{GameSettings, LauncherSettings};
 use launcher_core::config::{profiles, ram, Config};
 use launcher_core::distro::view::{self, DistroView};
@@ -28,6 +33,7 @@ pub struct Snapshot {
     game_settings: GameSettings,
     language: Option<String>,
     maximized: bool,
+    accounts: AccountsView,
 }
 
 fn lock(state: &AppState) -> MutexGuard<'_, Config> {
@@ -67,11 +73,13 @@ pub fn boot_snapshot(app: AppHandle, state: State<'_, AppState>) -> Snapshot {
     let c = lock(&state);
     Snapshot {
         app_version: app.package_info().version.to_string(),
-        first_launch: state.first_launch,
+        // electron.ts boot: sem conta nenhuma também abre o primeiro acesso.
+        first_launch: state.first_launch || !c.has_accounts(),
         launcher_settings: c.launcher_settings(),
         game_settings: c.game_settings(&[], ram::total_memory()),
         language: c.language(),
         maximized: c.maximized(),
+        accounts: c.accounts(),
     }
 }
 
@@ -186,4 +194,161 @@ pub fn set_pack_mod_enabled(
         c.set_pack_mod_enabled(&profiles::config_key(&server_id, &profile_id), &path, enabled);
         Ok(())
     })
+}
+
+/// Erro com título para a tela (UserError do lado da interface).
+#[derive(Serialize, Debug)]
+pub struct UserErr {
+    title: String,
+    message: String,
+}
+
+impl UserErr {
+    fn new(title: &str, message: impl Into<String>) -> Self {
+        UserErr { title: title.into(), message: message.into() }
+    }
+}
+
+impl From<microsoft::AuthError> for UserErr {
+    fn from(e: microsoft::AuthError) -> Self {
+        UserErr::new(e.title(), e.description())
+    }
+}
+
+/// A conta que entrou e a lista já com ela.
+#[derive(Serialize)]
+pub struct LoginReply {
+    account: AccountInfo,
+    accounts: AccountsView,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or_default()
+}
+
+/// electron.ts loginOffline: /^[a-zA-Z0-9_]{3,16}$/.
+fn valid_offline_name(name: &str) -> bool {
+    (3..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+#[tauri::command(async)]
+pub fn select_account(state: State<'_, AppState>, id: String) -> Result<AccountsView, String> {
+    let c = update(&state, |c| {
+        c.select_account(&id);
+        Ok(())
+    })?;
+    Ok(c.accounts())
+}
+
+/// electron.ts validateSelectedAccount: sem conta selecionada, ou em qualquer erro, a conta vale.
+#[tauri::command]
+pub async fn validate_selected_account(state: State<'_, AppState>) -> Result<bool, String> {
+    let Some(account) = lock(&state).selected_account().cloned() else {
+        return Ok(true);
+    };
+    let Ok(client) = microsoft::client() else {
+        return Ok(true);
+    };
+    Ok(match auth::validate(&client, &microsoft::Endpoints::live(), &account, now_ms()).await {
+        auth::Validation::Valid => true,
+        auth::Validation::Expired => false,
+        auth::Validation::Refreshed(t) => {
+            let uuid = account["uuid"].as_str().unwrap_or_default();
+            // Na 5.x a falha ao gravar também cai no "vale": a sessão nova só não fica para a próxima abertura.
+            if let Err(e) = update(&state, |c| {
+                c.update_microsoft_account(uuid, &t);
+                Ok(())
+            }) {
+                eprintln!("[contas] não gravou a sessão renovada: {e}");
+            }
+            true
+        }
+    })
+}
+
+#[tauri::command(async)]
+pub fn login_offline(state: State<'_, AppState>, name: String) -> Result<LoginReply, UserErr> {
+    if !valid_offline_name(&name) {
+        return Err(UserErr::new("Nome inválido", "Use de 3 a 16 letras, números ou _."));
+    }
+    let mut account = None;
+    let c = update(&state, |c| {
+        account = Some(c.add_offline_account(&name));
+        Ok(())
+    })
+    .map_err(|e| UserErr::new("Não foi possível criar a conta", e))?;
+    Ok(LoginReply { account: account.expect("conta criada"), accounts: c.accounts() })
+}
+
+/// electron.ts loginMicrosoft: `None` quando o jogador fechou a janela ou recusou o acesso.
+#[tauri::command]
+pub async fn login_microsoft(app: AppHandle, state: State<'_, AppState>) -> Result<Option<LoginReply>, UserErr> {
+    const FAILED: &str = "Não foi possível entrar com a Microsoft";
+    let query = match msft::login(&app).await.map_err(|e| UserErr::new(FAILED, e))? {
+        msft::Login::NotFinished => return Ok(None),
+        msft::Login::AlreadyOpen => {
+            return Err(UserErr::new("Login já aberto", "A janela de login da Microsoft já está aberta."))
+        }
+        msft::Login::Query(q) => q,
+    };
+    if let Some(error) = query.get("error") {
+        if error == "access_denied" {
+            return Ok(None);
+        }
+        let text = query.get("error_description").unwrap_or(error);
+        return Err(UserErr::new("Erro no login da Microsoft", strip_tags(text)));
+    }
+    let code = query.get("code").map(String::as_str).unwrap_or_default();
+    let new = auth::login(&microsoft::client()?, &microsoft::Endpoints::live(), code, now_ms()).await?;
+    let mut account = None;
+    let c = update(&state, |c| {
+        account = Some(c.add_microsoft_account(&new));
+        Ok(())
+    })
+    .map_err(|e| UserErr::new(FAILED, e))?;
+    Ok(Some(LoginReply { account: account.expect("conta criada"), accounts: c.accounts() }))
+}
+
+/// electron.ts logout: `None` quando o jogador fechou a janela da Microsoft antes de sair; a conta fica.
+#[tauri::command]
+pub async fn logout(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Option<AccountsView>, UserErr> {
+    const FAILED: &str = "Não foi possível sair da conta";
+    let kind = {
+        let c = lock(&state);
+        match c.account(&id) {
+            None => return Ok(Some(c.accounts())),
+            Some(a) => a["type"].as_str().unwrap_or_default().to_string(),
+        }
+    };
+    if kind == "microsoft" {
+        match msft::logout(&app).await.map_err(|e| UserErr::new(FAILED, e))? {
+            msft::Logout::Done => {}
+            msft::Logout::NotFinished => return Ok(None),
+            msft::Logout::AlreadyOpen => {
+                return Err(UserErr::new("Logout já aberto", "A janela de logout da Microsoft já está aberta."))
+            }
+        }
+    }
+    // shortcut: conta Mojang (legado) sai sem invalidar o token no servidor da Mojang, que não existe mais.
+    let c = update(&state, |c| {
+        c.remove_account(&id);
+        Ok(())
+    })
+    .map_err(|e| UserErr::new(FAILED, e))?;
+    Ok(Some(c.accounts()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_offline_name;
+
+    #[test]
+    fn offline_name_follows_the_5x_rule() {
+        assert!(valid_offline_name("Steve_01"));
+        assert!(valid_offline_name("abc"));
+        assert!(!valid_offline_name("ab"));
+        assert!(!valid_offline_name("a234567890123456X"));
+        assert!(!valid_offline_name("com espaço"));
+        assert!(!valid_offline_name("çedilha"));
+    }
 }
