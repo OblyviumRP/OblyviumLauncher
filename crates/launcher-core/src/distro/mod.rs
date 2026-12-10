@@ -1,5 +1,6 @@
 //! Distribuição (distribution.json) no formato do helios-core da 5.x.
 
+pub mod fetch;
 pub mod java;
 pub mod packmods;
 pub mod sync;
