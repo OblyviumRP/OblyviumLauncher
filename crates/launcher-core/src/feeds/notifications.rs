@@ -179,7 +179,7 @@ pub enum Fetched {
 
 pub async fn fetch_feed(client: &reqwest::Client, url: &str, etag: Option<&str>) -> Result<Fetched, String> {
     let mut req = client.get(url);
-    if let Some(etag) = etag {
+    if let Some(etag) = etag.filter(|e| !e.is_empty()) {
         req = req.header("if-none-match", etag);
     }
     let res = req.send().await.map_err(|e| e.to_string())?;
