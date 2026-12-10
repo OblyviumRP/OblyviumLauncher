@@ -2,6 +2,7 @@
 //! fila com limite fixo e verificação em paralelo com cache. Grava só nos caminhos que recebe.
 
 pub mod cache;
+pub mod engine;
 pub mod hash;
 pub mod verify;
 

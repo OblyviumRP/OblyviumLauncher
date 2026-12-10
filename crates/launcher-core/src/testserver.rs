@@ -30,15 +30,29 @@ pub struct Route {
     status: u16,
     headers: Vec<(String, String)>,
     body: String,
+    ranges: bool,
+    cut_first: Option<usize>,
 }
 
 impl Route {
     pub fn new(path: &str, status: u16, body: &str) -> Self {
-        Route { path: path.into(), status, headers: Vec::new(), body: body.into() }
+        Route { path: path.into(), status, headers: Vec::new(), body: body.into(), ranges: false, cut_first: None }
     }
 
     pub fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.into(), value.into()));
+        self
+    }
+
+    /// Responde `Range: bytes=N-` com 206 (ou 416 se N passa do fim).
+    pub fn ranges(mut self) -> Self {
+        self.ranges = true;
+        self
+    }
+
+    /// No primeiro pedido, manda só `n` bytes do corpo (com o Content-Length inteiro) e fecha a conexão.
+    pub fn cut_first(mut self, n: usize) -> Self {
+        self.cut_first = Some(n);
         self
     }
 }
@@ -56,6 +70,7 @@ pub fn serve_routes(routes: Vec<Route>) -> Server {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let log = requests.clone();
     std::thread::spawn(move || {
+        let mut hits: HashMap<String, usize> = HashMap::new();
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
             let mut reader = BufReader::new(&s);
@@ -79,20 +94,43 @@ pub fn serve_routes(routes: Vec<Route>) -> Server {
             let _ = reader.read_exact(&mut body);
             drop(reader);
             let path = target.split('?').next().unwrap_or("").to_string();
-            log.lock().unwrap().push(Request { path: path.clone(), headers, body: String::from_utf8_lossy(&body).into() });
-            let (status, extra, resp) = match routes.get(&path) {
-                Some(r) => (r.status, r.headers.clone(), r.body.clone()),
-                None => (404, Vec::new(), String::new()),
+            log.lock().unwrap().push(Request { path: path.clone(), headers: headers.clone(), body: String::from_utf8_lossy(&body).into() });
+            let hit = hits.entry(path.clone()).or_insert(0);
+            *hit += 1;
+            let first = *hit == 1;
+            let (mut status, mut extra, mut resp, ranges, cut) = match routes.get(&path) {
+                Some(r) => (r.status, r.headers.clone(), r.body.clone(), r.ranges, r.cut_first),
+                None => (404, Vec::new(), String::new(), false, None),
             };
+            let from = headers
+                .get("range")
+                .and_then(|v| v.strip_prefix("bytes="))
+                .and_then(|v| v.strip_suffix('-'))
+                .and_then(|v| v.parse::<usize>().ok());
+            if let (true, 200, Some(from)) = (ranges, status, from) {
+                if from < resp.len() {
+                    extra.push(("Content-Range".into(), format!("bytes {from}-{}/{}", resp.len() - 1, resp.len())));
+                    resp = resp[from..].to_string();
+                    status = 206;
+                } else {
+                    resp = String::new();
+                    status = 416;
+                }
+            }
             let mut head = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nConnection: close\r\n");
             for (k, v) in extra {
                 head.push_str(&format!("{k}: {v}\r\n"));
             }
-            let _ = if status == 304 {
-                write!(s, "{head}\r\n")
+            if status == 304 {
+                let _ = write!(s, "{head}\r\n");
             } else {
-                write!(s, "{head}Content-Length: {}\r\n\r\n{resp}", resp.len())
-            };
+                let _ = write!(s, "{head}Content-Length: {}\r\n\r\n", resp.len());
+                let send = match cut {
+                    Some(n) if first => &resp.as_bytes()[..n.min(resp.len())],
+                    _ => resp.as_bytes(),
+                };
+                let _ = s.write_all(send);
+            }
         }
     });
     Server { base, requests }
