@@ -66,6 +66,16 @@ pub fn invalid(
     idx.into_iter().map(|i| assets[i].clone()).collect()
 }
 
+/// Põe no cache arquivos que acabaram de chegar pelo motor, que já conferiu o hash: não lê de novo.
+pub fn remember(cache: &Mutex<VerifyCache>, assets: &[Asset]) {
+    let mut c = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    for a in assets {
+        if let (Some((_, want)), Ok(meta)) = (&a.hash, fs::metadata(&a.path)) {
+            c.record(&a.path, &meta, want);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,5 +132,19 @@ mod tests {
         assert_eq!(invalid(std::slice::from_ref(&a), Mode::Full, &cache, &|_, _| {}), vec![a.clone()]);
         // O Full tirou a entrada: o próximo Quick refaz o hash.
         assert_eq!(invalid(std::slice::from_ref(&a), Mode::Quick, &cache, &|_, _| {}), vec![a]);
+    }
+
+    #[test]
+    fn remembered_files_pass_the_quick_check_without_being_read() {
+        use crate::download::hash::Algo;
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.bin");
+        std::fs::write(&f, b"abc").unwrap();
+        // Hash errado de propósito: a conferência rápida confia no cache e não lê o arquivo; a completa lê.
+        let a = Asset { url: String::new(), path: f, size: None, hash: Some((Algo::Sha1, "0".repeat(40))) };
+        let cache = Mutex::new(VerifyCache::load(&dir.path().join("c.json")));
+        remember(&cache, std::slice::from_ref(&a));
+        assert!(invalid(std::slice::from_ref(&a), Mode::Quick, &cache, &|_, _| {}).is_empty());
+        assert_eq!(invalid(std::slice::from_ref(&a), Mode::Full, &cache, &|_, _| {}).len(), 1);
     }
 }

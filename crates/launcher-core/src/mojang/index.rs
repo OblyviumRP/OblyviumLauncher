@@ -2,7 +2,7 @@
 //! `loadAssetIndex`, `loadContentWithRemoteFallback`). Grava em `common/versions/<v>/` e `common/assets/indexes/`.
 
 use crate::download::hash::{hex_of, same, Algo};
-use crate::download::safe_join;
+use crate::download::{safe_join, write_atomic};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -15,17 +15,6 @@ async fn get_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, Strin
 
 fn parse(bytes: &[u8], what: &str) -> Result<Value, String> {
     serde_json::from_slice(bytes).map_err(|e| format!("{what}: JSON inválido ({e})"))
-}
-
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("Não foi possível gravar {}: {e}", path.display());
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(fail)?;
-    }
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".part");
-    fs::write(&tmp, bytes).map_err(fail)?;
-    fs::rename(&tmp, path).map_err(fail)
 }
 
 /// Usa o arquivo do disco se o sha1 bate; senão baixa, confere e grava.

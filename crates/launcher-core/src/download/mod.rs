@@ -20,6 +20,25 @@ pub struct Asset {
     pub hash: Option<(Algo, String)>,
 }
 
+/// Avisos para a interface enquanto um servidor é preparado.
+pub struct Events<'a> {
+    /// Frase curta em pt-BR ("Baixando arquivos..").
+    pub status: &'a (dyn Fn(&str) + Sync),
+    pub progress: &'a (dyn Fn(engine::Progress) + Sync),
+}
+
+/// Grava inteiro num `.part` ao lado e troca pelo final (quem lê nunca vê o arquivo pela metade).
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("Não foi possível gravar {}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(fail)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".part");
+    std::fs::write(&tmp, bytes).map_err(fail)?;
+    std::fs::rename(&tmp, path).map_err(fail)
+}
+
 /// Junta um caminho relativo vindo de JSON remoto. Recusa vazio, absoluto, `..` e letra de disco.
 pub fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
     let mut out = base.to_path_buf();

@@ -8,3 +8,7 @@ pub use sig::Keys;
 
 /// Endereço do conteúdo, com `/` no fim.
 pub const BASE: &str = "https://launcher.oblyvium.com.br/conteudo/";
+
+mod sync;
+
+pub use sync::{sync_network, sync_store, Remote};
