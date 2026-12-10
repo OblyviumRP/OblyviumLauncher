@@ -80,6 +80,10 @@ pub struct Version {
     pub files: Vec<VersionFile>,
     #[serde(default)]
     pub date_published: Option<String>,
+    #[serde(default)]
+    pub loaders: Vec<String>,
+    #[serde(default)]
+    pub game_versions: Vec<String>,
 }
 
 impl Version {
@@ -415,6 +419,37 @@ impl Modrinth {
         Ok(SearchPage { hits, total: res["total_hits"].as_u64().unwrap_or(0), offset: res["offset"].as_u64().unwrap_or(o.offset) })
     }
 
+    /// `searchModpacks`: modpacks de Fabric ou Forge, sem filtro de servidor.
+    pub async fn search_modpacks(&self, query: &str, categories: &[String], sort: &str, offset: u64) -> Result<SearchPage, ContentError> {
+        let mut facets = vec![vec!["project_type:modpack".to_string()], vec!["categories:fabric".to_string(), "categories:forge".to_string()]];
+        facets.extend(categories.iter().map(|c| vec![format!("categories:{c}")]));
+        let index = if sort == "relevance" && query.is_empty() { "downloads" } else { sort };
+        let res: Value = self
+            .get(
+                "search",
+                &[
+                    ("query", query.to_string()),
+                    ("facets", serde_json::to_string(&facets).expect("facets")),
+                    ("index", index.to_string()),
+                    ("limit", PAGE_SIZE.to_string()),
+                    ("offset", offset.to_string()),
+                ],
+            )
+            .await?;
+        Ok(SearchPage {
+            hits: res["hits"].as_array().cloned().unwrap_or_default(),
+            total: res["total_hits"].as_u64().unwrap_or(0),
+            offset: res["offset"].as_u64().unwrap_or(offset),
+        })
+    }
+
+    /// `modpackVersion` do mrpack.js: a primeira release de Fabric, Forge ou vanilla, senão a primeira dessas.
+    pub async fn modpack_version(&self, project_id: &str) -> Result<Option<Version>, ContentError> {
+        let versions: Vec<Version> = self.get(&format!("project/{}/version", encode_component(project_id)), &[]).await?;
+        let ok: Vec<Version> = versions.into_iter().filter(|v| v.loaders.iter().any(|l| l == "fabric" || l == "forge" || l == "minecraft")).collect();
+        Ok(ok.iter().find(|v| v.version_type == "release").or(ok.first()).cloned())
+    }
+
     /// A primeira `release` compatível, senão a primeira da lista. Mod no vanilla não tem.
     pub async fn compatible_version(&self, project_id: &str, kind: &str, target: &Target) -> Result<Option<Version>, ContentError> {
         if kind == "mod" && target.loader.is_none() {
@@ -694,5 +729,35 @@ mod tests {
         assert_eq!(m.project("nao-existe").await.unwrap_err().code, Code::Unavailable);
         let got = m.projects(&["CCCCCCCC".into(), "AAAAAAAA".into(), "CCCCCCCC".into()]).await.unwrap();
         assert_eq!(got.iter().map(|p| p.slug.as_str()).collect::<Vec<_>>(), ["mapa", "sodium", "mapa"]);
+    }
+
+    #[tokio::test]
+    async fn modpacks_search_without_target_and_pick_a_supported_version() {
+        use crate::testserver::{serve_fn, Reply};
+        let s = serve_fn(|r| match r.path.as_str() {
+            "/search" => Reply::json(200, &json!({ "hits": [{ "project_id": "P1" }], "total_hits": 1, "offset": 20 })),
+            "/project/P1/version" => Reply::json(200, &json!([
+                { "id": "q", "project_id": "P1", "version_number": "3", "version_type": "release", "loaders": ["quilt"], "game_versions": ["1.20.1"], "files": [] },
+                { "id": "b", "project_id": "P1", "version_number": "2", "version_type": "beta", "loaders": ["fabric"], "game_versions": ["1.20.1"], "files": [] },
+                { "id": "r", "project_id": "P1", "version_number": "1", "version_type": "release", "loaders": ["forge"], "game_versions": ["1.19.2"], "files": [] }
+            ])),
+            "/project/P2/version" => Reply::json(200, &json!([
+                { "id": "x", "project_id": "P2", "version_number": "1", "version_type": "beta", "loaders": ["minecraft"], "files": [] }
+            ])),
+            _ => Reply::json(200, &json!([])),
+        });
+        let m = Modrinth::with_api("test", &s.base).unwrap();
+        let page = m.search_modpacks("", &["adventure".to_string()], "relevance", 20).await.unwrap();
+        assert_eq!((page.hits.len(), page.total, page.offset), (1, 1, 20));
+        let req = s.requests().into_iter().find(|r| r.path == "/search").unwrap();
+        assert_eq!(req.param("index").as_deref(), Some("downloads"));
+        assert_eq!(req.param("limit").as_deref(), Some("20"));
+        let facets: Value = serde_json::from_str(&req.param("facets").unwrap()).unwrap();
+        assert_eq!(facets, json!([["project_type:modpack"], ["categories:fabric", "categories:forge"], ["categories:adventure"]]));
+
+        let v = m.modpack_version("P1").await.unwrap().unwrap();
+        assert_eq!((v.id.as_str(), v.loaders.as_slice(), v.game_versions.as_slice()), ("r", ["forge".to_string()].as_slice(), ["1.19.2".to_string()].as_slice()));
+        assert_eq!(m.modpack_version("P2").await.unwrap().unwrap().id, "x", "sem release, a primeira aceita");
+        assert!(m.modpack_version("P3").await.unwrap().is_none());
     }
 }

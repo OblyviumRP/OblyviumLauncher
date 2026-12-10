@@ -418,6 +418,11 @@ pub fn launcher_presence(state: &AppState, reset_timer: bool) {
     }
 }
 
+/// Uma abertura em andamento ou um jogo rodando (`isBusy() || isRunning()` da 5.x).
+pub(crate) fn is_busy(state: &AppState) -> bool {
+    lock(&state.play.game).is_some() || state.play.busy.load(SeqCst)
+}
+
 /// Marca ocupado; `None` se já há uma abertura ou um jogo rodando (a 5.x devolve `false`).
 fn begin(state: &AppState) -> Option<Arc<AtomicBool>> {
     if lock(&state.play.game).is_some() || state.play.busy.swap(true, SeqCst) {
