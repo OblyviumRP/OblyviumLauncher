@@ -156,6 +156,18 @@ impl Config {
     pub fn set_maximized(&mut self, maximized: bool) {
         self.write("launcher", "maximized", maximized.into());
     }
+
+    /// Ids de notificações já vistas (configmanager.js: getNotificationsSeen); fora do formato, lista vazia.
+    pub fn notifications_seen(&self) -> Vec<String> {
+        self.value["notificationsSeen"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn set_notifications_seen(&mut self, ids: &[String]) {
+        self.value["notificationsSeen"] = ids.into();
+    }
 }
 
 #[cfg(test)]
@@ -244,6 +256,16 @@ mod tests {
         assert_eq!(c.language().as_deref(), Some("en"));
         c.set_maximized(true);
         assert!(c.maximized());
+    }
+
+    #[test]
+    fn notifications_seen_round_trip() {
+        let mut c = config(json!({}));
+        assert!(c.notifications_seen().is_empty());
+        c.set_notifications_seen(&["a".into(), "b".into()]);
+        assert_eq!(c.notifications_seen(), ["a", "b"]);
+        c.value["notificationsSeen"] = json!("quebrado");
+        assert!(c.notifications_seen().is_empty());
     }
 
     #[test]

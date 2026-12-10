@@ -39,6 +39,8 @@ fn main() {
                 first_launch: loaded.first_launch,
                 launcher_dir: dir,
                 distro: Mutex::new(None),
+                feed: Mutex::new(Default::default()),
+                changelog: launcher_core::feeds::changelog::Cache::new(),
             });
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -71,6 +73,12 @@ fn main() {
             commands::login_offline,
             commands::login_microsoft,
             commands::logout,
+            commands::server_status,
+            commands::load_news,
+            commands::poll_feed,
+            commands::mark_feed_seen,
+            commands::load_changelog,
+            commands::open_external,
             tray::hide_to_tray,
             tray::show_launcher_window,
         ])

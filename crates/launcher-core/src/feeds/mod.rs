@@ -15,3 +15,19 @@ pub fn client(version: &str) -> Result<reqwest::Client, String> {
         .build()
         .map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    #[ignore = "rede: lê os arquivos que o site publica"]
+    async fn live_feeds_parse_without_drops() {
+        let c = super::client("test").unwrap();
+        match super::notifications::fetch_feed(&c, super::notifications::FEED_URL, None).await.unwrap() {
+            super::notifications::Fetched::Changed { feed, .. } => assert_eq!(feed.dropped, 0),
+            other => panic!("{other:?}"),
+        }
+        let log = super::changelog::Cache::new().get(&c, super::changelog::CHANGELOG_URL).await.unwrap();
+        assert!(!log.releases.is_empty());
+        assert_eq!(log.dropped, 0);
+    }
+}

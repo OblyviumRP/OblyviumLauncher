@@ -7,6 +7,10 @@ use launcher_core::config::settings::{GameSettings, LauncherSettings};
 use launcher_core::config::{profiles, ram, Config};
 use launcher_core::distro::view::{self, DistroView};
 use launcher_core::distro::{fetch, sync, Distribution};
+use launcher_core::feeds::{self, changelog, news, notifications};
+use launcher_core::status;
+use std::collections::HashSet;
+use std::time::Instant;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -21,6 +25,9 @@ pub struct AppState {
     pub launcher_dir: PathBuf,
     /// Última distribuição carregada; `None` até o boot.
     pub distro: Mutex<Option<Arc<Distribution>>>,
+    /// Feed de notificações entre uma leitura e outra (electron.ts: feedCache, feedEtag, feedClock).
+    pub feed: Mutex<FeedState>,
+    pub changelog: changelog::Cache,
 }
 
 /// Tudo que a interface lê de forma síncrona, entregue de uma vez no início.
@@ -336,6 +343,138 @@ pub async fn logout(app: AppHandle, state: State<'_, AppState>, id: String) -> R
     })
     .map_err(|e| UserErr::new(FAILED, e))?;
     Ok(Some(c.accounts()))
+}
+
+// ---- Fase 2c: status, notícias, notificações e changelog ----
+
+#[derive(Default)]
+pub struct FeedState {
+    feed: Option<notifications::Feed>,
+    etag: Option<String>,
+    clock: Option<notifications::Clock>,
+}
+
+fn feed_lock(state: &AppState) -> MutexGuard<'_, FeedState> {
+    state.feed.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn app_version(app: &AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Como a 5.x: a variável de ambiente troca a URL (testes e conferência).
+fn env_url(var: &str, default: &str) -> String {
+    std::env::var(var).unwrap_or_else(|_| default.to_string())
+}
+
+#[tauri::command]
+pub async fn server_status(state: State<'_, AppState>, server_id: String) -> Result<Option<status::Status>, String> {
+    let address = distro(&state).and_then(|d| d.server(&server_id).and_then(|s| s.raw["address"].as_str().map(str::to_string)));
+    Ok(match address {
+        Some(a) => status::server_status(&a).await,
+        None => None,
+    })
+}
+
+#[tauri::command]
+pub async fn load_news(app: AppHandle, state: State<'_, AppState>) -> Result<Option<Vec<news::Article>>, String> {
+    let rss = distro(&state).and_then(|d| d.raw["rss"].as_str().map(str::to_string));
+    let client = feeds::client(&app_version(&app))?;
+    Ok(news::fetch_news(&client, rss.as_deref()).await)
+}
+
+/// electron.ts pollFeed: lê o feed (com ETag), guarda, limpa os vistos que saíram e devolve o que mostrar agora.
+#[tauri::command]
+pub async fn poll_feed(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<notifications::Item>, String> {
+    let etag = feed_lock(&state).etag.clone();
+    let url = env_url("OBLYVIUM_NOTIFICATIONS_URL", notifications::FEED_URL);
+    let fetched = match feeds::client(&app_version(&app)) {
+        Ok(c) => notifications::fetch_feed(&c, &url, etag.as_deref()).await,
+        Err(e) => Err(e),
+    };
+    match fetched {
+        Ok(notifications::Fetched::Changed { feed, etag, clock }) => {
+            let seen = lock(&state).notifications_seen();
+            let pruned = notifications::prune_seen(&seen, &feed);
+            if pruned != seen {
+                if let Err(e) = update(&state, |c| {
+                    c.set_notifications_seen(&pruned);
+                    Ok(())
+                }) {
+                    eprintln!("[feed] {e}");
+                }
+            }
+            let mut f = feed_lock(&state);
+            f.feed = Some(feed);
+            f.etag = etag;
+            f.clock = Some(clock);
+        }
+        Ok(notifications::Fetched::Unchanged { clock }) => {
+            if clock.is_some() {
+                feed_lock(&state).clock = clock;
+            }
+        }
+        // Sem feed agora: mostra o que já tinha.
+        Err(e) => eprintln!("[feed] {e}"),
+    }
+    let f = feed_lock(&state);
+    let (Some(feed), Some(clock)) = (&f.feed, &f.clock) else { return Ok(Vec::new()) };
+    let c = lock(&state);
+    let seen: HashSet<String> = c.notifications_seen().into_iter().collect();
+    Ok(notifications::pending_items(feed, c.selected_server(), &seen, notifications::feed_clock(clock, Instant::now())))
+}
+
+#[tauri::command(async)]
+pub fn mark_feed_seen(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), String> {
+    update(&state, |c| {
+        let mut seen = c.notifications_seen();
+        for id in ids {
+            if !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+        c.set_notifications_seen(&seen);
+        Ok(())
+    })
+    .map(drop)
+}
+
+/// `ChangelogRelease` da interface (changelog::Release guarda as notas em texto; a tela recebe os blocos).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseView {
+    version: String,
+    title: String,
+    blocks: Vec<changelog::Block>,
+    published_at: String,
+}
+
+/// As notas da versão em execução; sem notas ou com erro, `None` (electron.ts changelog).
+#[tauri::command]
+pub async fn load_changelog(app: AppHandle, state: State<'_, AppState>) -> Result<Option<ReleaseView>, String> {
+    let version = app_version(&app);
+    let client = feeds::client(&version)?;
+    let url = env_url("OBLYVIUM_CHANGELOG_URL", changelog::CHANGELOG_URL);
+    let log = match state.changelog.get(&client, &url).await {
+        Ok(log) => log,
+        Err(e) => {
+            eprintln!("[changelog] {e}");
+            return Ok(None);
+        }
+    };
+    Ok(changelog::find_release(&log, &version).map(|r| ReleaseView {
+        version: r.version.clone(),
+        title: r.title.clone(),
+        blocks: changelog::note_blocks(&r.notes),
+        published_at: r.published_at.clone(),
+    }))
+}
+
+/// Só http e https, no navegador do sistema (electron.ts openExternal); o resto é ignorado.
+#[tauri::command]
+pub fn open_external(app: AppHandle, url: String) -> Result<(), String> {
+    let Some(href) = feeds::text::web_url(&url) else { return Ok(()) };
+    app.opener().open_url(href, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
