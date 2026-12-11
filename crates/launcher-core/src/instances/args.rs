@@ -16,7 +16,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-static SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"]*)"|'([^']*)'|(\S+)"#).expect("regex"));
 static VAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{([A-Za-z0-9_]+)\}").expect("regex"));
 static NATIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(dll|so|dylib|jnilib)$").expect("regex"));
 
@@ -40,9 +39,48 @@ pub struct ArgsInput<'a> {
     pub platform: &'a Platform,
 }
 
-/// `splitArgs`: aspas duplas ou simples juntam um argumento com espaços.
+/// `splitArgs` como num shell: aspas duplas ou simples em qualquer ponto juntam um trecho com espaços e saem do
+/// argumento. Diferença pedida pelo Erick: na 5.x elas só valiam no começo, e `-Da="b c"` virava dois argumentos.
 pub fn split_args(text: &str) -> Vec<String> {
-    SPLIT.captures_iter(text).map(|c| c.get(1).or(c.get(2)).or(c.get(3)).map_or(String::new(), |m| m.as_str().to_string())).collect()
+    let (mut out, mut cur, mut started, mut quote) = (Vec::new(), String::new(), false, None);
+    for ch in text.chars() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => cur.push(ch),
+            None if ch == '"' || ch == '\'' => {
+                quote = Some(ch);
+                started = true;
+            }
+            None if ch.is_whitespace() => {
+                if started {
+                    out.push(std::mem::take(&mut cur));
+                    started = false;
+                }
+            }
+            None => {
+                cur.push(ch);
+                started = true;
+            }
+        }
+    }
+    if started {
+        out.push(cur);
+    }
+    out
+}
+
+/// Nativo novo (`natives-windows-arm64`) de outra arquitetura: fica de fora. Sem sufixo é x64. Diferença pedida
+/// pelo Erick: a 5.x extraía os três no Windows x64.
+fn other_arch(lib: &Value, arch: &str) -> bool {
+    let name = js_name(&lib["name"]);
+    let Some(classifier) = name.split(':').nth(3) else { return false };
+    let want = match classifier.rsplit('-').next() {
+        Some("arm64") => "arm64",
+        Some("x86") => "ia32",
+        Some("arm32") => "arm",
+        _ => "x64",
+    };
+    want != arch
 }
 
 /// `expand`: texto entra; objeto entra se as regras deixarem (`value` lista ou um só).
@@ -89,6 +127,9 @@ fn extract_natives(common: &Path, version: &Value, target: &Path, p: &Platform) 
         let (jar, exclude) = if let Some(n) = native_artifact(lib, p) {
             (join(&libs, &n.file.rel)?, n.exclude)
         } else if is_new_style_native(lib) {
+            if other_arch(lib, &p.arch) {
+                continue;
+            }
             (join(&libs, &library_artifact(lib).rel)?, vec!["META-INF/".to_string()])
         } else {
             continue;
@@ -240,9 +281,10 @@ mod tests {
     }
 
     #[test]
-    fn split_args_like_the_5x() {
-        // Aspas só juntam quando abrem o argumento, como na 5.x.
-        assert_eq!(split_args(r#"-Xss2M -Da="b c" -Dd='e f' "" x"y""#), vec!["-Xss2M", "-Da=\"b", "c\"", "-Dd='e", "f'", "", "x\"y\""]);
+    fn split_args_keeps_quoted_values_together() {
+        // Diferença pedida pelo Erick: na 5.x `-Da="b c"` virava dois argumentos.
+        assert_eq!(split_args(r#"-Xss2M -Da="b c" -Dd='e f' "" x"y""#), vec!["-Xss2M", "-Da=b c", "-Dd=e f", "", "xy"]);
+        assert_eq!(split_args(r#"-Dq="it's" '-Dw="x"'"#), vec!["-Dq=it's", "-Dw=\"x\""]);
         assert_eq!(split_args(r#""a b" 'c'"#), vec!["a b", "c"]);
         assert_eq!(split_args("   "), Vec::<String>::new());
     }
@@ -321,6 +363,31 @@ mod tests {
             client_token: Some("cli"),
             platform: p,
         }
+    }
+
+    #[test]
+    fn only_this_machines_natives_are_extracted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let libs = tmp.path().join("libraries");
+        for (c, dll) in [("natives-windows", "x64.dll"), ("natives-windows-arm64", "arm.dll"), ("natives-windows-x86", "x86.dll")] {
+            jar(&libs.join(format!("org/lwjgl/lwjgl/3/lwjgl-3-{c}.jar")), &[dll]);
+        }
+        let v = json!({ "libraries": [
+            { "name": "org.lwjgl:lwjgl:3:natives-windows" },
+            { "name": "org.lwjgl:lwjgl:3:natives-windows-arm64" },
+            { "name": "org.lwjgl:lwjgl:3:natives-windows-x86" }
+        ] });
+        let names = |p: &Platform| {
+            let out = tmp.path().join(format!("n-{}", p.arch));
+            fs::create_dir_all(&out).unwrap();
+            extract_natives(tmp.path(), &v, &out, p).unwrap();
+            let mut n: Vec<String> = fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(&win()), ["x64.dll"]);
+        assert_eq!(names(&Platform { arch: "arm64".into(), ..win() }), ["arm.dll"]);
+        assert_eq!(names(&Platform { arch: "ia32".into(), ..win() }), ["x86.dll"]);
     }
 
     #[test]

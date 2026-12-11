@@ -169,9 +169,26 @@ async fn golden_instances_match_the_5x() {
         fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".json")).collect();
     names.sort();
     assert_eq!(names.len(), 5, "{names:?}");
+    // O `splitArgs` da 5.x.
+    let old_split = regex::Regex::new(r#""([^"]*)"|'([^']*)'|(\S+)"#).unwrap();
     for name in names {
         let case = read(&dir.join(&name));
-        let want = read(&golden().join("esperado-instancias").join(&name));
+        let mut want = read(&golden().join("esperado-instancias").join(&name));
+        // Diferença pedida pelo Erick: só os nativos desta arquitetura (x64); a 5.x extraía também os de arm64 e x86.
+        let other = |n: &Value| ["-arm64.", "-x86.", "-arm32."].iter().any(|s| n.as_str().unwrap_or("").contains(s));
+        let kept: Vec<Value> = want["nativos"].as_array().unwrap().iter().filter(|n| !other(n)).cloned().collect();
+        want["nativos"] = Value::Array(kept);
+        // Diferença pedida pelo Erick: aspas no meio juntam o argumento do jogador; troca o pedaço que a 5.x separou.
+        let jvm = case["instancia"]["jvmArgs"].as_str().unwrap();
+        let old: Vec<Value> = old_split
+            .captures_iter(jvm)
+            .map(|c| Value::from(c.get(1).or(c.get(2)).or(c.get(3)).map_or("", |m| m.as_str())))
+            .collect();
+        let new: Vec<Value> = super::args::split_args(jvm).into_iter().map(Value::from).collect();
+        let list = want["args"].as_array_mut().unwrap();
+        if let Some(at) = (!old.is_empty()).then(|| list.windows(old.len()).position(|x| x == old.as_slice())).flatten() {
+            list.splice(at..at + old.len(), new);
+        }
         let got = run(&case, want["osRelease"].as_str().unwrap()).await;
         let (g, w) = (got["args"].as_array().unwrap(), want["args"].as_array().unwrap());
         for (n, (a, b)) in g.iter().zip(w).enumerate() {
