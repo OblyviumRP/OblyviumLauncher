@@ -9,6 +9,8 @@ use launcher_core::distro::{Distribution, Server};
 use launcher_core::download::{self, engine::Progress, verify, Events};
 use launcher_core::java::{self, probe, remote, Found};
 use launcher_core::launch::{self, game, memory, ticket, vulkan, Inputs};
+use launcher_core::distro::java::JavaOptions;
+use launcher_core::instances::{args, install, store};
 use launcher_core::{content, instance, mojang, prepare, vac};
 use serde::Serialize;
 use serde_json::Value;
@@ -355,6 +357,183 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
     Ok(true)
 }
 
+/// Memória e tamanho da janela de um modpack: os dele, ou os globais (`ramMb ?? round((maxRAM ?? 4) * 1024)`).
+fn instance_sizes(i: &store::Instance, global_max_gb: Option<f64>, game_width: u64, game_height: u64) -> (u64, u64, u64) {
+    let ram = i.ram_mb.unwrap_or_else(|| (global_max_gb.unwrap_or(4.0) * 1024.0).round() as u64);
+    (ram, i.width.unwrap_or(game_width), i.height.unwrap_or(game_height))
+}
+
+/// `javaForInstance`: o Java escolhido no modpack, um do runtime do launcher ou um novo, baixado sem perguntar.
+async fn instance_java(app: &AppHandle, ev: &Channel<PlayEvent>, cancel: &AtomicBool, data: &Path, inst: &store::Instance, major: u32) -> Result<String, UserErr> {
+    if let Some(p) = inst.java_path.as_deref().filter(|p| !p.is_empty()) {
+        return Ok(p.to_string());
+    }
+    let (os, arch) = (mojang::os(), mojang::node_arch());
+    let supported = format!("{major}.x");
+    let (data2, supported2, ev2) = (data.to_path_buf(), supported.clone(), ev.clone());
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        java::find(None, &data2, &supported2, os, arch, &probe::probe, &|s| send(&ev2, PlayEvent::Status { text: s.into() }))
+    })
+    .await
+    .map_err(|e| UserErr::new(FAILURE, e.to_string()))?;
+    if let Found::Other(exec) = found {
+        return Ok(exec);
+    }
+    // O `latestOpenJDK(major)` da 5.x: Temurin, Corretto no macOS.
+    let options = JavaOptions { supported, suggested_major: u64::from(major), distribution: if os == "darwin" { "CORRETTO" } else { "TEMURIN" }.into() };
+    let client = download::client(&launcher_version(app)).map_err(|e| UserErr::new(FAILURE, e))?;
+    let status = |s: &str| send(ev, PlayEvent::Status { text: s.into() });
+    let progress = |p: Progress| send(ev, PlayEvent::Progress { phase: "java", percent: percent(p.done, p.total) });
+    java::install::install(&client, &remote::Endpoints::default(), &options, data, os, arch, cancel, &Events { status: &status, progress: &progress })
+        .await
+        .map_err(|e| UserErr::new("Erro Durante o Download do Java", e))
+}
+
+/// Soma o tempo de jogo ao que está no disco agora (`onFinish` do `launchInstance`).
+fn add_play_time(data: &Path, id: &str, started_at: SystemTime) {
+    let Some(cur) = store::get(data, id) else { return };
+    let ms = started_at.elapsed().unwrap_or_default().as_millis() as f64;
+    if let Err(e) = store::update(data, id, &serde_json::json!({ "playTimeMs": cur.play_time_ms + ms })) {
+        eprintln!("[modpacks] tempo de jogo não gravado: {e}");
+    }
+}
+
+/// O Jogar de um modpack dos jogadores (`launchInstance` da 5.x), sem ticket e sem Discord do jogo.
+async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel: &AtomicBool, id: &str) -> Result<bool, UserErr> {
+    let failure = |e: String| UserErr::new(FAILURE, e);
+    if commands::lock(state).selected_account().is_none() {
+        return Err(failure("Entre em uma conta antes de jogar.".into()));
+    }
+    let data = data_dir(state)?;
+    let common = data.join("common");
+    let inst = crate::content::modpack(&data, id)?;
+    let game_dir = store::game_dir(&data, id).map_err(|e| failure(e.to_string()))?;
+    std::fs::create_dir_all(&game_dir).map_err(|e| failure(e.to_string()))?;
+    send(ev, PlayEvent::Status { text: "Carregando a versão do Minecraft".into() });
+    let version = state.meta.resolve(&common, &inst.mc_version, &inst.loader, inst.loader_version.as_deref()).await.map_err(|e| {
+        eprintln!("[modpacks] versão não carregou: {e}");
+        UserErr::new("Versão indisponível", "Não foi possível baixar as informações desta versão. Verifique a conexão e tente de novo.")
+    })?;
+    if cancel.load(SeqCst) {
+        return Ok(false);
+    }
+    let java = instance_java(app, ev, cancel, &data, &inst, install::java_major(&version)).await?;
+    if cancel.load(SeqCst) {
+        return Ok(false);
+    }
+
+    let launcher = launcher_version(app);
+    let client = download::client(&launcher).map_err(failure)?;
+    let platform = install::Platform::current();
+    let cache_file = data.join("verify-cache.json");
+    let cache = Mutex::new(download::cache::VerifyCache::load(&cache_file));
+    let status = |s: &str| send(ev, PlayEvent::Status { text: s.into() });
+    let progress = |p: Progress| {
+        let phase = if p.file.is_empty() { "verify" } else { "download" };
+        send(ev, PlayEvent::Progress { phase, percent: percent(p.done, p.total) });
+    };
+    let events = Events { status: &status, progress: &progress };
+    let java_path = PathBuf::from(&java);
+    let job = install::Job {
+        client: &client,
+        common: &common,
+        game_dir: &game_dir,
+        version: &version,
+        java: &java_path,
+        platform: &platform,
+        cache: &cache,
+        cancel,
+        events: &events,
+        run: &install::spawn_processor,
+    };
+    let installed = install::install(&job).await;
+    if let Err(e) = cache.into_inner().unwrap_or_else(PoisonError::into_inner).save(&cache_file) {
+        eprintln!("[modpacks] cache de verificação não gravado: {e}");
+    }
+    let index = match installed {
+        Ok(i) => i,
+        Err(install::InstallError::Cancelled) => return Ok(false),
+        Err(e) => return Err(UserErr::new("Não foi possível instalar", e.to_string())),
+    };
+    if cancel.load(SeqCst) {
+        return Ok(false);
+    }
+
+    send(ev, PlayEvent::Status { text: "Preparando para iniciar..".into() });
+    if !commands::validate_selected(state).await {
+        return Err(failure("A sessão da conta expirou. Entre de novo com a Microsoft para jogar.".into()));
+    }
+    let account = commands::lock(state).selected_account().cloned().ok_or_else(|| failure("Entre em uma conta antes de jogar.".into()))?;
+    let natives = launch::natives_dir(&std::env::temp_dir()).map_err(|e| failure(e.to_string()))?;
+    let (global, game, client_token) = {
+        let c = commands::lock(state);
+        (c.global_max_ram(), c.game_settings(&[], config::ram::total_memory()), c.value()["clientToken"].as_str().map(str::to_string))
+    };
+    let (ram_mb, width, height) = instance_sizes(&inst, global, game.width, game.height);
+    let (common2, game_dir2, natives2, account2, launcher2) = (common.clone(), game_dir.clone(), natives.clone(), account.clone(), launcher.clone());
+    let (jvm_args, fullscreen) = (inst.jvm_args.clone(), inst.fullscreen);
+    let built = tauri::async_runtime::spawn_blocking(move || {
+        args::build_args(&args::ArgsInput {
+            common: &common2,
+            game_dir: &game_dir2,
+            version: &version,
+            index: &index,
+            natives: &natives2,
+            account: &account2,
+            ram_mb,
+            jvm_args: &jvm_args,
+            width,
+            height,
+            fullscreen,
+            launcher_version: &launcher2,
+            client_token: client_token.as_deref(),
+            platform: &platform,
+        })
+    })
+    .await
+    .map_err(|e| failure(e.to_string()))
+    .and_then(|r| r.map_err(|e| failure(e.to_string())));
+    let args = match built {
+        Ok(a) => a,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&natives);
+            return Err(e);
+        }
+    };
+    send(ev, PlayEvent::Status { text: "Iniciando o jogo..".into() });
+    let command = launch::Command { program: java, args, cwd: game_dir.clone() };
+    eprintln!("[modpacks] {}", game::loggable(&command.args, account["accessToken"].as_str()).join(" "));
+    let player = account["displayName"].as_str().unwrap_or_default();
+    let started_at = SystemTime::now();
+    let inner = sink(app.clone(), ev.clone());
+    let (data2, id2) = (data.clone(), id.to_string());
+    let on: game::Sink = Arc::new(move |e| {
+        if let game::Event::Exit(x) = &e {
+            if x.started {
+                add_play_time(&data2, &id2, started_at);
+            }
+        }
+        inner(e)
+    });
+    let mut slot = lock(&state.play.game);
+    if cancel.load(SeqCst) {
+        let _ = std::fs::remove_dir_all(&natives);
+        return Ok(false);
+    }
+    let spawned = game::spawn(&game::Spawn { command: &command, stdin: "", natives: Some(&natives), player, started_at, modpack: true }, on);
+    let g = match spawned {
+        Ok(g) => g,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&natives);
+            return Err(failure(e.to_string()));
+        }
+    };
+    *slot = Some(g);
+    drop(slot);
+    let _ = store::update(&data, id, &serde_json::json!({ "lastPlayed": config::profiles::now_iso() }));
+    Ok(true)
+}
+
 /// Os eventos do jogo viram janela, Discord e tela (`watchGame`).
 fn sink(app: AppHandle, ev: Channel<PlayEvent>) -> game::Sink {
     Arc::new(move |e| {
@@ -453,7 +632,11 @@ fn begin(state: &AppState) -> Option<Arc<AtomicBool>> {
 #[tauri::command]
 pub async fn play(app: AppHandle, state: State<'_, AppState>, events: Channel<PlayEvent>) -> Result<bool, UserErr> {
     let Some(cancel) = begin(&state) else { return Ok(false) };
-    let result = run(&app, &state, &events, &cancel).await;
+    let chosen = commands::lock(&state).selected_instance().map(str::to_string);
+    let result = match chosen {
+        Some(id) => run_instance(&app, &state, &events, &cancel, &id).await,
+        None => run(&app, &state, &events, &cancel).await,
+    };
     state.play.busy.store(false, SeqCst);
     match result {
         Ok(true) => Ok(true),
@@ -612,6 +795,20 @@ mod tests {
         assert_eq!(prepare_error_title("Baixando o conteúdo do Oblyvium"), FAILURE);
         assert_eq!(percent(0, 0), 0.0);
         assert_eq!(percent(1, 4), 25.0);
+    }
+
+    #[test]
+    fn instance_launch_inputs_follow_the_5x() {
+        let tmp = tempfile::tempdir().unwrap();
+        let new = store::NewInstance { name: "A", mc_version: "1.20.1", loader: "vanilla", loader_version: None, source: None };
+        let mut i = store::create(tmp.path(), new).unwrap();
+        assert_eq!((i.ram_mb, i.width), (None, None));
+        i.height = Some(600);
+        assert_eq!(instance_sizes(&i, Some(3.0), 1280, 720), (3072, 1280, 600));
+        assert_eq!(instance_sizes(&i, None, 1280, 720).0, 4096, "sem maxRAM global vale 4 GB");
+        assert_eq!(instance_sizes(&i, Some(2.5), 1, 1).0, 2560);
+        i.ram_mb = Some(2048);
+        assert_eq!(instance_sizes(&i, Some(3.0), 1280, 720).0, 2048);
     }
 
     #[test]
