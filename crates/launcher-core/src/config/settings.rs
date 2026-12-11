@@ -96,7 +96,7 @@ impl Config {
         Ok(())
     }
 
-    pub(crate) fn global_max_ram(&self) -> Option<f64> {
+    pub fn global_max_ram(&self) -> Option<f64> {
         self.read("game", "maxRAM").as_f64().filter(|gb| *gb > 0.0)
     }
 

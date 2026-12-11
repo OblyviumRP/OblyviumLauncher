@@ -5,6 +5,7 @@ use crate::commands::{self, AppState, UserErr};
 use crate::play;
 use launcher_core::modrinth::{self, Target, Version};
 use launcher_core::profile_content::{self as pc, describe, ContentError, Kind};
+use launcher_core::instances::store;
 use launcher_core::{download, instance};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -26,6 +27,8 @@ use std::sync::Arc;
 use tauri::ipc::Channel;
 
 const NOT_FOUND: &str = "Servidor não encontrado";
+const MODPACK_NOT_FOUND: &str = "Modpack não encontrado";
+const MODPACK_GONE: &str = "Este modpack foi apagado.";
 const GONE: &str = "Este servidor não está mais na distribuição.";
 const MAX_SCREENSHOTS: usize = 60;
 const LOG_LINES: usize = 400;
@@ -78,14 +81,30 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A pasta do jogo de um servidor e perfil (o `gameDir` da 5.x, só o ramo dos servidores).
+/// O modpack dos jogadores, ou "Modpack não encontrado" (o `inst` da 5.x).
+pub(crate) fn modpack(data: &Path, id: &str) -> Result<store::Instance, UserErr> {
+    store::get(data, id).ok_or_else(|| UserErr::new(MODPACK_NOT_FOUND, MODPACK_GONE))
+}
+
+/// `instTarget`: vanilla não tem loader.
+pub(crate) fn modpack_target(i: &store::Instance) -> Target {
+    Target { game_version: i.mc_version.clone(), loader: (i.loader != "vanilla").then(|| i.loader.clone()) }
+}
+
+/// A pasta do jogo de um servidor e perfil, ou de um modpack (o `gameDir` da 5.x).
 pub(crate) fn game_dir_of(state: &AppState, server_id: &str, profile_id: &str) -> Result<PathBuf, UserErr> {
     let data = play::data_dir(state)?;
+    if store::is_id(server_id) {
+        return store::game_dir(&data, server_id).map_err(|_| UserErr::new(MODPACK_NOT_FOUND, MODPACK_GONE));
+    }
     instance::game_dir(&data, profile_id, server_id).ok_or_else(|| UserErr::new(NOT_FOUND, GONE))
 }
 
-/// Versão do Minecraft e loader do servidor (`getServerTarget`).
+/// Versão do Minecraft e loader do servidor (`getServerTarget`) ou do modpack (`instTarget`).
 pub(crate) fn target_of(state: &AppState, server_id: &str) -> Result<Target, UserErr> {
+    if store::is_id(server_id) {
+        return Ok(modpack_target(&modpack(&play::data_dir(state)?, server_id)?));
+    }
     let d = commands::distro(state).ok_or_else(|| UserErr::new(NOT_FOUND, GONE))?;
     let s = d.server(server_id).ok_or_else(|| UserErr::new(NOT_FOUND, GONE))?;
     Ok(modrinth::server_target(s))
@@ -504,29 +523,52 @@ fn parse_kind(kind: &str) -> Option<Kind> {
     serde_json::from_value(Value::String(kind.to_string())).ok()
 }
 
-/// O `selectedTarget` da 5.x (só o ramo dos servidores até a 5b): servidor e perfil selecionados.
+/// O `selectedTarget` da 5.x: o modpack escolhido, ou o servidor e o perfil selecionados.
 struct Selected {
-    distro: Arc<Distribution>,
-    server_id: String,
+    /// `None` num modpack: sem lista de bloqueio e sem os mods do modpack do servidor.
+    server: Option<(Arc<Distribution>, String)>,
     data: PathBuf,
     dir: PathBuf,
+    target: Target,
+    blocklist: HashSet<String>,
 }
 
 impl Selected {
-    fn server(&self) -> &Server {
-        self.distro.server(&self.server_id).expect("conferido em selected")
+    fn server(&self) -> Option<&Server> {
+        self.server.as_ref().map(|(d, id)| d.server(id).expect("conferido em selected"))
+    }
+
+    /// Os projetos do modpack do servidor (`getPackProjects`); vazio num modpack dos jogadores.
+    async fn pack(&self, m: &modrinth::Modrinth, cf: &curseforge::CurseForge, strict: bool, packs: &describe::PackCache) -> Result<HashSet<String>, ContentError> {
+        match self.server() {
+            Some(s) => describe::modpack_projects(m, cf, s, &self.data.join("common"), &self.dir, strict, packs).await,
+            None => Ok(HashSet::new()),
+        }
     }
 }
 
 fn selected(state: &AppState) -> Result<Selected, UserErr> {
     let gone = || UserErr::new(NOT_FOUND, GONE);
+    let data = play::data_dir(state)?;
+    let chosen = commands::lock(state).selected_instance().map(str::to_string);
+    if let Some(id) = chosen {
+        let i = modpack(&data, &id)?;
+        let dir = store::game_dir(&data, &id).map_err(|_| UserErr::new(MODPACK_NOT_FOUND, MODPACK_GONE))?;
+        return Ok(Selected { server: None, data, dir, target: modpack_target(&i), blocklist: HashSet::new() });
+    }
     let distro = commands::distro(state).ok_or_else(gone)?;
     let server_id = commands::lock(state).selected_server().map(str::to_string).ok_or_else(gone)?;
-    distro.server(&server_id).ok_or_else(gone)?;
+    let server = distro.server(&server_id).ok_or_else(gone)?;
+    let (target, blocklist) = (modrinth::server_target(server), modrinth::blocklist(server));
     let profile = commands::lock(state).profiles(&server_id).selected;
-    let data = play::data_dir(state)?;
     let dir = instance::game_dir(&data, &profile, &server_id).ok_or_else(gone)?;
-    Ok(Selected { distro, server_id, data, dir })
+    Ok(Selected { server: Some((distro, server_id)), data, dir, target, blocklist })
+}
+
+/// Projetos da Modrinth que já viraram modpack aqui (`instCache.some(i => i.source?.projectId === id)`).
+fn installed_modpacks(state: &AppState) -> HashSet<String> {
+    let Ok(data) = play::data_dir(state) else { return HashSet::new() };
+    store::list(&data).into_iter().filter_map(|i| i.source?.get("projectId")?.as_str().map(str::to_string)).collect()
 }
 
 #[tauri::command]
@@ -548,30 +590,24 @@ pub async fn content_search(state: State<'_, AppState>, content: State<'_, Conte
     let (m, cf) = (&state.modrinth, &state.curseforge);
     if o.kind == "modpack" {
         let res = m.search_modpacks(&o.query, &o.categories, &o.sort, o.offset).await.map_err(|e| err(TITLE, e))?;
-        // shortcut: `installed` dos modpacks vem das instâncias, que chegam na Fase 5b; até lá é sempre false.
-        let hits = res.hits.iter().map(|h| modrinth_hit(h, &HashSet::new(), true)).collect();
+        let installed = installed_modpacks(&state);
+        let hits = res.hits.iter().map(|h| modrinth_hit(h, &installed, true)).collect();
         return Ok(SearchView { hits, total: res.total, page_size: modrinth::PAGE_SIZE });
     }
     let kind = parse_kind(&o.kind).ok_or_else(|| UserErr::new(TITLE, format!("tipo desconhecido: {}", o.kind)))?;
     let sel = selected(&state)?;
-    let server = sel.server();
-    let target = modrinth::server_target(server);
-    let blocklist = modrinth::blocklist(server);
-    let common = sel.data.join("common");
-    let (pack, installed) = tokio::join!(
-        describe::modpack_projects(m, cf, server, &common, &sel.dir, false, &content.packs),
-        describe::installed_projects(m, cf, &sel.dir)
-    );
+    let (target, blocklist) = (&sel.target, &sel.blocklist);
+    let (pack, installed) = tokio::join!(sel.pack(m, cf, false, &content.packs), describe::installed_projects(m, cf, &sel.dir));
     // Leniente como o getPackProjects(s, false) da 5.x: sem a lista, a busca segue sem marcar os do modpack.
     let pack = pack.unwrap_or_default();
     let installed = installed.unwrap_or_default();
     let search = modrinth::Search { query: &o.query, kind, categories: &o.categories, sort: &o.sort, offset: o.offset };
     if o.source == "curseforge" {
-        let res = cf.search(&search, &target, &blocklist, &pack).await.map_err(|e| err(TITLE, e))?;
+        let res = cf.search(&search, target, blocklist, &pack).await.map_err(|e| err(TITLE, e))?;
         let hits = res.hits.iter().map(|h| curseforge_hit(h, &installed)).collect();
         return Ok(SearchView { hits, total: res.total, page_size: modrinth::PAGE_SIZE });
     }
-    let res = m.search(&search, &target, &blocklist, &pack).await.map_err(|e| err(TITLE, e))?;
+    let res = m.search(&search, target, blocklist, &pack).await.map_err(|e| err(TITLE, e))?;
     let hits = res.hits.iter().map(|h| modrinth_hit(h, &installed, false)).collect();
     Ok(SearchView { hits, total: res.total, page_size: modrinth::PAGE_SIZE })
 }
@@ -581,14 +617,14 @@ pub async fn content_project(state: State<'_, AppState>, id_or_slug: String) -> 
     const TITLE: &str = "Projeto indisponível";
     let (m, cf) = (&state.modrinth, &state.curseforge);
     let sel = selected(&state)?;
-    let target = modrinth::server_target(sel.server());
+    let target = &sel.target;
     if curseforge::is_id(&id_or_slug) {
         let project = cf.project(&id_or_slug).await.map_err(|e| err(TITLE, e))?;
         let kind = curseforge::kind_of(&project).unwrap_or(Kind::Mod);
         let (installed, body, file) = tokio::join!(
             describe::installed_projects(m, cf, &sel.dir),
             cf.description(&id_or_slug),
-            cf.compatible_file(&id_or_slug, kind, &target)
+            cf.compatible_file(&id_or_slug, kind, target)
         );
         let installed = cf_installed(&project, &installed.unwrap_or_default());
         return Ok(curseforge_page(&project, kind, body.unwrap_or_default(), installed, file.ok().flatten().as_ref()));
@@ -596,11 +632,11 @@ pub async fn content_project(state: State<'_, AppState>, id_or_slug: String) -> 
     let p = m.project(&id_or_slug).await.map_err(|e| err(TITLE, e))?;
     if p.project_type == "modpack" {
         let ver = m.modpack_version(&p.id).await.ok().flatten();
-        // shortcut: `installed` dos modpacks vem das instâncias (Fase 5b); até lá é false.
-        return Ok(modrinth_page(&p, "modpack", false, ver.as_ref()));
+        let installed = installed_modpacks(&state).contains(&p.id);
+        return Ok(modrinth_page(&p, "modpack", installed, ver.as_ref()));
     }
     let kind = contract_kind(&p.project_type);
-    let (installed, ver) = tokio::join!(describe::installed_projects(m, cf, &sel.dir), m.compatible_version(&p.id, modrinth::kind_name(kind), &target));
+    let (installed, ver) = tokio::join!(describe::installed_projects(m, cf, &sel.dir), m.compatible_version(&p.id, modrinth::kind_name(kind), target));
     let installed = installed.unwrap_or_default().contains(&p.id);
     Ok(modrinth_page(&p, modrinth::kind_name(kind), installed, ver.ok().flatten().as_ref()))
 }
@@ -610,17 +646,15 @@ pub async fn content_install(state: State<'_, AppState>, content: State<'_, Cont
     const TITLE: &str = "Não foi possível instalar";
     let (m, cf) = (&state.modrinth, &state.curseforge);
     let sel = selected(&state)?;
-    let server = sel.server();
-    let target = modrinth::server_target(server);
-    let blocklist = modrinth::blocklist(server);
+    let (target, blocklist) = (&sel.target, &sel.blocklist);
     let _turn = content.install.lock().await;
     let _hold = play::hold(&state, "Feche o jogo e tente de novo.")?;
-    let pack = describe::modpack_projects(m, cf, server, &sel.data.join("common"), &sel.dir, true, &content.packs).await.map_err(|e| err(TITLE, e))?;
+    let pack = sel.pack(m, cf, true, &content.packs).await.map_err(|e| err(TITLE, e))?;
     let installed = describe::installed_projects(m, cf, &sel.dir).await.map_err(|e| err(TITLE, e))?;
     let done = if curseforge::is_id(&project_id) {
-        cf.install(m, &project_id, &target, &sel.dir, &installed, &blocklist, &pack).await
+        cf.install(m, &project_id, target, &sel.dir, &installed, blocklist, &pack).await
     } else {
-        m.install(&project_id, &target, &sel.dir, &installed, &blocklist, &pack).await
+        m.install(&project_id, target, &sel.dir, &installed, blocklist, &pack).await
     };
     done.map(|_| ()).map_err(|e| err(TITLE, e))
 }

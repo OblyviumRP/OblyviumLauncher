@@ -93,7 +93,12 @@ fn protected_dirs() -> Vec<PathBuf> {
 
 /// Até a Fase 7 o launcher de teste não grava na pasta de dados da 5.x.
 pub(crate) fn data_dir(state: &AppState) -> Result<PathBuf, UserErr> {
-    let data = PathBuf::from(commands::lock(state).launcher_settings().data_directory);
+    data_dir_of(&commands::lock(state))
+}
+
+/// O `data_dir` com a config já travada.
+pub(crate) fn data_dir_of(c: &launcher_core::config::Config) -> Result<PathBuf, UserErr> {
+    let data = PathBuf::from(c.launcher_settings().data_directory);
     if protected_5x(&data, &protected_dirs()) {
         return Err(UserErr::new(
             FAILURE,
@@ -498,11 +503,20 @@ pub struct MemoryLow {
     need_mb: f64,
 }
 
-/// `memoryWarning` com a memória máxima do perfil. O PowerShell leva até 10 s: fora da thread do app.
+/// `memoryWarning` com a memória máxima do perfil, ou a do modpack (`ramMb ?? maxRAM global * 1024`, global 4 GB
+/// sem valor). O PowerShell leva até 10 s: fora da thread do app.
 #[tauri::command]
 pub async fn memory_warning(state: State<'_, AppState>, server_id: String, profile_id: String) -> Result<Option<MemoryLow>, String> {
-    let key = config_key(&server_id, &profile_id);
-    let max = memory::ram_mb(commands::lock(&state).value()["javaConfig"][&key]["maxRAM"].as_str().unwrap_or_default());
+    let max = if launcher_core::instances::store::is_id(&server_id) {
+        // A 5.x devolve `null` em qualquer erro.
+        let Ok(data) = data_dir(&state) else { return Ok(None) };
+        let Some(i) = launcher_core::instances::store::get(&data, &server_id) else { return Ok(None) };
+        let global = commands::lock(&state).global_max_ram().unwrap_or(4.0);
+        i.ram_mb.map_or((global * 1024.0).round(), |r| r as f64)
+    } else {
+        let key = config_key(&server_id, &profile_id);
+        memory::ram_mb(commands::lock(&state).value()["javaConfig"][&key]["maxRAM"].as_str().unwrap_or_default())
+    };
     let low = tauri::async_runtime::spawn_blocking(move || memory::warning(max)).await.map_err(|e| e.to_string())?;
     Ok(low.map(|l| MemoryLow { free_mb: l.free_mb, need_mb: l.need_mb }))
 }

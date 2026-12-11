@@ -8,6 +8,7 @@ use launcher_core::config::{profiles, ram, Config};
 use launcher_core::distro::view::{self, DistroView};
 use launcher_core::distro::{fetch, sync, Distribution};
 use launcher_core::feeds::{self, changelog, news, notifications};
+use launcher_core::instances::{self, store};
 use launcher_core::status;
 use std::collections::HashSet;
 use std::time::Instant;
@@ -34,6 +35,8 @@ pub struct AppState {
     /// Clientes da Modrinth e do CurseForge, com os caches da sessão (hashes, projetos, categorias).
     pub modrinth: launcher_core::modrinth::Modrinth,
     pub curseforge: launcher_core::curseforge::CurseForge,
+    /// Versões do Minecraft e dos loaders para os modpacks dos jogadores.
+    pub meta: instances::meta::Meta,
 }
 
 /// Tudo que a interface lê de forma síncrona, entregue de uma vez no início.
@@ -77,7 +80,31 @@ fn change_view(
 ) -> Result<DistroView, String> {
     let d = distro(state).ok_or_else(|| fetch::LOAD_ERROR.to_string())?;
     let c = update(state, |c| change(c, d.as_ref()))?;
-    Ok(view::view(&c, &d, ram::total_memory()))
+    Ok(full_view(state, c, &d))
+}
+
+/// A visão dos servidores com os modpacks dos jogadores. O modpack escolhido que sumiu sai da config, como no
+/// `loadInstances` da 5.x. Recebe a trava para soltar antes de gravar.
+pub(crate) fn full_view(state: &AppState, c: MutexGuard<'_, Config>, d: &Distribution) -> DistroView {
+    let mut v = view::view(&c, d, ram::total_memory());
+    let Ok(data) = crate::play::data_dir_of(&c) else { return v };
+    let missing = !instances::view::add(&mut v, &c, &data);
+    drop(c);
+    if missing {
+        if let Err(e) = update(state, |c| {
+            c.set_selected_instance(None);
+            Ok(())
+        }) {
+            eprintln!("[modpacks] {e}");
+        }
+    }
+    v
+}
+
+/// A visão de agora, sem mudar nada.
+pub(crate) fn current_view(state: &AppState) -> Result<DistroView, String> {
+    let d = distro(state).ok_or_else(|| fetch::LOAD_ERROR.to_string())?;
+    Ok(full_view(state, lock(state), &d))
 }
 
 // async: gravar (fsync) e abrir a pasta não podem travar a thread principal.
@@ -163,12 +190,13 @@ pub(crate) async fn refresh_distribution(state: &AppState) -> Result<(Arc<Distri
         sync::sync(c, &d, total, &profiles::now_iso());
         Ok(())
     })?;
-    let v = view::view(&c, &d, total);
+    let v = full_view(state, c, &d);
     Ok((d, v))
 }
 
 #[tauri::command]
-pub async fn load_distribution(state: State<'_, AppState>) -> Result<DistroView, String> {
+pub async fn load_distribution(app: AppHandle, state: State<'_, AppState>) -> Result<DistroView, String> {
+    crate::instances::allow_instances(&app, &state);
     let (_, v) = refresh_distribution(&state).await?;
     // O boot da 5.x põe o "No launcher" no Discord depois de carregar a distribuição.
     crate::play::launcher_presence(&state, false);
@@ -177,18 +205,33 @@ pub async fn load_distribution(state: State<'_, AppState>) -> Result<DistroView,
 
 #[tauri::command(async)]
 pub fn select_server(state: State<'_, AppState>, id: String) -> Result<DistroView, String> {
+    let modpack = store::is_id(&id);
     change_view(&state, |c, d| {
+        if modpack {
+            let data = crate::play::data_dir_of(c).map_err(|e| e.message)?;
+            if store::get(&data, &id).is_none() {
+                return Err("Este modpack foi apagado.".into());
+            }
+            c.set_selected_instance(Some(&id));
+            return Ok(());
+        }
         if d.server(&id).is_none() {
             return Err("Este servidor não está mais na distribuição.".into());
         }
+        c.set_selected_instance(None);
         c.set_selected_server(&id);
         Ok(())
     })
-    .inspect(|_| crate::play::launcher_presence(&state, false))
+    // A 5.x só mexe no Discord ao escolher um servidor.
+    .inspect(|_| if !modpack { crate::play::launcher_presence(&state, false) })
 }
 
 #[tauri::command(async)]
 pub fn select_profile(state: State<'_, AppState>, server_id: String, profile_id: String) -> Result<DistroView, String> {
+    // Um modpack tem um perfil só.
+    if store::is_id(&server_id) {
+        return current_view(&state);
+    }
     change_view(&state, |c, _| c.select_profile(&server_id, &profile_id, &profiles::now_iso()))
 }
 
@@ -237,6 +280,11 @@ pub struct UserErr {
 impl UserErr {
     pub(crate) fn new(title: &str, message: impl Into<String>) -> Self {
         UserErr { title: title.into(), message: message.into(), vars: None }
+    }
+
+    pub(crate) fn with_var(mut self, key: &'static str, value: &str) -> Self {
+        self.vars.get_or_insert_with(Default::default).insert(key, value.to_string());
+        self
     }
 
     pub(crate) fn with_title_var(mut self, title: Option<&str>) -> Self {

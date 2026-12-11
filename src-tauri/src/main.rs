@@ -2,6 +2,7 @@
 
 mod commands;
 mod content;
+mod instances;
 mod msft;
 mod play;
 mod tray;
@@ -56,6 +57,7 @@ fn main() {
                 discord: launcher_core::discord::Discord::start(),
                 modrinth,
                 curseforge,
+                meta: launcher_core::instances::meta::Meta::new().map_err(std::io::Error::other)?,
             });
             app.manage(content::ContentState::default());
 
@@ -119,6 +121,24 @@ fn main() {
             content::pick_additions,
             content::describe_additions,
             content::import_additions,
+            instances::reload_instances,
+            instances::game_versions,
+            instances::supported_versions,
+            instances::loader_versions,
+            instances::create_instance,
+            instances::pick_image,
+            instances::import_mrpack,
+            instances::install_modpack,
+            instances::export_mrpack,
+            instances::update_instance,
+            instances::set_instance_icon,
+            instances::clear_instance_icon,
+            instances::duplicate_instance,
+            instances::remove_instance,
+            instances::worlds,
+            instances::remove_world,
+            instances::list_files,
+            instances::open_instance_path,
             tray::hide_to_tray,
             tray::show_launcher_window,
         ])
