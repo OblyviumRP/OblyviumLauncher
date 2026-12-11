@@ -30,9 +30,10 @@ impl Event {
 
 #[derive(Default)]
 pub struct UpdateState {
-    /// A atualização achada e os bytes baixados ficam até a instalação.
+    /// A atualização achada, até o download.
     found: Mutex<Option<Update>>,
-    bytes: Mutex<Option<Vec<u8>>>,
+    /// Os bytes baixados com a atualização de onde vieram, até a instalação.
+    ready: Mutex<Option<(Update, Vec<u8>)>>,
     downloading: AtomicBool,
 }
 
@@ -40,6 +41,11 @@ impl UpdateState {
     /// `false` se já há um download em curso.
     fn start_download(&self) -> bool {
         !self.downloading.swap(true, SeqCst)
+    }
+
+    /// Buscar no meio do download, ou com a atualização já baixada, trocaria a atualização sob os bytes.
+    fn should_check(&self) -> bool {
+        !self.downloading.load(SeqCst) && lock(&self.ready).is_none()
     }
 
     fn finish_download(&self) {
@@ -88,7 +94,7 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
 /// Procura e emite `checking` e depois `available`, `none` ou `error`. Com a atualização já baixada, não refaz nada.
 async fn check(app: &AppHandle) -> Event {
     let state = app.state::<UpdateState>();
-    if lock(&state.bytes).is_some() {
+    if !state.should_check() {
         return Event::None;
     }
     send(app, Event::Checking);
@@ -164,9 +170,10 @@ pub async fn download_update(app: AppHandle, state: tauri::State<'_, UpdateState
     state.finish_download();
     match result {
         Ok(bytes) => {
-            *lock(&state.bytes) = Some(bytes);
             core::log(&app.state::<AppState>().launcher_dir, "INFO", &format!("Atualização {} baixada", update.version));
-            send(&app, Event::Ready { version: update.version });
+            let version = update.version.clone();
+            *lock(&state.ready) = Some((update, bytes));
+            send(&app, Event::Ready { version });
         }
         Err(e) => {
             let event = fail(&app, e);
@@ -181,9 +188,8 @@ pub fn install_update(app: AppHandle, state: tauri::State<'_, UpdateState>) -> R
     let app_state = app.state::<AppState>();
     let (busy, game) = crate::play::busy_and_game(&app_state);
     can_install(busy, game)?;
-    let Some(update) = lock(&state.found).clone() else { return Ok(()) };
-    let bytes = lock(&state.bytes);
-    let Some(bytes) = bytes.as_ref() else { return Ok(()) };
+    let ready = lock(&state.ready);
+    let Some((update, bytes)) = ready.as_ref() else { return Ok(()) };
     let dir = &app_state.launcher_dir;
     core::log(dir, "INFO", "Jogador clicou em atualizar; fechando para instalar");
     let at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
@@ -220,6 +226,16 @@ mod tests {
             assert_eq!(e["message"], "Feche o jogo antes de instalar a atualização.");
         }
         assert!(can_install(false, false).is_ok());
+    }
+
+    #[test]
+    fn check_is_skipped_while_downloading_or_ready() {
+        let s = UpdateState::default();
+        assert!(s.should_check());
+        assert!(s.start_download());
+        assert!(!s.should_check());
+        s.finish_download();
+        assert!(s.should_check());
     }
 
     #[test]
