@@ -41,8 +41,9 @@ permissions:
 
 concurrency:
   group: tauri-${{ github.ref }}
-  # Never cancel a run that may be publishing; a half-sent platform is only
-  # completed by running it again.
+  # Never cancel a run that may be publishing. A rerun of a partly sent version
+  # stops at upload (site files are immutable and builds are not reproducible):
+  # use the next beta number.
   cancel-in-progress: false
 
 jobs:
@@ -143,10 +144,10 @@ jobs:
           java-version: '25'
       - name: Build agent
         working-directory: vac/agent
-        run: ./gradlew build
+        run: bash ./gradlew build
       - name: Build mod
         working-directory: vac/mod
-        run: ./gradlew build
+        run: bash ./gradlew build
       - name: Generate native sources and key
         shell: bash
         env:
@@ -232,6 +233,15 @@ jobs:
         run: |
           npm ci
           npm --prefix ui ci
+      - name: Check the VAC files
+        shell: bash
+        run: |
+          for f in vac.bin release_key.h; do
+            if [ ! -f "crates/launcher-core/vac-native/$f" ]; then
+              echo "::error::crates/launcher-core/vac-native/$f is missing: a build without the VAC cannot join the server."
+              exit 1
+            fi
+          done
       - name: Build installer
         shell: bash
         env:

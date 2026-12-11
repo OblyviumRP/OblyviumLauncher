@@ -80,7 +80,8 @@ async function sendRenamed({ baseUrl, key, files, log }){
         for(const [src, name] of files){
             fs.copyFileSync(src, path.join(tmp, name))
             const result = await sendFile({ baseUrl, key, distDir: tmp, name, log })
-            if(result === 'exists') log(`  ${name} is already on the website, skipped`)
+            // Tauri builds are not reproducible: a file left over from an earlier run would not match the new .sig.
+            if(result === 'exists') throw new Error(`${name} is already on the website: this version was partly published before; publish the next beta number instead.`)
         }
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true })

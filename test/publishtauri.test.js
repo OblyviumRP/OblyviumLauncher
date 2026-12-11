@@ -135,12 +135,24 @@ test('feed refuses missing platforms', () => {
 
 test('upload sends site names, installer before sig, and writes the entry', async () => {
     bundleTree()
-    site = await fakeSite({ existing: [`Oblyvium-Launcher-Beta_${V}_x64-setup.exe.sig`] })
+    site = await fakeSite()
     const entryOut = path.join(tmp, 'out', 'windows.json')
     await upload({ baseUrl: site.baseUrl, key: KEY, bundleDir: tmp, version: V, platform: 'windows', entryOut, log: quiet })
     assert.deepStrictEqual(site.requests.map(r => r.name), [`Oblyvium-Launcher-Beta_${V}_x64-setup.exe`, `Oblyvium-Launcher-Beta_${V}_x64-setup.exe.sig`])
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(entryOut, 'utf8')), feedEntry('windows', `Oblyvium-Launcher-Beta_${V}_x64-setup.exe`, 'c2ln'))
 })
+
+for(const [label, existing] of [['installer', `Oblyvium-Launcher-Beta_${V}_x64-setup.exe`], ['sig', `Oblyvium-Launcher-Beta_${V}_x64-setup.exe.sig`]]){
+    test(`upload refuses a version whose ${label} is already on the website`, async () => {
+        bundleTree()
+        site = await fakeSite({ existing: [existing] })
+        const entryOut = path.join(tmp, 'out', 'windows.json')
+        await assert.rejects(
+            upload({ baseUrl: site.baseUrl, key: KEY, bundleDir: tmp, version: V, platform: 'windows', entryOut, log: quiet }),
+            { message: `${existing} is already on the website: this version was partly published before; publish the next beta number instead.` })
+        assert.ok(!fs.existsSync(entryOut))
+    })
+}
 
 test('upload on macOS sends the dmg and the renamed archive', async () => {
     bundleTree()
