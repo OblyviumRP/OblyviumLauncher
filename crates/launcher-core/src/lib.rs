@@ -18,6 +18,7 @@ pub mod prepare;
 pub mod profile_content;
 pub mod skins;
 pub mod status;
+pub mod update;
 pub mod vac;
 
 #[cfg(test)]

@@ -218,19 +218,25 @@ pub struct Failure {
 
 const LAUNCHER_LOG: &str = "launcher.log";
 
-fn iso(ms: i64) -> String {
+pub(crate) fn iso(ms: i64) -> String {
     iso_utc(ms.max(0) as u64)
 }
 
+/// Anexa ao arquivo; acima de 1 MiB o antigo vira `<arquivo>.1` (o log do launcher e o da atualização).
+pub(crate) fn append_rotating(file: &Path, text: &str) {
+    if fs::metadata(file).is_ok_and(|m| m.len() > LAUNCHER_LOG_MAX) {
+        let mut old = file.as_os_str().to_owned();
+        old.push(".1");
+        let _ = fs::rename(file, old);
+    }
+    if let Ok(mut out) = fs::OpenOptions::new().create(true).append(true).open(file) {
+        let _ = out.write_all(text.as_bytes());
+    }
+}
+
 pub fn log_failure(launcher_dir: &Path, f: &Failure) {
-    let file = launcher_dir.join(LAUNCHER_LOG);
-    if fs::metadata(&file).is_ok_and(|m| m.len() > LAUNCHER_LOG_MAX) {
-        let _ = fs::rename(&file, launcher_dir.join("launcher.log.1"));
-    }
     let line = format!("[{}] {} ({}): {}: {}\n{}\n\n", iso(f.at_ms), f.context, f.server_id, f.title, f.message, f.detail);
-    if let Ok(mut out) = fs::OpenOptions::new().create(true).append(true).open(&file) {
-        let _ = out.write_all(line.as_bytes());
-    }
+    append_rotating(&launcher_dir.join(LAUNCHER_LOG), &line);
 }
 
 pub fn launch_failure_report(launcher_dir: &Path, f: &Failure, redactor: &Redactor, gpus: Vec<Gpu>) -> Report {
@@ -238,6 +244,22 @@ pub fn launch_failure_report(launcher_dir: &Path, f: &Failure, redactor: &Redact
     let mut files = vec![ReportFile { name: "falha.txt".into(), content: redactor.redact(&text) }];
     if let Some(log) = read_if_newer(&launcher_dir.join(LAUNCHER_LOG), None) {
         files.push(ReportFile { name: LAUNCHER_LOG.into(), content: tail_lines(&redactor.redact(&log)) });
+    }
+    Report { files, system: system("desconhecido".into(), 0, vec![], gpus) }
+}
+
+pub fn update_failure_report(launcher_dir: &Path, f: &crate::update::UpdateFailure, redactor: &Redactor, gpus: Vec<Gpu>, now_ms: i64) -> Report {
+    let reason = if f.current == f.to {
+        format!("A versão {} foi instalada, mas o launcher só abriu de novo {} min depois do clique.", f.to, ((now_ms - f.at_ms) as f64 / 60_000.0).round())
+    } else {
+        format!("O launcher continua na {}; a {} não foi instalada.", f.current, f.to)
+    };
+    let text = format!("Description: Falha na atualização do launcher\nDe {} para {}, clique em {}. {reason}\n", f.from, f.to, iso(f.at_ms));
+    let mut files = vec![ReportFile { name: "atualizacao.txt".into(), content: text }];
+    for name in [format!("{}.1", crate::update::UPDATE_LOG_FILE), crate::update::UPDATE_LOG_FILE.to_string()] {
+        if let Some(log) = read_if_newer(&launcher_dir.join(&name), None) {
+            files.push(ReportFile { name, content: tail_lines(&redactor.redact(&log)) });
+        }
     }
     Report { files, system: system("desconhecido".into(), 0, vec![], gpus) }
 }
