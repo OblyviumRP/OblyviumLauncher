@@ -334,3 +334,19 @@ Revisão independente: nenhum crítico ou importante. Para a 6b/6c (contratos qu
 Ficaram (menores): baixar sem limite de tempo (um servidor que para de mandar dados trava o Jogar até reiniciar); instalar trava a janela no macOS e Linux; uma busca em andamento pode trocar "pronta" por "disponível" na tela; se o Windows não conseguir abrir o instalador, o launcher fica escondido sem ícone na bandeja; instalar ao ficar pronto encerra um download do Descobrir em andamento (como na 5.x); o "Verificar" aparece ativo no build de debug; marca que o launcher não consegue apagar faz o relatório voltar a cada abertura; a troca do identificador zerou uma vez o estado salvo da tela (só nas máquinas de teste).
 
 Próximo: 6b (site aceita o feed do Tauri, `.sig`, `.app.tar.gz` e o feed de beta).
+
+## Fase 6b
+
+Plano: `docs/superpowers/plans/2026-12-11-tauri-fase6b.md` (878b150). Repositório `oblyvium-website`, branch `feat/launcher-tauri-feed` (worktree `oblyvium-website-tauri`, a partir da `origin/master` b7612067). Commits: 89716866 (versões `x.y.z-beta.N` no ticket, nas chaves de release e na política; beta nunca vira versão mínima), 0bfdd542 (`latest-tauri.json` e `latest-tauri-beta.json` em `updates/`, conferidos contra os instaladores e os `.sig`; nginx sem cache nos dois), 7b89f2b6 (seção "Versão de teste" na página `/launcher`, cartões e envio no painel), 215695b0 (correções da revisão final).
+
+Testes: suíte inteira do site com 9304 passando, `tsc` limpo, `pnpm build` passando. Não rodou: `nginx -t` (Docker parado) e a tela no navegador (o site precisa do banco).
+
+Antes desta fase o site recusava o beta na entrada do jogo (`Versão do launcher inválida`) e no registro da chave do VAC.
+
+Revisão final: um crítico e dois importantes, corrigidos em 215695b0. Uma versão de número estável no feed de beta subiria a versão mínima do Windows (agora só o feed estável mexe nela); reenviar a chave de uma versão já publicada num feed do Tauri trocava a chave de quem já tem o beta (agora recusa); a mensagem de chave faltando mandava a staff usar o script da 5.x.
+
+Contratos para a 6c (o que a CI precisa fazer): registrar a chave da versão antes de tudo; trocar os espaços dos nomes por hífen e pôr a versão no nome do `.app.tar.gz` do macOS (os arquivos são imutáveis); enviar instaladores e `.sig` antes do feed; `version` sem `v` na frente; build do beta com versão `-beta.N`; nunca publicar `latest-tauri.json` antes da troca da Fase 8 (ele sobe a versão mínima do Windows em 10 minutos); publicar um `.dmg` para o botão do beta no Mac; conferir o `Content-Length` com `curl -I`; decidir o `requireSignedVersion`. Para decidir: se a 6.0 estável vai ter a mesma identidade do beta (senão quem está no beta vê "6.0.0 disponível" para sempre).
+
+Ficaram (menores): `-beta.01` e `-beta.1` contam como a mesma versão; o `.sig` é lido inteiro na memória; faltam testes de URL com truques codificados; a cópia estável → beta não espera um envio de beta simultâneo; o painel manda dois feeds na ordem da seleção (estável antes do beta falha); o botão do beta no Mac oferece o `.app.tar.gz`; o beta some num sistema sem instalador da 5.x; o texto de assinatura diferente deveria dizer para apagar o `.sig` antes; o "Como publicar" do painel só fala da 5.x; testadores do Android beta passam a levar 403 em vez de 400 no ticket.
+
+Próximo: PR do site, deploy (com o Erick) e 6c (CI com `tauri build`, VAC e publicação).
