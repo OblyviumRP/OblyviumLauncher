@@ -8,6 +8,7 @@ pub mod distro;
 pub mod download;
 pub mod feeds;
 pub mod instance;
+pub mod instances;
 pub mod java;
 pub mod launch;
 pub mod modrinth;
