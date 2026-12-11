@@ -52,6 +52,10 @@ function Form({ onDone }: { onDone: () => void }) {
   const [mc, setMc] = useState('')
   const [lv, setLv] = useState('')
   const [saving, setSaving] = useState(false)
+  // O importar baixa o modpack inteiro antes de abrir: o botão mostra o andamento da tarefa.
+  const [importing, setImporting] = useState(false)
+  const [importTask, setImportTask] = useState<string | null>(null)
+  const task = useLauncher((s) => (importTask ? s.tasks.find((x) => x.id === importTask) : undefined))
 
   const all = useAsync(() => backend().gameVersions(), [])
   const supported = useAsync(() => backend().supportedVersions(loader), [loader])
@@ -71,7 +75,7 @@ function Form({ onDone }: { onDone: () => void }) {
   }, [loaderVersions.data, lv])
 
   const nameError = name.trim().length > 40 ? t('Use até 40 caracteres.') : null
-  const ready = name.trim() && !nameError && mc && (loader === 'vanilla' || lv) && !saving
+  const ready = name.trim() && !nameError && mc && (loader === 'vanilla' || lv) && !saving && !importing
 
   const pick = async () => {
     try {
@@ -104,8 +108,14 @@ function Form({ onDone }: { onDone: () => void }) {
   }
 
   const doImport = async () => {
-    const id = await importMrpack()
-    if (id) open(id)
+    setImporting(true)
+    try {
+      const id = await importMrpack(undefined, setImportTask)
+      if (id) open(id)
+    } finally {
+      setImporting(false)
+      setImportTask(null)
+    }
   }
 
   return (
@@ -162,11 +172,12 @@ function Form({ onDone }: { onDone: () => void }) {
       {!!(all.error || supported.error) && <p className="text-xs text-danger-fg">{t('Não foi possível carregar as versões. Verifique a conexão.')}</p>}
       <p className="rounded-md border border-border bg-surface-2 px-3 py-2 text-xs text-muted-foreground">{t('Modpacks criados por você entram em qualquer servidor, menos no Oblyvium. Para o Oblyvium, use os modpacks oficiais.')}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="secondary" onClick={doImport} disabled={saving}>
-          <FileUp /> {t('Importar .mrpack')}
+        <Button type="button" variant="secondary" onClick={doImport} disabled={saving || importing}>
+          {importing ? <Loader2 className="animate-spin" /> : <FileUp />}{' '}
+          {importing ? (task ? `${task.detail}${task.progress != null ? ` · ${Math.round(task.progress)}%` : ''}` : t('Preparando…')) : t('Importar .mrpack')}
         </Button>
         <div className="flex-1" />
-        <Button type="button" variant="secondary" onClick={onDone} disabled={saving}>
+        <Button type="button" variant="secondary" onClick={onDone} disabled={saving || importing}>
           {t('Cancelar')}
         </Button>
         <Button type="submit" disabled={!ready}>

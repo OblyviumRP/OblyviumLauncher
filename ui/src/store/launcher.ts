@@ -75,7 +75,8 @@ type State = {
   refreshAccounts: () => void
   refreshInstances: () => Promise<void>
   installModpack: (projectId: string, title: string) => Promise<string | null>
-  importMrpack: (file?: string) => Promise<string | null>
+  /** `onTask` recebe o id da tarefa quando ela aparece, para quem quer mostrar o andamento. */
+  importMrpack: (file?: string, onTask?: (taskId: string) => void) => Promise<string | null>
   reportLog: (serverId: string, profileId: string) => Promise<void>
   importAdditions: (file?: string) => Promise<string | null>
   selectServer: (id: string) => void
@@ -294,13 +295,17 @@ export const useLauncher = create<State>()(
           get().showError(err, 'Relatório não enviado')
         }
       },
-      importMrpack: async (file) => {
+      importMrpack: async (file, onTask) => {
         // Arquivo solto na janela: a tarefa aparece na hora. Pelo seletor, só depois de escolher (cancelar não cria nada).
         let taskId: string | null = file ? get().addTask({ title: t('Importando modpack'), detail: t('Preparando'), progress: null, kind: 'content' }) : null
+        if (taskId) onTask?.(taskId)
         try {
           const id = await backend().importMrpack({
             onStatus: (text) => {
-              if (taskId == null) taskId = get().addTask({ title: t('Importando modpack'), detail: text, progress: null, kind: 'content' })
+              if (taskId == null) {
+                taskId = get().addTask({ title: t('Importando modpack'), detail: text, progress: null, kind: 'content' })
+                onTask?.(taskId)
+              }
               else get().patchTask(taskId, { detail: text })
             },
             onProgress: (percent) => taskId && get().patchTask(taskId, { progress: percent }),
