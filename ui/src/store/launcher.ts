@@ -295,7 +295,8 @@ export const useLauncher = create<State>()(
         }
       },
       importMrpack: async (file) => {
-        let taskId: string | null = null
+        // Arquivo solto na janela: a tarefa aparece na hora. Pelo seletor, só depois de escolher (cancelar não cria nada).
+        let taskId: string | null = file ? get().addTask({ title: t('Importando modpack'), detail: t('Preparando'), progress: null, kind: 'content' }) : null
         try {
           const id = await backend().importMrpack({
             onStatus: (text) => {

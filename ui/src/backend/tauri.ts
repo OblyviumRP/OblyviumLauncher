@@ -451,19 +451,23 @@ export async function createTauriBackend(): Promise<Backend> {
       const r = await invoke<{ path: string } | null>('pick_image', { title: t('Escolha uma imagem para o modpack') }).catch(rethrow('Imagem grande demais'))
       return r && { path: r.path, url: convertFileSrc(r.path) }
     },
+    // Importar e instalar ficam fora da fila (podem levar minutos e travariam os cliques na tela); a lista vem de novo
+    // pela fila no fim, para não passar por cima de uma mudança feita no meio.
     async importMrpack(h, file) {
       const events = taskChannel(h, (s) => t(s))
-      const r = await enqueue(() => invoke<[string, DistroView] | null>('import_mrpack', { file: file ?? null, title: t('Escolha um modpack (.mrpack)'), events })).catch(
+      const r = await invoke<[string, DistroView] | null>('import_mrpack', { file: file ?? null, title: t('Escolha um modpack (.mrpack)'), events }).catch(
         rethrow('Não foi possível importar o modpack'),
       )
       if (!r) return null
-      show(r[1])
+      await change('reload_instances', {}, 'Não foi possível carregar os modpacks')
       return r[0]
     },
-    installModpack(projectId, h) {
+    async installModpack(projectId, h) {
       // "Baixando <nome do modpack>" já vem pronto; os outros textos são traduzidos, como na 5.x.
       const events = taskChannel(h, (s) => (s.startsWith('Baixando ') && !s.startsWith('Baixando os') ? s : t(s)))
-      return create('install_modpack', { projectId, events }, 'Não foi possível instalar o modpack')
+      const [id] = await invoke<[string, DistroView]>('install_modpack', { projectId, events }).catch(rethrow('Não foi possível instalar o modpack'))
+      await change('reload_instances', {}, 'Não foi possível carregar os modpacks')
+      return id
     },
     exportMrpack: (id, versionId) =>
       invoke<string | null>('export_mrpack', { id, versionId, title: t('Exportar modpack') }).catch(rethrow('Não foi possível exportar o modpack')),
