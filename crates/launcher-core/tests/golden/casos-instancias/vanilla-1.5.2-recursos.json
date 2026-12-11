@@ -1,0 +1,10 @@
+{
+ "instancia": { "mcVersion": "1.5.2", "loader": "vanilla", "loaderVersion": null, "ramMb": 1024, "jvmArgs": "", "width": 1024, "height": 768, "fullscreen": false },
+ "conta": { "type": "offline", "displayName": "Pirata", "username": "Pirata", "uuid": "00000000-0000-0000-0000-000000000001", "accessToken": "anything_here" },
+ "launcherVersion": "6.0.0",
+ "clientToken": "cliente-5",
+ "indice": { "map_to_resources": true, "objects": {
+  "sound/step/grass1.ogg": { "hash": "1100000000000000000000000000000000000007", "size": 9 },
+  "music/calm1.ogg": { "hash": "2200000000000000000000000000000000000008", "size": 10 }
+ } }
+}
