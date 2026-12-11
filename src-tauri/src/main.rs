@@ -65,7 +65,7 @@ fn main() {
             });
             app.manage(content::ContentState::default());
             app.manage(update::UpdateState::default());
-            update::start(app.handle());
+            update::log_opened(app.handle());
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title(app.package_info().name.clone())

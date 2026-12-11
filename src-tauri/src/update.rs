@@ -9,7 +9,6 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
-const RECHECK: Duration = Duration::from_secs(30 * 60);
 
 /// O que a tela recebe no evento `update`.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -117,21 +116,11 @@ pub fn spawn_check(app: &AppHandle) {
     });
 }
 
-/// Primeira busca ao abrir e uma a cada 30 minutos.
-pub fn start(app: &AppHandle) {
+/// A busca começa pela tela (`check_update`), depois que ela registrou o ouvinte do evento.
+pub fn log_opened(app: &AppHandle) {
     let dir = &app.state::<AppState>().launcher_dir;
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
     core::log(dir, "INFO", &format!("Launcher {} aberto em {exe}", app.package_info().version));
-    if disabled() {
-        return;
-    }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            check(&app).await;
-            tokio::time::sleep(RECHECK).await;
-        }
-    });
 }
 
 #[tauri::command]
