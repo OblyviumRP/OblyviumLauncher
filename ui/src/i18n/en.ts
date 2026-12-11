@@ -15,7 +15,7 @@ export const en: Record<string, string> = {
   "A versão {v} está pronta para instalar.": "Version {v} is ready to install.",
   "Abaixo do recomendado: o jogo pode travar em áreas cheias.": "Below the recommended amount: the game may stutter in busy areas.",
   "Abrindo o jogo…": "Opening the game…",
-  "Abrir o jogo ainda não está nesta versão de teste.": "This test version cannot open the game yet.",
+  "Escolha uma skin (.png 64×64)": "Choose a skin (.png 64×64)",
   "Abrir": "Open",
   "Abrir configurações do jogo": "Open game settings",
   "Abrir crash report": "Open crash report",

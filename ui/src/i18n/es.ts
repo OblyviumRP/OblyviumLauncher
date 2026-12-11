@@ -15,7 +15,7 @@ export const es: Record<string, string> = {
   "A versão {v} está pronta para instalar.": "La versión {v} está lista para instalar.",
   "Abaixo do recomendado: o jogo pode travar em áreas cheias.": "Por debajo de lo recomendado: el juego puede trabarse en zonas concurridas.",
   "Abrindo o jogo…": "Abriendo el juego…",
-  "Abrir o jogo ainda não está nesta versão de teste.": "Esta versión de prueba todavía no abre el juego.",
+  "Escolha uma skin (.png 64×64)": "Elige una skin (.png 64×64)",
   "Abrir": "Abrir",
   "Abrir configurações do jogo": "Abrir ajustes del juego",
   "Abrir crash report": "Abrir informe de error",
