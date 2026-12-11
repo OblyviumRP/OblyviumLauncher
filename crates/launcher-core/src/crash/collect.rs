@@ -38,6 +38,42 @@ fn read_if_newer(file: &Path, since: Option<i64>) -> Option<String> {
     fs::read(file).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
+const LOG_WHOLE_MAX: u64 = 20 * 1024 * 1024;
+const LOG_HEAD: u64 = 4 * 1024 * 1024;
+const LOG_TAIL: u64 = 16 * 1024 * 1024;
+const LOG_CUT_LINE: &str = "[... meio cortado ...]\n";
+
+/// Como `read_if_newer`, mas um log enorme vem só com o começo (lista de mods) e o fim (a queda).
+fn read_log(path: &Path, since: Option<i64>) -> Option<String> {
+    if let Some(s) = since {
+        if mtime_ms(path)? < s - SLACK_MS {
+            return None;
+        }
+    }
+    read_log_limited(path, LOG_WHOLE_MAX, LOG_HEAD, LOG_TAIL)
+}
+
+fn read_log_limited(path: &Path, whole_max: u64, head: u64, tail: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    if len <= whole_max {
+        let mut b = Vec::new();
+        f.read_to_end(&mut b).ok()?;
+        return Some(lossy(&b));
+    }
+    let mut start = Vec::new();
+    Read::take(&mut f, head).read_to_end(&mut start).ok()?;
+    // Corta nas bordas de linha: o começo até o último `\n`, o fim a partir do primeiro.
+    start.truncate(start.iter().rposition(|&b| b == b'\n').map_or(start.len(), |i| i + 1));
+    f.seek(SeekFrom::Start(len - tail)).ok()?;
+    let mut end = Vec::new();
+    Read::take(f, tail).read_to_end(&mut end).ok()?;
+    let from = end.iter().position(|&b| b == b'\n').map_or(end.len(), |i| i + 1);
+    Some(format!("{}{LOG_CUT_LINE}{}", lossy(&start), lossy(&end[from..])))
+}
+
 /// Sem `since` não acha nada (a 5.x comparava com `NaN`).
 fn newest_matching(dir: &Path, pattern: fn(&str) -> bool, since: Option<i64>) -> Option<PathBuf> {
     let since = since?;
@@ -94,7 +130,7 @@ pub fn collect(c: &Collect) -> Report {
     if let Some((f, text)) = newest_matching(&c.game_dir.join("travamentos"), is_hang, since).and_then(|f| read_if_newer(&f, since).map(|t| (f, t))) {
         files.push(ReportFile { name: file_name(&f), content: head(&c.redactor.redact(&text)) });
     }
-    let log = read_if_newer(&c.game_dir.join("logs").join("latest.log"), since);
+    let log = read_log(&c.game_dir.join("logs").join("latest.log"), since);
     if let Some(log) = &log {
         files.push(ReportFile { name: "latest.log".into(), content: tail_lines(&c.redactor.redact(log)) });
     }
@@ -125,7 +161,7 @@ pub fn system(java: String, max_ram_mb: u64, mods: Vec<String>, gpus: Vec<Gpu>) 
 }
 
 pub fn session_drops(game_dir: &Path, started_at_ms: i64) -> Vec<String> {
-    read_if_newer(&game_dir.join("logs").join("latest.log"), Some(started_at_ms)).map(|l| drops_from_log(&l)).unwrap_or_default()
+    read_log(&game_dir.join("logs").join("latest.log"), Some(started_at_ms)).map(|l| drops_from_log(&l)).unwrap_or_default()
 }
 
 pub struct Pending {
@@ -267,6 +303,29 @@ mod tests {
         });
         assert_eq!(r.files.len(), 1);
         assert_eq!(r.files[0].name, "hs_err_pid9.log");
+    }
+
+    #[test]
+    fn read_log_keeps_head_and_tail() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("latest.log");
+        let mut text = String::from("Loading 1 mods:\n\t- a 1\n");
+        for i in 0..200 {
+            text.push_str(&format!("[10:00:00] [main/INFO]: filler line number {i}\n"));
+        }
+        text.push_str("ULTIMA linha distinta\n");
+        fs::write(&p, &text).unwrap();
+        let out = read_log_limited(&p, 256, 64, 128).unwrap();
+        assert!(out.starts_with("Loading 1 mods:\n\t- a 1\n"));
+        assert!(out.contains("[... meio cortado ...]\n"));
+        assert!(out.ends_with("ULTIMA linha distinta\n"));
+        assert!(out.len() < 64 + 128 + 40);
+        for l in out.lines() {
+            assert!(l.starts_with("Loading") || l.starts_with('\t') || l.starts_with("[10:00:00] [main/INFO]: filler line number ") || l.starts_with("[...") || l == "ULTIMA linha distinta", "linha cortada: {l:?}");
+        }
+        let small = d.path().join("small.log");
+        fs::write(&small, "um\ndois\n").unwrap();
+        assert_eq!(read_log_limited(&small, 256, 64, 128).unwrap(), "um\ndois\n");
     }
 
     #[test]

@@ -6,7 +6,7 @@ use launcher_core::crash::collect::{self, Collect, Failure};
 use launcher_core::crash::net::{self, Checks, Sent};
 use launcher_core::crash::text::{drop_file, ram_mb, Redactor};
 use launcher_core::crash::{windows, Report, ReportFile, System};
-use launcher_core::download::hash::{hex_of, Algo};
+use launcher_core::download::hash::{hash_file, Algo};
 use launcher_core::{download, status};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -265,8 +265,7 @@ pub async fn prepare_log_report(state: State<'_, AppState>, server_id: String, p
     let dir = content::game_dir_of(&state, &server_id, &profile_id)?;
     let log = dir.join("logs").join("latest.log");
     let no_log = || UserErr::new("Sem log para enviar", "Abra o jogo uma vez com este modpack para gerar o log.");
-    let (mtime, bytes) = (mtime_ms(&log).ok_or_else(no_log)?, std::fs::read(&log).map_err(|_| no_log())?);
-    let hash = hex_of(Algo::Sha1, &bytes);
+    let (mtime, hash) = (mtime_ms(&log).ok_or_else(no_log)?, hash_file(&log, Algo::Sha1).map_err(|_| no_log())?);
     check_log_report(&ReportState::read(&state.launcher_dir.join(ReportState::FILE)), &hash, now_ms())?;
     let (redactor, max_ram) = {
         let c = commands::lock(&state);
@@ -301,6 +300,15 @@ mod tests {
         for want in ["MC", "MS", "RT", "anything_here"] {
             assert!(s.iter().any(|x| x == want), "falta {want}: {s:?}");
         }
+    }
+
+    #[test]
+    fn log_report_hash_is_sha1_of_the_whole_file() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("latest.log");
+        let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&p, &bytes).unwrap();
+        assert_eq!(hash_file(&p, Algo::Sha1).unwrap(), launcher_core::download::hash::hex_of(Algo::Sha1, &bytes));
     }
 
     #[test]
