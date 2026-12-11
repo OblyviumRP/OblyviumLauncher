@@ -302,3 +302,19 @@ Revisão independente: nenhum crítico. Corrigido em 7db2009: com o importar for
 Ficaram (menores): o `full_view` pode limpar uma escolha feita no mesmo instante; importar que dá certo mas falha ao recarregar a lista mostra erro; duas instalações da mesma versão usam o mesmo arquivo temporário (como na 5.x); sem teto total no `.mrpack`; o ícone da Modrinth é lido inteiro antes do limite de 5 MB; "Preparando…" e "Preparando" para o mesmo estado; não dá para cancelar um importar (como na 5.x); launcher fechado no meio de um importar deixa a pasta escondida.
 
 Para depois: skins e relatórios de falha (5c).
+
+## Fase 5c
+
+Plano: `docs/superpowers/plans/2026-12-11-tauri-fase5c.md` (947e5ae). Commits: 8bbaf1b (skins no core: perfil da Mojang, enviar, voltar ao padrão, capa, biblioteca), edb3cd1 (texto dos relatórios: esconder segredos, cortar, juntar repetidas, mods, Java, RAM, quedas), 0a7afb6 (juntar os arquivos, placa de vídeo e eventos do Windows pelo PowerShell, `hs_err` pendente, `launcher.log`), 5cc9ba9 (teste de rede e envio), c3a4710 (comandos das skins), 1c83b92 (comandos dos relatórios e última saída do jogo), 0015523 (interface no Rust), 4cee2f7 (correção da revisão).
+
+Testes: 473 no core (5 ignorados), 27 na casca, 5 na interface. Clippy limpo com `-D warnings`. Nenhum teste fala com a Mojang ou com o site: servidores de teste próprios.
+
+Teste no app (Erick, 2026-12-11): passou tudo. Skins e capas da conta Microsoft, enviar e voltar ao padrão, arquivo errado avisa, biblioteca (do arquivo, da skin atual, renomear, aplicar como slim, apagar, continua depois de reiniciar), conta offline avisa, relatório de log (sem token, com a placa de vídeo), relatório de queda depois de fechar o jogo pelo Gerenciador de Tarefas, relatório de falha ao abrir.
+
+Diferenças da 5.x: o estado dos relatórios de log (espera de 10 minutos e logs já enviados) fica em `relatorios.json` na pasta do launcher, não no `localStorage`; os relatórios escondem o token de todas as contas salvas (a 5.x escondia só o da conta escolhida); a placa de vídeo vem do Windows (`Win32_VideoController`); o relatório de falha da atualização fica para a fase do atualizador; o SRV do teste de rede não cai para 1.1.1.1/8.8.8.8 (usa o DNS do sistema, com 2 s de limite); um `latest.log` acima de 20 MiB entra só com os primeiros 4 MiB e os últimos 16 MiB, separados por `[... meio cortado ...]` (a 5.x deixava o log de fora quando o Node não conseguia ler).
+
+Revisão independente: nenhum crítico. Corrigido em 4cee2f7: um `latest.log` enorme ocupava umas 5 vezes o tamanho na memória e podia fechar o launcher logo depois de uma queda.
+
+Ficaram (menores): o `queda.txt` sai das linhas do log sem passar pelo esconder (como na 5.x; são só os motivos de desconexão); caminhos curtos do Windows (`JOAOSI~1`) não são escondidos (como na 5.x); dois comandos da biblioteca de skins ao mesmo tempo podem perder uma entrada (como na 5.x; a tela chama um por vez); `falha.txt` guarda a mensagem sem trocar as `{variáveis}` (nenhum erro do abrir tem variável hoje); os títulos de reserva de renomear e apagar skin diferem da 5.x; erros de rede no `conexao.txt` vêm com o texto do reqwest em vez dos códigos do Node.
+
+Com isso a Fase 5 fica completa: só o atualizador do launcher continua de mentira na interface.
