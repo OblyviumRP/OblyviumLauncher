@@ -41,6 +41,8 @@ pub struct DistroView {
     pub pack_mods: BTreeMap<String, Vec<PackMod>>,
     pub profile_settings: BTreeMap<String, ProfileSettings>,
     pub game_settings: GameSettings,
+    /// Os modpacks dos jogadores por id (a tela lê as configurações deles daqui); vazio até `instances::view::add`.
+    pub instances: BTreeMap<String, crate::instances::store::Instance>,
 }
 
 const SCENES: [&str; 6] = ["arcane", "ember", "tide", "grove", "dusk", "frost"];
@@ -122,6 +124,7 @@ pub fn view(config: &Config, distro: &Distribution, total: u64) -> DistroView {
         pack_mods: BTreeMap::new(),
         profile_settings: BTreeMap::new(),
         game_settings: config.game_settings(&sync::rams(distro), total),
+        instances: BTreeMap::new(),
     };
     for s in distro.servers.iter().filter(|s| s.listed()) {
         let profiles = config.profiles(s.id());

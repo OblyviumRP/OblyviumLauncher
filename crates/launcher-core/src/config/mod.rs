@@ -157,6 +157,22 @@ impl Config {
         self.value["selectedServer"] = id.into();
     }
 
+    /// O modpack escolhido (o `localStorage oblyvium.instancia` da 5.x). Fora dos padrões: só existe quando há um.
+    pub fn selected_instance(&self) -> Option<&str> {
+        self.value["selectedInstance"].as_str()
+    }
+
+    pub fn set_selected_instance(&mut self, id: Option<&str>) {
+        match id {
+            Some(id) => self.value["selectedInstance"] = id.into(),
+            None => {
+                if let Some(o) = self.value.as_object_mut() {
+                    o.shift_remove("selectedInstance");
+                }
+            }
+        }
+    }
+
     pub fn value(&self) -> &Value {
         &self.value
     }
@@ -197,6 +213,18 @@ pub(crate) fn test_config(mut value: Value) -> Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_instance_round_trips() {
+        let mut c = test_config(serde_json::json!({}));
+        assert_eq!(c.selected_instance(), None);
+        c.set_selected_instance(Some("a"));
+        assert_eq!(c.selected_instance(), Some("a"));
+        c.set_selected_instance(None);
+        assert!(c.value().get("selectedInstance").is_none());
+        let c = test_config(serde_json::json!({ "selectedInstance": 5 }));
+        assert_eq!(c.selected_instance(), None);
+    }
     use std::fs;
 
     fn dirs() -> (tempfile::TempDir, PathBuf, PathBuf) {

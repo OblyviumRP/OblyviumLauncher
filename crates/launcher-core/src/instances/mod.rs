@@ -5,6 +5,7 @@ pub mod args;
 pub mod install;
 pub mod meta;
 pub mod store;
+pub mod view;
 
 #[cfg(test)]
 mod golden;
