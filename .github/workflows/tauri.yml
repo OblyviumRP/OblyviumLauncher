@@ -79,7 +79,7 @@ jobs:
   check:
     name: Lint and tests
     needs: version
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -87,6 +87,14 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: ui/package-lock.json
+      # The interface runs first: src-tauri needs ui/dist (frontendDist) to compile.
+      # `npm run build` is tsc + i18n:check + vite build.
+      - name: Interface tests and build
+        working-directory: ui
+        run: |
+          npm ci
+          npx vitest run
+          npm run build
       - name: Tauri system dependencies
         run: |
           sudo apt-get update
@@ -99,13 +107,6 @@ jobs:
       # build with the VAC; check runs without it, so build.rs must tolerate that.
       - run: cargo test --workspace
       - run: cargo clippy --workspace -- -D warnings
-      - name: Interface checks
-        working-directory: ui
-        run: |
-          npm ci
-          npx tsc --noEmit
-          npx vitest run
-          npm run i18n:check
 
   vac:
     name: Build VAC
