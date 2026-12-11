@@ -15,6 +15,13 @@ use std::time::{Duration, SystemTime};
 static LAUNCHED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\[.+\]: (?:MinecraftForge .+ Initialized|ModLauncher .+ starting: .+|Loading Minecraft .+ with Fabric Loader .+)$").expect("regex")
 });
+/// `INSTANCE_LAUNCH_REGEX`: a linha que diz que o jogo de um modpack abriu (sem o `[..]: ` na frente).
+static MODPACK_LAUNCHED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:MinecraftForge .+ Initialized|ModLauncher .+ starting: .+|Loading Minecraft .+ with Fabric Loader .+|Setting user: .+|Backend library: .+|LWJGL Version: .+|Forge Mod Loader version .+ loading)").expect("regex")
+});
+static LOG4J_EVENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<log4j:Event [^>]*timestamp="(\d+)" level="(\w+)" thread="([^"]*)""#).expect("regex"));
+static LOG4J_CDATA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<log4j:(?:Message|Throwable)><!\[CDATA\[(.*)$").expect("regex"));
+static LOG4J_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*</?log4j:").expect("regex"));
 /// `GAME_JOINED_REGEX`: o som liga quando o jogador está entrando no servidor.
 static JOINING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[.+\]: Sound engine started").expect("regex"));
 
@@ -64,18 +71,74 @@ pub struct Spawn<'a> {
     pub player: &'a str,
     /// Marcado antes do `build` (a 5.x marca antes de extrair os nativos): conta para o `MIN_LINGER` e para o relatório.
     pub started_at: SystemTime,
+    /// Jogo de um modpack dos jogadores: outra linha de início e log em XML (`launchInstance` da 5.x).
+    pub modpack: bool,
+}
+
+/// `log4jXmlReader` da 5.x: o log em XML dos modpacks vira linhas comuns, uma saída por leitor.
+#[derive(Default)]
+struct Log4j {
+    /// Hora (ms), nível e thread do último evento.
+    meta: Option<(i64, String, String)>,
+    /// Mensagem em várias linhas, até o `]]>`.
+    buffer: Option<Vec<String>>,
+}
+
+impl Log4j {
+    fn prefix(&self, msg: &str) -> String {
+        match &self.meta {
+            Some((ts, level, thread)) => {
+                // `toLocaleTimeString('pt-BR', { hour12: false })`.
+                let time = chrono::DateTime::from_timestamp_millis(*ts).map(|t| t.with_timezone(&chrono::Local).format("%H:%M:%S").to_string()).unwrap_or_default();
+                format!("[{time}] [{thread}/{level}]: {msg}")
+            }
+            None => msg.to_string(),
+        }
+    }
+
+    fn line(&mut self, line: &str) -> Vec<String> {
+        if let Some(buf) = &mut self.buffer {
+            let Some(end) = line.find("]]>") else {
+                buf.push(line.to_string());
+                return Vec::new();
+            };
+            buf.push(line[..end].to_string());
+            let mut out = self.buffer.take().unwrap_or_default();
+            out[0] = self.prefix(&out[0]);
+            return out;
+        }
+        if let Some(c) = LOG4J_EVENT.captures(line) {
+            self.meta = Some((c[1].parse().unwrap_or(0), c[2].to_string(), c[3].to_string()));
+            return Vec::new();
+        }
+        if let Some(c) = LOG4J_CDATA.captures(line) {
+            let rest = &c[1];
+            return match rest.find("]]>") {
+                Some(end) => vec![self.prefix(&rest[..end])],
+                None => {
+                    self.buffer = Some(vec![rest.to_string()]);
+                    Vec::new()
+                }
+            };
+        }
+        if LOG4J_TAG.is_match(line) {
+            return Vec::new();
+        }
+        vec![line.to_string()]
+    }
 }
 
 /// O que o `emitLines` da 5.x decide linha a linha.
 struct Watch {
     started: bool,
     joined: Regex,
+    modpack: bool,
 }
 
 impl Watch {
-    fn new(player: &str) -> Watch {
+    fn new(player: &str, modpack: bool) -> Watch {
         let joined = Regex::new(&format!(r"\[.+\]: \[CHAT\] {} joined the game", regex::escape(player))).expect("regex");
-        Watch { started: false, joined }
+        Watch { started: false, joined, modpack }
     }
 
     /// Eventos de uma linha: nada para linha em branco; o log; depois o início (só no stdout, uma vez) ou, já
@@ -85,7 +148,8 @@ impl Watch {
             return Vec::new();
         }
         let mut out = vec![Event::Log { stderr, line: line.to_string() }];
-        if !self.started && !stderr && LAUNCHED.is_match(line.trim()) {
+        let launched = if self.modpack { &MODPACK_LAUNCHED } else { &LAUNCHED };
+        if !self.started && !stderr && launched.is_match(line.trim()) {
             self.started = true;
             out.push(Event::Detected);
         } else if self.started {
@@ -126,9 +190,10 @@ pub fn newest_crash_report(game_dir: &Path, since: SystemTime) -> Option<PathBuf
 }
 
 /// Lê uma saída em linhas inteiras e manda os eventos; no início, agenda o `Started` para depois do `MIN_LINGER`.
-fn pump(stream: impl Read, stderr: bool, watch: Arc<Mutex<Watch>>, on: Sink, started_at: SystemTime) {
+fn pump(stream: impl Read, stderr: bool, watch: Arc<Mutex<Watch>>, on: Sink, started_at: SystemTime, xml: bool) {
     let mut reader = BufReader::new(stream);
     let mut buf = Vec::new();
+    let mut log4j = xml.then(Log4j::default);
     loop {
         buf.clear();
         match reader.read_until(b'\n', &mut buf) {
@@ -136,9 +201,14 @@ fn pump(stream: impl Read, stderr: bool, watch: Arc<Mutex<Watch>>, on: Sink, sta
             Ok(_) => {}
         }
         let text = String::from_utf8_lossy(&buf);
+        let text = text.trim_end_matches(['\n', '\r']);
+        let lines = match &mut log4j {
+            Some(r) => r.line(text),
+            None => vec![text.to_string()],
+        };
         // A trava fica durante o envio: a outra saída não passa um `Joining` na frente do `Detected`.
         let mut w = lock(&watch);
-        for e in w.line(stderr, text.trim_end_matches(['\n', '\r'])) {
+        for e in lines.iter().flat_map(|l| w.line(stderr, l)) {
             let detected = e == Event::Detected;
             on(e);
             if detected {
@@ -239,12 +309,13 @@ pub fn spawn(s: &Spawn, on: Sink) -> io::Result<Game> {
     }
     let out = child.stdout.take().expect("stdout com pipe");
     let err = child.stderr.take().expect("stderr com pipe");
-    let watch = Arc::new(Mutex::new(Watch::new(s.player)));
+    let watch = Arc::new(Mutex::new(Watch::new(s.player, s.modpack)));
+    let xml = s.modpack;
     let started_at = s.started_at;
     let streams: [(Box<dyn Read + Send>, bool); 2] = [(Box::new(out), false), (Box::new(err), true)];
     let readers = streams.map(|(stream, stderr)| {
         let (watch, on) = (watch.clone(), on.clone());
-        thread::spawn(move || pump(stream, stderr, watch, on, started_at))
+        thread::spawn(move || pump(stream, stderr, watch, on, started_at, xml))
     });
 
     let pid = child.id();
@@ -279,8 +350,38 @@ mod tests {
     const FABRIC: &str = "[12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.17.2";
 
     #[test]
+    fn log4j_xml_lines_become_plain_lines() {
+        let mut r = Log4j::default();
+        let stamp = Regex::new(r"^\[\d\d:\d\d:\d\d\] \[main/INFO\]: ").unwrap();
+        assert!(r.line(r#"<log4j:Event logger="x" timestamp="1700000000000" level="INFO" thread="main">"#).is_empty());
+        let one = r.line("<log4j:Message><![CDATA[Olá]]></log4j:Message>");
+        assert_eq!(one.len(), 1);
+        assert!(stamp.is_match(&one[0]) && one[0].ends_with("]: Olá"), "{one:?}");
+        assert!(r.line("</log4j:Event>").is_empty());
+        assert!(r.line(r#"<log4j:Event logger="x" timestamp="1700000000000" level="INFO" thread="main">"#).is_empty());
+        assert!(r.line("<log4j:Message><![CDATA[linha 1").is_empty());
+        assert!(r.line("linha 2").is_empty());
+        let many = r.line("linha 3]]></log4j:Message>");
+        assert_eq!(many.len(), 3);
+        assert!(stamp.is_match(&many[0]) && many[0].ends_with("linha 1"));
+        assert_eq!(&many[1..], ["linha 2", "linha 3"]);
+        assert!(r.line("  <log4j:Throwable>").is_empty());
+        assert_eq!(r.line("linha comum"), ["linha comum"]);
+        let mut fresh = Log4j::default();
+        assert_eq!(fresh.line("<log4j:Message><![CDATA[sem cabeçalho]]>"), ["sem cabeçalho"]);
+    }
+
+    #[test]
+    fn modpack_launch_line_has_no_prefix_rule() {
+        let line = "LWJGL Version: 3.3.1";
+        assert!(Watch::new("Steve", true).line(false, line).contains(&Event::Detected));
+        assert!(!Watch::new("Steve", false).line(false, line).contains(&Event::Detected));
+        assert!(Watch::new("Steve", true).line(false, "[12:00] [main/INFO]: Setting user: Steve").contains(&Event::Detected));
+    }
+
+    #[test]
     fn launch_line_counts_on_stdout_only_and_once() {
-        let mut w = Watch::new("Steve");
+        let mut w = Watch::new("Steve", false);
         assert_eq!(w.line(true, FABRIC), [Event::Log { stderr: true, line: FABRIC.into() }]);
         let padded = format!("  {FABRIC}  ");
         assert_eq!(w.line(false, &padded), [Event::Log { stderr: false, line: padded.clone() }, Event::Detected]);
@@ -294,20 +395,20 @@ mod tests {
             "[12:00:00] [main/INFO]: MinecraftForge v14.23.5.2860 Initialized",
             "[12:00:00] [main/INFO]: ModLauncher 10.0.9+10.0.9+main.dcd20f30 starting: java version 17.0.8",
         ] {
-            assert!(Watch::new("Steve").line(false, l).contains(&Event::Detected), "{l}");
+            assert!(Watch::new("Steve", false).line(false, l).contains(&Event::Detected), "{l}");
         }
         let bare = "Loading Minecraft 26.3 with Fabric Loader 0.17.2";
-        assert!(!Watch::new("Steve").line(false, bare).contains(&Event::Detected), "sem o `[..]: ` não conta");
+        assert!(!Watch::new("Steve", false).line(false, bare).contains(&Event::Detected), "sem o `[..]: ` não conta");
     }
 
     #[test]
     fn blank_lines_are_dropped() {
-        assert!(Watch::new("Steve").line(false, "  \t ").is_empty());
+        assert!(Watch::new("Steve", false).line(false, "  \t ").is_empty());
     }
 
     #[test]
     fn joining_and_joined_only_after_the_start_and_with_the_player_name() {
-        let mut w = Watch::new("Ste.ve");
+        let mut w = Watch::new("Ste.ve", false);
         let sound = "[12:00:05] [Render thread/INFO]: Sound engine started";
         let joined = "[12:00:09] [Render thread/INFO]: [CHAT] Ste.ve joined the game";
         assert_eq!(w.line(false, sound).len(), 1, "antes de abrir não conta");
@@ -382,7 +483,7 @@ mod tests {
         });
         // Dez segundos atrás: o `MIN_LINGER` já passou e o `Started` sai logo.
         let started_at = SystemTime::now() - Duration::from_secs(10);
-        let game = spawn(&Spawn { command, stdin, natives, player: "Steve", started_at }, sink).unwrap();
+        let game = spawn(&Spawn { command, stdin, natives, player: "Steve", started_at, modpack: false }, sink).unwrap();
         assert!(game.pid() > 0);
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut events = Vec::new();
@@ -445,7 +546,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let command = Command { program: tmp.path().join("falta.exe").to_string_lossy().into_owned(), args: Vec::new(), cwd: tmp.path().to_path_buf() };
         let sink: Sink = Arc::new(|_| {});
-        let spawn_at = Spawn { command: &command, stdin: "", natives: None, player: "Steve", started_at: SystemTime::now() };
+        let spawn_at = Spawn { command: &command, stdin: "", natives: None, player: "Steve", started_at: SystemTime::now(), modpack: false };
         assert!(spawn(&spawn_at, sink).is_err());
     }
 }

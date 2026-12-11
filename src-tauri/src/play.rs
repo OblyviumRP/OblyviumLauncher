@@ -328,7 +328,7 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
         return Ok(false);
     }
     let spawned = game::spawn(
-        &game::Spawn { command: &command, stdin: &ticket::stdin(saved.as_ref()), natives: Some(&natives), player, started_at },
+        &game::Spawn { command: &command, stdin: &ticket::stdin(saved.as_ref()), natives: Some(&natives), player, started_at, modpack: false },
         sink(app.clone(), ev.clone()),
     );
     let g = match spawned {
