@@ -16,6 +16,8 @@ pub const LOADERS: [&str; 3] = ["vanilla", "fabric", "forge"];
 pub const ICON_EXT: [&str; 5] = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
 pub const ICON_MAX: u64 = 5 * 1024 * 1024;
 const META: &str = "instancia.json";
+/// Marca de modpack ainda sendo importado: fora da lista até ficar pronto (não dá para jogar nem apagar no meio).
+pub(crate) const IMPORTING: &str = ".importando";
 const EDITABLE: [&str; 13] = [
     "name", "mcVersion", "loader", "loaderVersion", "ramMb", "jvmArgs", "javaPath", "width", "height", "fullscreen",
     "lastPlayed", "playTimeMs", "source",
@@ -187,6 +189,7 @@ pub fn get(data: &Path, id: &str) -> Option<Instance> {
 pub fn list(data: &Path) -> Vec<Instance> {
     let Ok(rd) = fs::read_dir(root(data)) else { return Vec::new() };
     let mut names: Vec<String> = rd.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| is_id(n)).collect();
+    names.retain(|n| !root(data).join(n).join(IMPORTING).exists());
     names.sort();
     let mut out: Vec<Instance> = names.iter().filter_map(|n| get(data, n)).collect();
     let key = |i: &Instance| js_string(if i.last_played.is_null() { &i.created } else { &i.last_played });

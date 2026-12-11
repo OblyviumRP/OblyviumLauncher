@@ -206,7 +206,17 @@ pub async fn import_file(client: &reqwest::Client, data: &Path, file: &Path, o: 
             source: Some(source),
         },
     )?;
-    let result = fill(client, data, &inst.id, &index, &mut z, o).await;
+    // shortcut: launcher fechado no meio deixa a pasta escondida para sempre; limpar marcas velhas ao abrir se isso aparecer.
+    let marker = store::dir(data, &inst.id)?.join(store::IMPORTING);
+    let mut result = match fs::write(&marker, b"") {
+        Ok(()) => fill(client, data, &inst.id, &index, &mut z, o).await,
+        Err(e) => Err(io_err(e)),
+    };
+    if result.is_ok() {
+        if let Err(e) = fs::remove_file(&marker) {
+            result = Err(io_err(e));
+        }
+    }
     if result.is_err() {
         if let Ok(dir) = store::dir(data, &inst.id) {
             let _ = fs::remove_dir_all(dir);
@@ -508,6 +518,24 @@ mod tests {
         assert!(matches!(r, Err(MrpackError::BadPath(_))), "{r:?}");
         assert!(store::list(&data).is_empty());
         assert!(!data.join("instancias").join("x").exists() && !tmp.path().join("x").exists());
+    }
+
+    #[test]
+    fn importing_modpack_is_hidden_until_it_is_ready() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("dados");
+        let file = pack(tmp.path(), Some(index(json!([]))), &[("overrides/options.txt", b"x")]);
+        let listed = Mutex::new(Vec::new());
+        let status = |_: &str| listed.lock().unwrap().push(store::list(&data).len());
+        let progress = |_: crate::download::engine::Progress| {};
+        let events = Events { status: &status, progress: &progress };
+        let cancel = AtomicBool::new(false);
+        let client = crate::download::client("6.0.0").unwrap();
+        let o = ImportOptions { name: None, source: None, icon: None, url_ok: &allowed_url, cancel: &cancel, events: &events };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let inst = rt.block_on(import_file(&client, &data, &file, &o)).unwrap();
+        assert_eq!(listed.into_inner().unwrap(), vec![0, 0], "no meio da importação o card não aparece");
+        assert_eq!(store::list(&data).iter().map(|i| i.id.clone()).collect::<Vec<_>>(), vec![inst.id]);
     }
 
     #[test]
