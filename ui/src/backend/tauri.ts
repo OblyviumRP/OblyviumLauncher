@@ -1,8 +1,8 @@
 // Backend do launcher em Tauri. Fase 2b: janela, configurações, servidores, perfis, mods do modpack e contas vêm
 // do Rust; a Fase 2c trouxe status, notícias, notificações e changelog. A Fase 4c trouxe o Jogar, o Verificar, o Parar
 // e os avisos de memória e de Vulkan. A Fase 5a trouxe a aba de conteúdo, a Descobrir (Modrinth e CurseForge), o `.oblyvium`,
-// as capturas e o log. A Fase 5b2 trouxe os modpacks dos jogadores (criar, `.mrpack`, editar, mundos e arquivos). O resto
-// ainda é a simulação (mock.ts) e é trocado método a método nas fases seguintes.
+// as capturas e o log. A Fase 5b2 trouxe os modpacks dos jogadores (criar, `.mrpack`, editar, mundos e arquivos). A Fase 5c
+// trouxe as skins e os relatórios de queda. O resto (o atualizador) ainda é a simulação (mock.ts).
 import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -11,7 +11,7 @@ import { t } from '@/i18n'
 import { PROFILE_ICONS } from './profile-icons'
 import { render } from './richtext'
 import { UserError } from './types'
-import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, FeedItem, FileEntry, GameSettings, InstanceSettings, LaunchHandlers, LauncherSettings, LaunchProgress, LoaderId, PackMod, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo, TaskHandlers } from './types'
+import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, CrashDraft, FeedItem, FileEntry, GameSettings, InstanceSettings, LaunchHandlers, LauncherSettings, LaunchProgress, LibrarySkin, LoaderId, PackMod, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo, SkinProfile, TaskHandlers } from './types'
 
 /** Contas na ordem em que entraram e a selecionada (AccountsView do Rust). */
 type AccountsView = { list: AccountInfo[]; selected: string | null }
@@ -504,17 +504,27 @@ export async function createTauriBackend(): Promise<Backend> {
       return () => void stop.then((f) => f())
     },
 
-    // shortcut: os relatórios de queda e de falha chegam na Fase 5; até lá nada aparece (o mock mostraria um de mentira).
-    async prepareCrashReport() {
-      return null
-    },
-    async prepareLaunchFailureReport() {
-      return null
-    },
-    async pendingCrashReport() {
-      return null
-    },
-    async dismissCrashReport() {},
+    // Os que preparam um relatório rejeitam sem texto quando não há o que mostrar; a store ignora a rejeição.
+    prepareCrashReport: () => invoke<CrashDraft | null>('prepare_crash_report'),
+    prepareLaunchFailureReport: () => invoke<CrashDraft | null>('prepare_launch_failure_report'),
+    pendingCrashReport: () => invoke<CrashDraft | null>('pending_crash_report'),
+    dismissCrashReport: () => invoke<void>('dismiss_crash_report'),
+    sendCrashReport: (draft, description) =>
+      invoke<void>('send_crash_report', { draft, description }).catch(rethrow('Relatório não enviado')),
+    prepareLogReport: (serverId, profileId) =>
+      invoke<CrashDraft>('prepare_log_report', { serverId, profileId }).catch(rethrow('Relatório não enviado')),
+
+    skinProfile: () => invoke<SkinProfile>('skin_profile').catch(rethrow('Não foi possível carregar as skins')),
+    uploadSkin: (dataUrl, variant) => invoke<SkinProfile>('upload_skin', { dataUrl, variant }).catch(rethrow('Não foi possível trocar a skin')),
+    resetSkin: () => invoke<SkinProfile>('reset_skin').catch(rethrow('Não foi possível restaurar a skin')),
+    setCape: (capeId) => invoke<SkinProfile>('set_cape', { capeId }).catch(rethrow('Não foi possível trocar a capa')),
+    skinLibrary: () => invoke<LibrarySkin[]>('skin_library').catch(rethrow('Não foi possível carregar a biblioteca')),
+    addSkinFromFile: () =>
+      invoke<LibrarySkin | null>('add_skin_from_file', { title: t('Escolha uma skin (.png 64×64)') }).catch(rethrow('Não foi possível adicionar a skin')),
+    addSkinFromCurrent: (name) => invoke<LibrarySkin | null>('add_skin_from_current', { name }).catch(rethrow('Não foi possível salvar a skin')),
+    renameLibrarySkin: (id, name) => invoke<void>('rename_library_skin', { id, name }).catch(rethrow('Não foi possível renomear a skin')),
+    removeLibrarySkin: (id) => invoke<void>('remove_library_skin', { id }).catch(rethrow('Não foi possível remover a skin')),
+    applyLibrarySkin: (id, variant) => invoke<SkinProfile>('apply_library_skin', { id, variant }).catch(rethrow('Não foi possível trocar a skin')),
 
     launcherSettings: () => ({ ...snap.launcherSettings }),
     setLauncherSetting(key, value) {
