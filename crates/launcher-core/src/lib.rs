@@ -15,6 +15,7 @@ pub mod modrinth;
 pub mod mojang;
 pub mod prepare;
 pub mod profile_content;
+pub mod skins;
 pub mod status;
 pub mod vac;
 
