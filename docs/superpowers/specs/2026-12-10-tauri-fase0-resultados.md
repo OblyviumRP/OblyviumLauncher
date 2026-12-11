@@ -268,3 +268,21 @@ Diferenças que ficaram: os nomes de arquivo são conferidos com mais rigor que 
 Ficaram como estão (menores da revisão): sem CSP no `tauri.conf.json` (vem das fases anteriores; a única defesa do texto rico é o DOMPurify); a importação lê cada arquivo embutido inteiro na memória; links do `.oblyvium` sem sha1 não são conferidos por hash (a exportação sempre grava); dois arquivos com o mesmo nome no mesmo plano de instalação se sobrescrevem; o `Retry-After` da Modrinth não tem teto; a lista do modpack incompleta não fica no cache; `compatibleVersion.date` vazio vira `null`.
 
 Para depois: instâncias, `.mrpack` e o `installed` dos modpacks (5b); skins e relatórios de falha (5c).
+
+## Fase 5b1
+
+Plano: `docs/superpowers/plans/2026-12-11-tauri-fase5b1.md` (f0baed2). A 5b foi dividida em 5b1 (só o core: guardar os modpacks, meta da Modrinth, instalar com os processadores do Forge, argumentos, dourado contra a 5.x) e 5b2 (abrir o jogo, `.mrpack`, comandos do Tauri, interface, modpack escolhido no `config.json` no lugar do `localStorage`, teste no app). Commits: 332f5ce (esperado dourado gerado pela 5.x), 784d707 (guardar), 2a7ec9b (meta), bddf93c (regras e lista de arquivos), ebb36a4 (instalar e processadores), 12e04f7 (argumentos e nativos), e1b459a (dourado), a0a2dd4 (correções da revisão).
+
+Testes: 438 no core (5 ignorados), 15 na casca. Clippy limpo com `-D warnings`. Nenhum teste fala com a Modrinth ou a Mojang: a meta vem de cópias cortadas em `tests/golden/meta`.
+
+Dourado: o `gerar-instancias.cjs` roda o `instalador.js` e o `metamodrinth.js` da 5.x sem rede (o `got`, o `baixador.js` e o `spawn` trocados por falsos) em 5 casos: vanilla 1.20.1 com conta Microsoft, Fabric 26.3 offline em tela cheia, Forge 1.20.1 (6 processadores), Forge 1.7.10 (assets `virtual`) e 1.5.2 (`map_to_resources`). O Rust dá o mesmo JSON da versão, a mesma lista de arquivos, os mesmos processadores e textos de andamento, os mesmos assets antigos, os mesmos argumentos e os mesmos nativos nos 5. Passou na primeira vez.
+
+Defeitos da 5.x mantidos de propósito (o dourado prova): nos argumentos do jogador as aspas só juntam quando abrem o argumento (`-Dteste="a b"` vira dois argumentos); no Windows x64 os jars de nativos arm64 e x86 também são extraídos. Ficam para o Erick decidir na 5b2.
+
+Desvios conscientes (lista completa no plano): só `https://launcher-meta.modrinth.com/` na meta; caminhos do JSON pelo `safe_join`; cópia offline só com nome de um componente; arquivos conferidos por hash; ícone com `:` recusado; nome cortado sem partir caractere; processadores sem janela; pasta ligada copiada pelo conteúdo (o fs-extra copiava o link).
+
+Revisão independente. Corrigido em a0a2dd4: a conferência não mostrava progresso (a 5.x avisava a cada 50 arquivos); arquivo sem endereço não era pulado nem caminho repetido juntado; manifesto sem a lista não caía na cópia offline; a meta só repetia em erro de conexão ou tempo (o `got` repetia qualquer erro de rede); `mavenPath` com parte ausente; pasta ligada fazia o Duplicar falhar; RAM `1e400` virava `u64::MAX` em vez de nula.
+
+Ficaram (menores): `javaVersion.majorVersion` negativo vira 8 (a 5.x mantinha o negativo); número com fração no nome da biblioteca (`1.0` vira "1.0", a 5.x escrevia "1"); `null` no nome da biblioteca escreve "undefined" (a 5.x escrevia "null" só na chave de juntar). Para a 5b2: um só `Meta` no estado do Tauri (o cache é dele), `build_args` dentro de `blocking`, o `resolve` não tem cancelar (até ~63 s sem rede, como na 5.x), e quem chama aplica os padrões de RAM, largura e altura da 5.x.
+
+Não testado no app: nada da 5b1 aparece na interface ainda.
