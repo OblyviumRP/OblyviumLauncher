@@ -23,7 +23,7 @@ pub fn hide_to_tray(app: AppHandle) -> Result<(), String> {
         let icon = app.default_window_icon().cloned().ok_or("sem ícone do launcher")?;
         TrayIconBuilder::with_id(TRAY_ID)
             .icon(icon)
-            .tooltip("Oblyvium Launcher")
+            .tooltip(&app.package_info().name)
             .menu(&menu)
             .show_menu_on_left_click(false)
             .on_tray_icon_event(|tray, e| {

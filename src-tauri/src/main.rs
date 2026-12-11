@@ -34,6 +34,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| tray::show_launcher(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = launcher_dir();
             // Até a Fase 7 o launcher em Tauri não leva a config nem a pasta de dados da 5.x.
@@ -64,7 +65,7 @@ fn main() {
             app.manage(content::ContentState::default());
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Oblyvium Launcher")
+                .title(app.package_info().name.clone())
                 .inner_size(1100.0, 700.0)
                 .min_inner_size(1100.0, 700.0)
                 .decorations(false)
