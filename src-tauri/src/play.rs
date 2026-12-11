@@ -2,7 +2,7 @@
 //! mais a janela e o Discord que o `watchGame` mexia. Instâncias dos jogadores e conteúdo bloqueado são da Fase 5.
 
 use crate::commands::{self, now_ms, AppState, UserErr};
-use crate::tray;
+use crate::{crash, tray};
 use launcher_core::config::{self, profiles::config_key};
 use launcher_core::discord;
 use launcher_core::distro::{Distribution, Server};
@@ -40,9 +40,34 @@ pub struct PlayState {
     game: Mutex<Option<game::Game>>,
     /// O jogo é dono do status do Discord (`hasRPC` da 5.x).
     game_rpc: AtomicBool,
+    /// A última saída do jogo, para o relatório de queda (`lastExit` da 5.x).
+    pub(crate) last_exit: Mutex<Option<LastExit>>,
+    /// A última falha ao abrir, para o relatório de falha (`lastFailure` da 5.x).
+    pub(crate) last_failure: Mutex<Option<launcher_core::crash::collect::Failure>>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+/// O que o relatório precisa saber da última saída do jogo.
+#[derive(Clone, Debug)]
+pub(crate) struct LastExit {
+    pub code: Option<i32>,
+    pub crash_report: Option<PathBuf>,
+    pub game_dir: PathBuf,
+    pub started_at_ms: i64,
+    pub server_id: String,
+    pub config_key: Option<String>,
+    pub instance: bool,
+}
+
+/// O que o `sink` guarda da abertura para montar o `LastExit` quando o jogo sair.
+struct ExitInfo {
+    game_dir: PathBuf,
+    started_at_ms: i64,
+    server_id: String,
+    config_key: Option<String>,
+    instance: bool,
+}
+
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -301,6 +326,7 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
     let release = launch::os_release();
     let config = commands::lock(state).clone();
     let started_at = SystemTime::now();
+    let exit_info = ExitInfo { game_dir: game_dir.clone(), started_at_ms: now_ms(), server_id: server_id.clone(), config_key: Some(key.clone()), instance: false };
     let built = launch::build(&Inputs {
         server,
         vanilla: &vanilla,
@@ -336,7 +362,7 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
     }
     let spawned = game::spawn(
         &game::Spawn { command: &command, stdin: &ticket::stdin(saved.as_ref()), natives: Some(&natives), player, started_at, modpack: false },
-        sink(app.clone(), ev.clone()),
+        sink(app.clone(), ev.clone(), exit_info),
     );
     let g = match spawned {
         Ok(g) => g,
@@ -505,7 +531,8 @@ async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>
     eprintln!("[modpacks] {}", game::loggable(&command.args, account["accessToken"].as_str()).join(" "));
     let player = account["displayName"].as_str().unwrap_or_default();
     let started_at = SystemTime::now();
-    let inner = sink(app.clone(), ev.clone());
+    let exit_info = ExitInfo { game_dir: game_dir.clone(), started_at_ms: now_ms(), server_id: id.to_string(), config_key: None, instance: true };
+    let inner = sink(app.clone(), ev.clone(), exit_info);
     let (data2, id2) = (data.clone(), id.to_string());
     let on: game::Sink = Arc::new(move |e| {
         if let game::Event::Exit(x) = &e {
@@ -535,7 +562,7 @@ async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>
 }
 
 /// Os eventos do jogo viram janela, Discord e tela (`watchGame`).
-fn sink(app: AppHandle, ev: Channel<PlayEvent>) -> game::Sink {
+fn sink(app: AppHandle, ev: Channel<PlayEvent>, info: ExitInfo) -> game::Sink {
     Arc::new(move |e| {
         let state = app.state::<AppState>();
         let rpc = state.play.game_rpc.load(SeqCst);
@@ -566,6 +593,15 @@ fn sink(app: AppHandle, ev: Channel<PlayEvent>) -> game::Sink {
             game::Event::Joining | game::Event::Joined => {}
             game::Event::Exit(x) => {
                 *lock(&state.play.game) = None;
+                *lock(&state.play.last_exit) = Some(LastExit {
+                    code: x.code,
+                    crash_report: x.crash_report.clone(),
+                    game_dir: info.game_dir.clone(),
+                    started_at_ms: info.started_at_ms,
+                    server_id: info.server_id.clone(),
+                    config_key: info.config_key.clone(),
+                    instance: info.instance,
+                });
                 tray::show_launcher(&app);
                 if state.play.game_rpc.swap(false, SeqCst) {
                     launcher_presence(&state, true);
@@ -633,16 +669,19 @@ fn begin(state: &AppState) -> Option<Arc<AtomicBool>> {
 pub async fn play(app: AppHandle, state: State<'_, AppState>, events: Channel<PlayEvent>) -> Result<bool, UserErr> {
     let Some(cancel) = begin(&state) else { return Ok(false) };
     let chosen = commands::lock(&state).selected_instance().map(str::to_string);
-    let result = match chosen {
-        Some(id) => run_instance(&app, &state, &events, &cancel, &id).await,
+    let result = match &chosen {
+        Some(id) => run_instance(&app, &state, &events, &cancel, id).await,
         None => run(&app, &state, &events, &cancel).await,
     };
     state.play.busy.store(false, SeqCst);
     match result {
-        Ok(true) => Ok(true),
+        Ok(done) => Ok(done),
         // Cancelado pelo Parar: a 5.x não mostra erro.
         _ if cancel.load(SeqCst) => Ok(false),
-        other => other,
+        Err(e) => {
+            let server = chosen.or_else(|| commands::lock(&state).selected_server().map(str::to_string));
+            Err(crash::failed(&state, "Falha ao abrir o jogo", server.as_deref().unwrap_or("desconhecido"), &e))
+        }
     }
 }
 
@@ -658,7 +697,13 @@ pub async fn verify_files(app: AppHandle, state: State<'_, AppState>, events: Ch
     match result {
         Ok(_) => Ok(true),
         _ if cancel.load(SeqCst) => Ok(false),
-        Err(e) => Err(e),
+        Err(e) => {
+            let server = {
+                let c = commands::lock(&state);
+                c.selected_instance().or(c.selected_server()).map(str::to_string)
+            };
+            Err(crash::failed(&state, "Falha ao verificar os arquivos", server.as_deref().unwrap_or("desconhecido"), &e))
+        }
     }
 }
 

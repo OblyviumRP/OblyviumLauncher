@@ -14,6 +14,7 @@ const TCP_ATTEMPTS: usize = 4;
 const TCP_TIMEOUT: Duration = Duration::from_millis(1500);
 const STATUS_LIMIT: Duration = Duration::from_secs(5);
 const SITE_TIMEOUT: Duration = Duration::from_secs(4);
+const SRV_TIMEOUT: Duration = Duration::from_secs(2);
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 const SEND_FALLBACK: &str = "Não foi possível enviar o relatório. Confira a internet e tente de novo.";
 
@@ -43,7 +44,8 @@ impl<'a> Checks<'a> {
         Checks {
             srv: Box::new(|h| {
                 let h = h.to_string();
-                Box::pin(async move { crate::status::srv(&h).await })
+                // Um resolvedor quebrado não pode segurar o relatório: sem resposta em 2 s, sem registro SRV.
+                Box::pin(async move { timeout(SRV_TIMEOUT, crate::status::srv(&h)).await.ok().flatten() })
             }),
             lookup: Box::new(|h| {
                 let h = h.to_string();

@@ -268,7 +268,7 @@ pub fn set_pack_mod_enabled(
 }
 
 /// Erro com título para a tela (UserError do lado da interface).
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Clone)]
 pub struct UserErr {
     title: String,
     message: String,
@@ -280,6 +280,10 @@ pub struct UserErr {
 impl UserErr {
     pub(crate) fn new(title: &str, message: impl Into<String>) -> Self {
         UserErr { title: title.into(), message: message.into(), vars: None }
+    }
+
+    pub(crate) fn title(&self) -> &str {
+        &self.title
     }
 
     pub(crate) fn message(&self) -> &str {

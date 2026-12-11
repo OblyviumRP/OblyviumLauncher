@@ -2,6 +2,7 @@
 
 mod commands;
 mod content;
+mod crash;
 mod instances;
 mod msft;
 mod play;
@@ -108,6 +109,12 @@ fn main() {
             commands::mark_feed_seen,
             commands::load_changelog,
             commands::open_external,
+            crash::prepare_crash_report,
+            crash::prepare_launch_failure_report,
+            crash::pending_crash_report,
+            crash::dismiss_crash_report,
+            crash::send_crash_report,
+            crash::prepare_log_report,
             play::play,
             play::verify_files,
             play::answer_java,
