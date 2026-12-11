@@ -1,6 +1,7 @@
 //! Modpacks dos jogadores (a 5.x chama de instâncias): guardar, montar a versão pela meta da Modrinth, instalar e
 //! montar o comando. Não confundir com `crate::instance`, as pastas de jogo dos servidores da distribuição.
 
+pub mod args;
 pub mod install;
 pub mod meta;
 pub mod store;
