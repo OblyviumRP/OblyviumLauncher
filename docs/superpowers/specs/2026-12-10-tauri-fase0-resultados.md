@@ -286,3 +286,19 @@ Revisão independente. Corrigido em a0a2dd4: a conferência não mostrava progre
 Ficaram (menores): `javaVersion.majorVersion` negativo vira 8 (a 5.x mantinha o negativo); número com fração no nome da biblioteca (`1.0` vira "1.0", a 5.x escrevia "1"); `null` no nome da biblioteca escreve "undefined" (a 5.x escrevia "null" só na chave de juntar). Para a 5b2: um só `Meta` no estado do Tauri (o cache é dele), `build_args` dentro de `blocking`, o `resolve` não tem cancelar (até ~63 s sem rede, como na 5.x), e quem chama aplica os padrões de RAM, largura e altura da 5.x.
 
 Não testado no app: nada da 5b1 aparece na interface ainda.
+
+## Fase 5b2
+
+Plano: `docs/superpowers/plans/2026-12-11-tauri-fase5b2.md` (5e8129c). Commits: 70f2d69 e 0a9bfa6 (modpack escolhido no `config.json` e `instances` na visão), 692e23c (`.mrpack`: ler, importar, exportar), e7bb76c (instalar da Modrinth), d87e3dd (log do jogo do modpack), 1c892d5 (comandos do Tauri), be30562 (`:` no nome de mundo), 7fcdb2e (abrir o jogo do modpack), 6484327 (interface no Rust), af34999 (aspas e nativos), d8dd97e e cec841e (importar sem travar e com andamento), 7db2009 (correção da revisão).
+
+Testes: 454 no core (5 ignorados), 21 na casca, 5 na interface. Clippy limpo com `-D warnings`. Nenhum teste fala com a Modrinth: servidores de teste próprios.
+
+Teste no app (Erick, 2026-12-11): passou tudo. Fabric com imagem até o menu, Forge 1.20.1 com "Instalando o Forge (n/6)", modpack da Modrinth pelo Descobrir, exportar e importar de novo, mods dentro do modpack, mundos, arquivos, duplicar, trocar versão, apagar (recusado com o jogo aberto), modpack escolhido continua depois de reiniciar. O importar parecia travado com o COBBLEVERSE (697 MB para baixar): agora roda fora da fila e o botão mostra o passo e a porcentagem.
+
+Diferenças da 5.x pedidas pelo Erick: só `https` e os sites da Modrinth/GitHub/GitLab nos downloads do `.mrpack`, sem `..` e com teto de 512 MiB por arquivo; modpack escolhido no `config.json` (`selectedInstance`); aspas em qualquer lugar juntam o argumento Java (`-Dteste="a b"` vira um só; um apóstrofo sozinho pega o resto da linha); só os nativos da arquitetura da máquina; importar e instalar fora da fila; modpack que ainda está sendo importado não aparece na lista.
+
+Revisão independente: nenhum crítico. Corrigido em 7db2009: com o importar fora da fila, o card pela metade aparecia e dava para jogar ou apagar.
+
+Ficaram (menores): o `full_view` pode limpar uma escolha feita no mesmo instante; importar que dá certo mas falha ao recarregar a lista mostra erro; duas instalações da mesma versão usam o mesmo arquivo temporário (como na 5.x); sem teto total no `.mrpack`; o ícone da Modrinth é lido inteiro antes do limite de 5 MB; "Preparando…" e "Preparando" para o mesmo estado; não dá para cancelar um importar (como na 5.x); launcher fechado no meio de um importar deixa a pasta escondida.
+
+Para depois: skins e relatórios de falha (5c).
