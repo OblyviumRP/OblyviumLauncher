@@ -311,10 +311,18 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
             Some(t)
         }
         ticket::Obtained::Fallback { failure, ticket } => {
+            if failure.code == "LAUNCHER_DESATUALIZADO" {
+                crate::update::spawn_check(app);
+            }
             eprintln!("[jogo] ticket não emitido ({}): {}", failure.code, if ticket.is_some() { "usando o último" } else { "abrindo sem ticket" });
             ticket
         }
-        ticket::Obtained::Refused { failure, title } => return Err(UserErr::new(title, failure.message)),
+        ticket::Obtained::Refused { failure, title } => {
+            if failure.code == "LAUNCHER_DESATUALIZADO" {
+                crate::update::spawn_check(app);
+            }
+            return Err(UserErr::new(title, failure.message));
+        }
     };
     if cancel.load(SeqCst) {
         return Ok(false);
@@ -653,6 +661,11 @@ pub(crate) fn hold<'a>(state: &'a AppState, message: &str) -> Result<Hold<'a>, U
         return Err(UserErr::new("Jogo aberto", message));
     }
     Ok(Hold(state))
+}
+
+/// Abertura em andamento e jogo rodando, para o atualizador recusar a instalação.
+pub(crate) fn busy_and_game(state: &AppState) -> (bool, bool) {
+    (state.play.busy.load(SeqCst), lock(&state.play.game).is_some())
 }
 
 /// Marca ocupado; `None` se já há uma abertura ou um jogo rodando (a 5.x devolve `false`).

@@ -8,6 +8,7 @@ mod msft;
 mod play;
 mod skins;
 mod tray;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -63,6 +64,8 @@ fn main() {
                 meta: launcher_core::instances::meta::Meta::new().map_err(std::io::Error::other)?,
             });
             app.manage(content::ContentState::default());
+            app.manage(update::UpdateState::default());
+            update::start(app.handle());
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title(app.package_info().name.clone())
@@ -158,6 +161,10 @@ fn main() {
             instances::remove_world,
             instances::list_files,
             instances::open_instance_path,
+            update::check_update,
+            update::check_update_now,
+            update::download_update,
+            update::install_update,
             tray::hide_to_tray,
             tray::show_launcher_window,
         ])
