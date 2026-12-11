@@ -219,7 +219,7 @@ mod tests {
         let d = distro();
         sync(&mut c, &d, 16 * GB, "2026-10-14T19:00:00.000Z");
         let v = serde_json::to_value(view(&c, &d, 16 * GB)).unwrap();
-        assert_eq!(keys(v.clone()), ["servers", "selectedServerId", "profiles", "packMods", "profileSettings", "gameSettings"]);
+        assert_eq!(keys(v.clone()), ["servers", "selectedServerId", "profiles", "packMods", "profileSettings", "gameSettings", "instances"]);
         assert_eq!(
             keys(v["servers"][0].clone()),
             ["id", "name", "description", "mcVersion", "version", "loader", "icon", "background", "address", "main", "scene", "packModCount", "kind", "group"]
