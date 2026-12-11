@@ -1,7 +1,8 @@
 // Backend do launcher em Tauri. Fase 2b: janela, configurações, servidores, perfis, mods do modpack e contas vêm
 // do Rust; a Fase 2c trouxe status, notícias, notificações e changelog. A Fase 4c trouxe o Jogar, o Verificar, o Parar
 // e os avisos de memória e de Vulkan. A Fase 5a trouxe a aba de conteúdo, a Descobrir (Modrinth e CurseForge), o `.oblyvium`,
-// as capturas e o log. O resto ainda é a simulação (mock.ts) e é trocado método a método nas fases seguintes.
+// as capturas e o log. A Fase 5b2 trouxe os modpacks dos jogadores (criar, `.mrpack`, editar, mundos e arquivos). O resto
+// ainda é a simulação (mock.ts) e é trocado método a método nas fases seguintes.
 import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -10,7 +11,7 @@ import { t } from '@/i18n'
 import { PROFILE_ICONS } from './profile-icons'
 import { render } from './richtext'
 import { UserError } from './types'
-import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, FeedItem, GameSettings, LaunchHandlers, LauncherSettings, LaunchProgress, PackMod, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo } from './types'
+import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, FeedItem, FileEntry, GameSettings, InstanceSettings, LaunchHandlers, LauncherSettings, LaunchProgress, LoaderId, PackMod, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo, TaskHandlers } from './types'
 
 /** Contas na ordem em que entraram e a selecionada (AccountsView do Rust). */
 type AccountsView = { list: AccountInfo[]; selected: string | null }
@@ -68,6 +69,49 @@ type DistroView = {
   packMods: Record<string, PackMod[]>
   profileSettings: Record<string, ProfileSettings>
   gameSettings: GameSettings
+  /** Os modpacks dos jogadores, inteiros, por id (Instance do Rust). */
+  instances: Record<string, InstanceRaw>
+}
+
+/** Instance do Rust: o `instance.json` do modpack. */
+type InstanceRaw = Omit<InstanceSettings, 'source' | 'lastPlayed' | 'created'> & {
+  id: string
+  name: string
+  icon: string | null
+  lastPlayed: unknown
+  created: unknown
+  source: { name?: string | null; version?: string | null; projectId?: string | null } | null
+}
+
+/** Andamento de importar e instalar um modpack (TaskEvent do Rust). */
+type TaskEvent = { kind: 'status'; text: string } | { kind: 'progress'; percent: number }
+
+function taskChannel(h: TaskHandlers, status: (text: string) => string): Channel<TaskEvent> {
+  const ch = new Channel<TaskEvent>()
+  ch.onmessage = (e) => {
+    if (e.kind === 'status') h.onStatus(status(e.text))
+    else h.onProgress(e.percent)
+  }
+  return ch
+}
+
+/** `mapInstanceSettings` do electron.ts. */
+function instanceSettingsOf(i: InstanceRaw): InstanceSettings {
+  return {
+    mcVersion: i.mcVersion,
+    loader: i.loader,
+    loaderVersion: i.loaderVersion,
+    ramMb: i.ramMb,
+    jvmArgs: i.jvmArgs,
+    javaPath: i.javaPath,
+    width: i.width,
+    height: i.height,
+    fullscreen: i.fullscreen,
+    playTimeMs: i.playTimeMs,
+    lastPlayed: i.lastPlayed as string | null,
+    created: i.created as string,
+    source: i.source ? { name: i.source.name ?? null, version: i.source.version ?? null, projectId: i.source.projectId ?? null } : null,
+  }
 }
 
 const DEFAULT_PROFILE = 'padrao'
@@ -111,6 +155,8 @@ export async function createTauriBackend(): Promise<Backend> {
   // Último estado que o Rust confirmou: é para ele que a visão volta quando um comando falha.
   let confirmed: DistroView | null = null
   const show = (v: DistroView) => {
+    // O ícone de um modpack chega como caminho no disco.
+    for (const s of v.servers) if (s.kind === 'instance' && s.icon) s.icon = convertFileSrc(s.icon)
     view = v
     confirmed = structuredClone(v)
     snap.gameSettings = v.gameSettings
@@ -141,6 +187,15 @@ export async function createTauriBackend(): Promise<Backend> {
     })
   }
   const load = () => enqueue(() => invoke<DistroView>('load_distribution')).then(show)
+  /** Comando de modpack que devolve a visão: na fila, e a tela passa a mostrar o que o Rust confirmou. */
+  const change = (cmd: string, args: Record<string, unknown>, title: string) =>
+    enqueue(() => invoke<DistroView>(cmd, args)).then(show, rethrow(title))
+  /** Como `change`, para os que devolvem `[id, visão]`. */
+  const create = (cmd: string, args: Record<string, unknown>, title: string) =>
+    enqueue(() => invoke<[string, DistroView]>(cmd, args)).then(([id, v]) => {
+      show(v)
+      return id
+    }, rethrow(title))
 
   return {
     ...mock,
@@ -385,6 +440,51 @@ export async function createTauriBackend(): Promise<Backend> {
       const events = new Channel<number>()
       events.onmessage = (percent) => h.onProgress(percent)
       return invoke<string>('import_additions', { file, events }).catch(rethrow('Não foi possível importar as adições'))
+    },
+
+    reloadInstances: () => change('reload_instances', {}, 'Não foi possível carregar os modpacks'),
+    gameVersions: () => invoke<{ id: string; type: string }[]>('game_versions').catch(rethrow('Versões indisponíveis')),
+    supportedVersions: (loader: LoaderId) => invoke<string[] | null>('supported_versions', { loader }).catch(rethrow('Versões indisponíveis')),
+    loaderVersions: (loader: LoaderId, mcVersion) => invoke<{ id: string; stable: boolean }[]>('loader_versions', { loader, mcVersion }).catch(rethrow('Versões indisponíveis')),
+    createInstance: (o) => create('create_instance', o, 'Não foi possível criar o modpack'),
+    async pickImage() {
+      const r = await invoke<{ path: string } | null>('pick_image', { title: t('Escolha uma imagem para o modpack') }).catch(rethrow('Imagem grande demais'))
+      return r && { path: r.path, url: convertFileSrc(r.path) }
+    },
+    async importMrpack(h, file) {
+      const events = taskChannel(h, (s) => t(s))
+      const r = await enqueue(() => invoke<[string, DistroView] | null>('import_mrpack', { file: file ?? null, title: t('Escolha um modpack (.mrpack)'), events })).catch(
+        rethrow('Não foi possível importar o modpack'),
+      )
+      if (!r) return null
+      show(r[1])
+      return r[0]
+    },
+    installModpack(projectId, h) {
+      // "Baixando <nome do modpack>" já vem pronto; os outros textos são traduzidos, como na 5.x.
+      const events = taskChannel(h, (s) => (s.startsWith('Baixando ') && !s.startsWith('Baixando os') ? s : t(s)))
+      return create('install_modpack', { projectId, events }, 'Não foi possível instalar o modpack')
+    },
+    exportMrpack: (id, versionId) =>
+      invoke<string | null>('export_mrpack', { id, versionId, title: t('Exportar modpack') }).catch(rethrow('Não foi possível exportar o modpack')),
+    instanceSettings(id) {
+      const i = view?.instances[id]
+      if (!i) throw new UserError('Modpack não encontrado', 'Este modpack foi apagado.')
+      return instanceSettingsOf(i)
+    },
+    updateInstance: (id, patch) => change('update_instance', { id, patch }, 'Não foi possível salvar'),
+    setInstanceIcon: (id, file) => change('set_instance_icon', { id, file }, 'Não foi possível trocar a imagem'),
+    clearInstanceIcon: (id) => change('clear_instance_icon', { id }, 'Não foi possível trocar a imagem'),
+    duplicateInstance: (id) => create('duplicate_instance', { id }, 'Não foi possível duplicar'),
+    removeInstance: (id) => change('remove_instance', { id }, 'Não foi possível excluir o modpack'),
+    async worlds(id) {
+      const list = await invoke<{ folder: string; lastPlayed: number; icon: string | null }[]>('worlds', { id }).catch(() => [])
+      return list.map((w) => ({ folder: w.folder, lastPlayed: w.lastPlayed, iconUrl: w.icon ? `${convertFileSrc(w.icon)}?v=${w.lastPlayed}` : null }))
+    },
+    removeWorld: (id, folder) => invoke<void>('remove_world', { id, folder }).catch(rethrow('Não foi possível excluir o mundo')),
+    listFiles: (id, rel) => invoke<FileEntry[]>('list_files', { id, rel }).catch(() => []),
+    openInstancePath(id, rel) {
+      invoke('open_instance_path', { id, rel }).catch(fail('open_instance_path'))
     },
     pathForFile: () => '',
     watchFileDrops(h) {
