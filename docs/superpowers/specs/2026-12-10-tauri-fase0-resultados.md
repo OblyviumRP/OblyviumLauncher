@@ -318,3 +318,19 @@ Revisão independente: nenhum crítico. Corrigido em 4cee2f7: um `latest.log` en
 Ficaram (menores): o `queda.txt` sai das linhas do log sem passar pelo esconder (como na 5.x; são só os motivos de desconexão); caminhos curtos do Windows (`JOAOSI~1`) não são escondidos (como na 5.x); dois comandos da biblioteca de skins ao mesmo tempo podem perder uma entrada (como na 5.x; a tela chama um por vez); `falha.txt` guarda a mensagem sem trocar as `{variáveis}` (nenhum erro do abrir tem variável hoje); os títulos de reserva de renomear e apagar skin diferem da 5.x; erros de rede no `conexao.txt` vêm com o texto do reqwest em vez dos códigos do Node.
 
 Com isso a Fase 5 fica completa: só o atualizador do launcher continua de mentira na interface.
+
+## Fase 6a
+
+Plano: `docs/superpowers/plans/2026-12-11-tauri-fase6a.md` (5cfd6da). Commits: f30cbe3 (feeds por canal, marca da atualização e relatório da falha no core), 9fee23f (identidade do beta "Oblyvium Launcher Beta" / `br.com.oblyvium.launcher.beta`, plugin do atualizador com a chave pública `49E3A96FF49883D0`), cde0aac, c6c6fdb e fe32c64 (comandos de buscar, baixar e instalar; a tela dispara as buscas), 3bb4901 (relatório -2 e a tela ligada ao Rust, sem mais nada de mentira), 5902756 (traduções que travavam o `tauri build`).
+
+Testes: 478 no core, 32 na casca, 5 na interface, `i18n:check` sem faltas. Clippy limpo com `-D warnings`. Nenhum teste fala com o site.
+
+Teste no app (Erick, 2026-12-11), beta.1 e beta.2 assinadas com a chave dele e servidas num feed local: passou tudo. Nome do beta na janela e na bandeja; aviso "Atualização 6.0.0-beta.2 disponível"; assinatura trocada baixa e é recusada; instalar com o jogo aberto recusa com "Jogo aberto"; atualização de verdade com o instalador sem cliques e o launcher reabrindo sozinho na beta.2; feed fora do ar mostra o erro e o Jogar segue; marca de falha mostra o relatório da atualização, fechar pelo X apaga a marca e ele não volta. Pastas da 5.x intocadas.
+
+Diferenças da 5.x: o instalador do Windows roda em modo `passive` (janela com barra, sem cliques; a 5.x era silenciosa); feeds JSON separados por canal (`latest-tauri.json` e `latest-tauri-beta.json`) no lugar do `latest.yml`; em release só `https`; a tela é quem faz a primeira busca e repete a cada 30 minutos; build de debug sem `OBLYVIUM_UPDATE_FEED` não busca nada.
+
+Revisão independente: nenhum crítico ou importante. Para a 6b/6c (contratos que esta fase assume): o feed de beta precisa trazer também as versões estáveis (quem está numa beta só lê o feed de beta); o feed só pode anunciar plataformas que têm arquivo (senão macOS e Linux veem erro a cada busca); o instalador precisa vir com `Content-Length` (senão a porcentagem fica em 0); o build do beta precisa trocar a versão do `tauri.conf.json` (6.0.0 lê o feed estável); decidir o `requireSignedVersion` antes do primeiro release publicado.
+
+Ficaram (menores): baixar sem limite de tempo (um servidor que para de mandar dados trava o Jogar até reiniciar); instalar trava a janela no macOS e Linux; uma busca em andamento pode trocar "pronta" por "disponível" na tela; se o Windows não conseguir abrir o instalador, o launcher fica escondido sem ícone na bandeja; instalar ao ficar pronto encerra um download do Descobrir em andamento (como na 5.x); o "Verificar" aparece ativo no build de debug; marca que o launcher não consegue apagar faz o relatório voltar a cada abertura; a troca do identificador zerou uma vez o estado salvo da tela (só nas máquinas de teste).
+
+Próximo: 6b (site aceita o feed do Tauri, `.sig`, `.app.tar.gz` e o feed de beta).
