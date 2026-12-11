@@ -70,7 +70,8 @@ pub struct Screenshot {
 }
 
 pub(crate) fn err(title: &str, e: ContentError) -> UserErr {
-    UserErr::new(title, e.user_message())
+    let (text, var) = e.user_template();
+    UserErr::new(title, text).with_title_var(var)
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -559,7 +560,8 @@ pub async fn content_search(state: State<'_, AppState>, content: State<'_, Conte
         describe::modpack_projects(m, cf, server, &common, &sel.dir, false, &content.packs),
         describe::installed_projects(m, cf, &sel.dir)
     );
-    let pack = pack.map_err(|e| err(TITLE, e))?;
+    // Leniente como o getPackProjects(s, false) da 5.x: sem a lista, a busca segue sem marcar os do modpack.
+    let pack = pack.unwrap_or_default();
     let installed = installed.unwrap_or_default();
     let search = modrinth::Search { query: &o.query, kind, categories: &o.categories, sort: &o.sort, offset: o.offset };
     if o.source == "curseforge" {
@@ -732,6 +734,16 @@ mod tests {
         assert_eq!(got[1].0, "64.png");
         assert!(got.iter().all(|(n, _)| n != "nota.txt" && n != "pasta.png"));
         assert!(pick_screenshots(&dir.path().join("nao-existe")).is_empty());
+    }
+
+    #[test]
+    fn errors_with_a_title_go_as_template_and_vars_like_5x() {
+        let e = err("Erro", ContentError::new(launcher_core::profile_content::error::Code::AlreadyInstalled { title: "Iris".into() }, ""));
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["message"], "{title} já está instalado neste perfil.");
+        assert_eq!(v["vars"]["title"], "Iris");
+        let plain = serde_json::to_value(err("Erro", ContentError::new(launcher_core::profile_content::error::Code::RateLimited, ""))).unwrap();
+        assert!(plain.get("vars").is_none());
     }
 
     #[test]

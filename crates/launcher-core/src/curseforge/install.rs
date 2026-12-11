@@ -29,8 +29,8 @@ struct Walk<'a> {
 type Boxed<'a> = Pin<Box<dyn Future<Output = Result<(), ContentError>> + Send + 'a>>;
 
 impl CurseForge {
-    /// Como a Modrinth, com duas diferenças da 5.x: o repetido sai pelo id antes de buscar, e `installed`/`pack`
-    /// também comparam o `slug:` (vale entre as duas fontes). O link é conferido antes das dependências.
+    /// Como a Modrinth e como a 5.x: o repetido sai pelo id antes de buscar, e `installed`/`pack` também comparam
+    /// o `slug:` (vale entre as duas fontes). O link é conferido antes das dependências.
     pub async fn resolve_install(
         &self,
         project_id: &str,

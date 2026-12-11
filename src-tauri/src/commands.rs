@@ -229,11 +229,19 @@ pub fn set_pack_mod_enabled(
 pub struct UserErr {
     title: String,
     message: String,
+    /// Valores que a tela põe no texto depois de traduzir (`{title}`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vars: Option<std::collections::BTreeMap<&'static str, String>>,
 }
 
 impl UserErr {
     pub(crate) fn new(title: &str, message: impl Into<String>) -> Self {
-        UserErr { title: title.into(), message: message.into() }
+        UserErr { title: title.into(), message: message.into(), vars: None }
+    }
+
+    pub(crate) fn with_title_var(mut self, title: Option<&str>) -> Self {
+        self.vars = title.map(|t| [("title", t.to_string())].into());
+        self
     }
 }
 

@@ -88,7 +88,8 @@ function setAvailability(mods: PackMod[], parentActive: boolean) {
 /** Erro do Rust com título (UserErr) vira UserError; texto solto ganha o título do contexto. */
 function toUserError(e: unknown, title: string): UserError {
   if (e && typeof e === 'object' && 'title' in e && 'message' in e) {
-    return new UserError(String(e.title), String(e.message))
+    const vars = 'vars' in e ? (e.vars as Record<string, string>) : undefined
+    return new UserError(String(e.title), String(e.message), vars)
   }
   return new UserError(title, String(e))
 }

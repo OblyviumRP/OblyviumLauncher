@@ -522,7 +522,10 @@ impl Modrinth {
             let _ = std::fs::remove_file(&tmp);
             return Err(ContentError::new(Code::HashMismatch, format!("Hash mismatch for {label}")));
         }
-        std::fs::rename(&tmp, dest).map_err(|e| ContentError::io(&e, dest))
+        std::fs::rename(&tmp, dest).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            ContentError::io(&e, dest)
+        })
     }
 
     async fn stream_to(&self, url: &str, tmp: &Path, algo: Algo) -> Result<String, ContentError> {

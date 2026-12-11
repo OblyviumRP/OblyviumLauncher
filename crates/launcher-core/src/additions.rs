@@ -35,7 +35,7 @@ pub enum AdditionsError {
 
 impl AdditionsError {
     fn io(e: &io::Error, what: &Path) -> Self {
-        AdditionsError::Io(e.kind(), format!("{}: {e}", what.display()))
+        AdditionsError::Io(crate::profile_content::error::io_kind(e), format!("{}: {e}", what.display()))
     }
 
     /// Os textos do `MRPACK_MESSAGES` da 5.x (os de `BAD_URL` e `BAD_PATH` são os do `.mrpack`, como lá).
