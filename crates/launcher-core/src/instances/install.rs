@@ -1,15 +1,25 @@
 //! Arquivos e Forge de um modpack: `core/instalador.js` da 5.x até antes do `buildArgs` (que está em `args.rs`).
 
-use super::{js_name, js_number};
+use super::{js_name, js_number, text};
+use crate::config::profiles::now_iso;
 use crate::distro::js_truthy;
+use crate::download::cache::VerifyCache;
+use crate::download::engine::{self, DlError, Options};
 use crate::download::hash::Algo;
-use crate::download::{safe_join, Asset};
+use crate::download::verify::{self, Mode};
+use crate::download::{safe_join, write_atomic, Asset, Events};
 use crate::launch::maven::js_string;
+use crate::prepare::blocking;
 use regex::Regex;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::Duration;
 
 pub const LIBRARIES_URL: &str = "https://libraries.minecraft.net/";
 pub const RESOURCES_URL: &str = "https://resources.download.minecraft.net";
@@ -279,10 +289,428 @@ pub fn java_major(version: &Value) -> u32 {
     }
 }
 
+/// Uma chamada de processador do Forge (o que a 5.x passava ao `spawn`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProcessorCall {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+}
+
+/// Roda um processador e espera. Com `cancel` marcado, mata o processo. O app usa `spawn_processor`.
+pub type Runner<'a> = &'a (dyn Fn(&ProcessorCall, &AtomicBool) -> Result<(), String> + Sync);
+
+/// `{CHAVE}` dos argumentos (o `\w` do JS é só ASCII).
+static DATA_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([A-Za-z0-9_]+)\}").expect("regex"));
+static MAIN_CLASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^Main-Class:\s*(.+)$").expect("regex"));
+
+/// `/^\[.+\]$/`: o que está entre os colchetes.
+fn bracketed(s: &str) -> Option<&str> {
+    (s.len() > 2 && s.starts_with('[') && s.ends_with(']')).then(|| &s[1..s.len() - 1])
+}
+
+/// `/^'.*'$/`: o que está entre as aspas.
+fn quoted(s: &str) -> Option<&str> {
+    (s.len() >= 2 && s.starts_with('\'') && s.ends_with('\'')).then(|| &s[1..s.len() - 1])
+}
+
+fn main_class_of(jar: &Path) -> Result<String, InstallError> {
+    let name = jar.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut zip = zip::ZipArchive::new(fs::File::open(jar).map_err(io_err)?).map_err(|e| io_err(format!("{name}: {e}")))?;
+    let mut text = String::new();
+    if let Ok(mut e) = zip.by_name("META-INF/MANIFEST.MF") {
+        let mut b = Vec::new();
+        e.read_to_end(&mut b).map_err(io_err)?;
+        text = String::from_utf8_lossy(&b).into_owned();
+    }
+    MAIN_CLASS
+        .captures(&text)
+        .map(|c| c[1].trim().to_string())
+        .ok_or_else(|| InstallError::Processor(format!("Sem Main-Class em {name}")))
+}
+
+/// `runProcessors`: os processadores do lado do cliente, uma vez por versão (marcador `.processado`).
+pub fn run_processors(
+    common: &Path,
+    version: &Value,
+    java: &Path,
+    p: &Platform,
+    cancel: &AtomicBool,
+    status: &(dyn Fn(&str) + Sync),
+    run: Runner,
+) -> Result<(), InstallError> {
+    let Some(all) = version["processors"].as_array().filter(|l| !l.is_empty()) else { return Ok(()) };
+    let marker = join(&common.join("versions"), &format!("{}/.processado", js_name(&version["id"])))?;
+    if marker.exists() {
+        return Ok(());
+    }
+    let libs = lib_dir(common);
+    let lib = |coord: &str| join(&libs, &maven_path(coord)).map(|p| text(&p));
+    let value = |v: &Value| -> Result<String, InstallError> {
+        let s = js_string(v);
+        match bracketed(&s) {
+            Some(c) => lib(c),
+            None => Ok(quoted(&s).unwrap_or(&s).to_string()),
+        }
+    };
+    let inherits = &version["inheritsFrom"];
+    let mut data: HashMap<String, String> = HashMap::from([
+        ("SIDE".to_string(), "client".to_string()),
+        ("MINECRAFT_JAR".to_string(), text(&client_jar(common, version)?)),
+        ("MINECRAFT_VERSION".to_string(), js_name(if inherits.is_null() { &version["id"] } else { inherits })),
+        ("ROOT".to_string(), text(common)),
+        ("LIBRARY_DIR".to_string(), text(&libs)),
+    ]);
+    for (k, v) in version["data"].as_object().into_iter().flatten() {
+        let side = if v["client"].is_null() { v } else { &v["client"] };
+        data.insert(k.clone(), value(side)?);
+    }
+    let steps: Vec<&Value> = all.iter().filter(|s| s["sides"].as_array().is_none_or(|sides| sides.iter().any(|x| x == "client"))).collect();
+    for (n, step) in steps.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(InstallError::Cancelled);
+        }
+        status(&format!("Instalando o Forge ({}/{})", n + 1, steps.len()));
+        let jar = join(&libs, &maven_path(&js_name(&step["jar"])))?;
+        let mut cp = vec![text(&jar)];
+        for c in step["classpath"].as_array().into_iter().flatten() {
+            cp.push(lib(&js_string(c))?);
+        }
+        let mut args = vec!["-cp".to_string(), cp.join(p.separator()), main_class_of(&jar)?];
+        for a in step["args"].as_array().into_iter().flatten() {
+            let replaced = DATA_KEY
+                .replace_all(&js_string(a), |c: &regex::Captures| data.get(&c[1]).cloned().unwrap_or_else(|| c[0].to_string()))
+                .into_owned();
+            args.push(match bracketed(&replaced) {
+                Some(c) => lib(c)?,
+                None => replaced,
+            });
+        }
+        let result = run(&ProcessorCall { program: java.to_path_buf(), args, cwd: common.to_path_buf() }, cancel);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(InstallError::Cancelled);
+        }
+        result.map_err(InstallError::Processor)?;
+    }
+    write_atomic(&marker, now_iso().as_bytes()).map_err(InstallError::Io)
+}
+
+/// `(out + d).slice(-4000)`.
+fn keep_tail(mut tail: String, chunk: &str) -> String {
+    tail.push_str(chunk);
+    let n = tail.chars().count();
+    if n > 4000 {
+        tail = tail.chars().skip(n - 4000).collect();
+    }
+    tail
+}
+
+/// O processador de verdade: `java -cp ... Main args` em `common`, sem janela, guardando o fim da saída.
+pub fn spawn_processor(call: &ProcessorCall, cancel: &AtomicBool) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(&call.program);
+    cmd.args(&call.args).current_dir(&call.cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: sem console piscando a cada processador.
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let tail = Arc::new(Mutex::new(String::new()));
+    let pipes: Vec<Box<dyn Read + Send>> = [
+        child.stdout.take().map(|o| Box::new(o) as Box<dyn Read + Send>),
+        child.stderr.take().map(|e| Box::new(e) as Box<dyn Read + Send>),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let readers: Vec<_> = pipes
+        .into_iter()
+        .map(|mut r| {
+            let tail = tail.clone();
+            std::thread::spawn(move || {
+                let mut b = [0u8; 4096];
+                while let Ok(n) = r.read(&mut b) {
+                    if n == 0 {
+                        break;
+                    }
+                    let mut t = tail.lock().unwrap_or_else(PoisonError::into_inner);
+                    *t = keep_tail(std::mem::take(&mut *t), &String::from_utf8_lossy(&b[..n]));
+                }
+            })
+        })
+        .collect();
+    let status = loop {
+        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+            break s;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Download cancelado.".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    for r in readers {
+        let _ = r.join();
+    }
+    if status.success() {
+        return Ok(());
+    }
+    let out = tail.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let lines: Vec<&str> = out.trim().split('\n').collect();
+    let code = status.code().map_or_else(|| "null".to_string(), |c| c.to_string());
+    Err(format!("Processador do Forge falhou ({code}): {}", lines[lines.len().saturating_sub(5)..].join(" | ")))
+}
+
+/// O que o `install` precisa.
+pub struct Job<'a> {
+    pub client: &'a reqwest::Client,
+    pub common: &'a Path,
+    pub game_dir: &'a Path,
+    pub version: &'a Value,
+    pub java: &'a Path,
+    pub platform: &'a Platform,
+    /// Cache de verificação (o mesmo do Jogar dos servidores).
+    pub cache: &'a Mutex<VerifyCache>,
+    pub cancel: &'a AtomicBool,
+    pub events: &'a Events<'a>,
+    pub run: Runner<'a>,
+}
+
+/// Confere (hash, com cache) e baixa o que falta ou não bate.
+async fn fetch(j: &Job<'_>, list: &[Asset]) -> Result<(), InstallError> {
+    let bad = blocking(|| verify::invalid_until(list, Mode::Quick, j.cache, &|_, _| {}, j.cancel));
+    if j.cancel.load(Ordering::Relaxed) {
+        return Err(InstallError::Cancelled);
+    }
+    engine::download_all(j.client, &bad, &Options::default(), j.cancel, j.events.progress).await.map_err(|e| match e {
+        DlError::Cancelled => InstallError::Cancelled,
+        e => InstallError::Download(e.to_string()),
+    })?;
+    verify::remember(j.cache, &bad);
+    Ok(())
+}
+
+async fn load_asset_index(j: &Job<'_>) -> Result<Value, InstallError> {
+    let ai = &j.version["assetIndex"];
+    if !js_truthy(ai) {
+        return Err(io_err("A versão não tem índice de assets."));
+    }
+    let path = join(&j.common.join("assets").join("indexes"), &format!("{}.json", js_name(&ai["id"])))?;
+    fetch(j, &[Asset { url: js_string(&ai["url"]), path: path.clone(), size: ai["size"].as_u64(), hash: sha1(&ai["sha1"]) }]).await?;
+    let bytes = fs::read(&path).map_err(io_err)?;
+    serde_json::from_slice(&bytes).map_err(io_err)
+}
+
+/// `install` da 5.x: índice de assets, arquivos que faltam, assets antigos e processadores do Forge. Devolve o índice
+/// (os argumentos precisam dele).
+pub async fn install(j: &Job<'_>) -> Result<Value, InstallError> {
+    (j.events.status)("Conferindo os arquivos do jogo");
+    let index = load_asset_index(j).await?;
+    let all = files(j.common, j.version, &index, j.platform)?;
+    fetch(j, &all).await?;
+    if j.cancel.load(Ordering::Relaxed) {
+        return Err(InstallError::Cancelled);
+    }
+    blocking(|| copy_legacy_assets(j.common, j.version, j.game_dir, &index))?;
+    blocking(|| run_processors(j.common, j.version, j.java, j.platform, j.cancel, j.events.status, j.run))?;
+    Ok(index)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use crate::download::cache::VerifyCache;
+    use crate::download::engine::Progress;
+    use crate::download::hash::hex_of;
+    use crate::download::Events;
+    use crate::testserver::{serve_routes, Route};
+    use std::io::Write;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Mutex;
+
+    /// Jar com só o manifesto.
+    fn jar_with_main(main: &str) -> Vec<u8> {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        w.start_file("META-INF/MANIFEST.MF", zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(format!("Manifest-Version: 1.0\r\nMain-Class: {main}\r\n").as_bytes()).unwrap();
+        w.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn processors_like_the_5x() {
+        let tmp = tempfile::tempdir().unwrap();
+        let common = tmp.path().join("common");
+        let libs = lib_dir(&common);
+        let tool = libs.join("net").join("x").join("tool").join("1").join("tool-1.jar");
+        fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        fs::write(&tool, jar_with_main("net.x.Tool")).unwrap();
+        let version = json!({
+            "id": "1.20.1-forge-47", "inheritsFrom": "1.20.1",
+            "data": {
+                "MAPPINGS": { "client": "[de.oceanlabs.mcp:mcp_config:1.20.1@txt]", "server": "[x:y:1]" },
+                "MCP_VERSION": { "client": "'20230612'" },
+                "PLAIN": "texto"
+            },
+            "processors": [
+                { "jar": "net.x:tool:1", "classpath": ["a:b:1", "c:d:2"], "args": ["--a", "{MAPPINGS}", "--v", "{MCP_VERSION}", "{MINECRAFT_VERSION}", "{SIDE}", "{PLAIN}", "{INSTALLER}", "[e:f:3]", "{ROOT}/x"] },
+                { "jar": "net.x:tool:1", "sides": ["server"] },
+                { "jar": "net.x:tool:1", "sides": ["client", "server"], "args": [] }
+            ]
+        });
+        let calls = Mutex::new(Vec::new());
+        let statuses = Mutex::new(Vec::new());
+        let record = |c: &ProcessorCall, _: &AtomicBool| -> Result<(), String> {
+            calls.lock().unwrap().push(c.clone());
+            Ok(())
+        };
+        let java = Path::new("C:/java/bin/javaw.exe");
+        run_processors(&common, &version, java, &win(), &AtomicBool::new(false), &|s: &str| statuses.lock().unwrap().push(s.to_string()), &record).unwrap();
+        let calls = calls.into_inner().unwrap();
+        assert_eq!(statuses.into_inner().unwrap(), vec!["Instalando o Forge (1/2)", "Instalando o Forge (2/2)"], "o de servidor fica de fora");
+        assert_eq!(calls.len(), 2);
+        let lib = |r: &str| text(&join(&libs, r).unwrap());
+        assert_eq!(calls[0].program, java);
+        assert_eq!(calls[0].cwd, common);
+        assert_eq!(
+            calls[0].args,
+            vec![
+                "-cp".to_string(),
+                format!("{};{};{}", text(&tool), lib("a/b/1/b-1.jar"), lib("c/d/2/d-2.jar")),
+                "net.x.Tool".into(),
+                "--a".into(),
+                lib("de/oceanlabs/mcp/mcp_config/1.20.1/mcp_config-1.20.1.txt"),
+                "--v".into(),
+                "20230612".into(),
+                "1.20.1".into(),
+                "client".into(),
+                "texto".into(),
+                "{INSTALLER}".into(),
+                lib("e/f/3/f-3.jar"),
+                format!("{}/x", text(&common)),
+            ]
+        );
+        assert!(common.join("versions").join("1.20.1-forge-47").join(".processado").exists());
+
+        let again = Mutex::new(0);
+        let count = |_: &ProcessorCall, _: &AtomicBool| -> Result<(), String> {
+            *again.lock().unwrap() += 1;
+            Ok(())
+        };
+        run_processors(&common, &version, java, &win(), &AtomicBool::new(false), &|_: &str| {}, &count).unwrap();
+        assert_eq!(*again.lock().unwrap(), 0, "com o marcador não roda de novo");
+    }
+
+    #[test]
+    fn processor_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let common = tmp.path().join("common");
+        let tool = lib_dir(&common).join("a").join("t").join("1").join("t-1.jar");
+        fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        fs::write(&tool, jar_with_main("a.T")).unwrap();
+        let version = json!({ "id": "v", "processors": [{ "jar": "a:t:1" }] });
+        let java = Path::new("java");
+        let fail = |_: &ProcessorCall, _: &AtomicBool| -> Result<(), String> { Err("Processador do Forge falhou (1): x".into()) };
+        assert_eq!(
+            run_processors(&common, &version, java, &win(), &AtomicBool::new(false), &|_: &str| {}, &fail),
+            Err(InstallError::Processor("Processador do Forge falhou (1): x".into()))
+        );
+        assert!(!common.join("versions").join("v").join(".processado").exists());
+        let ok = |_: &ProcessorCall, _: &AtomicBool| -> Result<(), String> { Ok(()) };
+        assert_eq!(run_processors(&common, &version, java, &win(), &AtomicBool::new(true), &|_: &str| {}, &ok), Err(InstallError::Cancelled));
+        let no_main = json!({ "id": "w", "processors": [{ "jar": "a:sem:1" }] });
+        let jar = lib_dir(&common).join("a").join("sem").join("1").join("sem-1.jar");
+        fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        let mut w = zip::ZipWriter::new(fs::File::create(&jar).unwrap());
+        w.start_file("x.txt", zip::write::SimpleFileOptions::default()).unwrap();
+        w.finish().unwrap();
+        assert_eq!(
+            run_processors(&common, &no_main, java, &win(), &AtomicBool::new(false), &|_: &str| {}, &ok),
+            Err(InstallError::Processor("Sem Main-Class em sem-1.jar".into()))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_processor_reports_the_tail_and_can_be_stopped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let call = |args: &[&str]| ProcessorCall { program: "cmd".into(), args: args.iter().map(|s| s.to_string()).collect(), cwd: tmp.path().to_path_buf() };
+        assert_eq!(spawn_processor(&call(&["/c", "exit 0"]), &AtomicBool::new(false)), Ok(()));
+        let err = spawn_processor(&call(&["/c", "echo l1& echo l2& echo l3& echo l4& echo l5& echo l6& exit 3"]), &AtomicBool::new(false)).unwrap_err();
+        assert!(err.starts_with("Processador do Forge falhou (3): "), "{err}");
+        assert!(err.contains("l6") && !err.contains("l1"), "só as 5 últimas linhas: {err}");
+        let stop = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            });
+            assert!(spawn_processor(&call(&["/c", "ping -n 6 127.0.0.1 > nul"]), &stop).is_err());
+        });
+        assert!(started.elapsed() < std::time::Duration::from_secs(4), "o Parar mata o processo");
+        assert_eq!(keep_tail("a".repeat(3990), &"b".repeat(20)).chars().count(), 4000);
+    }
+
+    #[tokio::test]
+    async fn install_downloads_what_is_missing_and_runs_processors_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let common = tmp.path().join("common");
+        let game = tmp.path().join("jogo");
+        let jar = jar_with_main("x.Main");
+        let h = hex_of(Algo::Sha1, b"obj");
+        let index = json!({ "virtual": true, "objects": { "a/b.txt": { "hash": h, "size": 3 } } });
+        let index_bytes = serde_json::to_vec(&index).unwrap();
+        let srv = serve_routes(vec![
+            Route::bytes("/index.json", 200, index_bytes.clone()),
+            Route::bytes("/lib.jar", 200, jar.clone()),
+            Route::bytes("/client.jar", 200, b"client".to_vec()),
+        ]);
+        // O objeto já está no disco: nada vai para a Mojang.
+        let obj = common.join("assets").join("objects").join(&h[..2]).join(&h);
+        fs::create_dir_all(obj.parent().unwrap()).unwrap();
+        fs::write(&obj, b"obj").unwrap();
+        let version = json!({
+            "id": "teste",
+            "assetIndex": { "id": "t", "url": format!("{}/index.json", srv.base), "sha1": hex_of(Algo::Sha1, &index_bytes), "size": index_bytes.len() },
+            "downloads": { "client": { "url": format!("{}/client.jar", srv.base), "sha1": hex_of(Algo::Sha1, b"client"), "size": 6 } },
+            "libraries": [{ "name": "g:proc:1", "downloads": { "artifact": { "path": "g/proc/1/proc-1.jar", "url": format!("{}/lib.jar", srv.base), "sha1": hex_of(Algo::Sha1, &jar), "size": jar.len() } } }],
+            "processors": [{ "jar": "g:proc:1", "args": ["{SIDE}"] }]
+        });
+        let cache = Mutex::new(VerifyCache::load(&tmp.path().join("verificados.json")));
+        let statuses = Mutex::new(Vec::new());
+        let calls = Mutex::new(Vec::new());
+        let status = |s: &str| statuses.lock().unwrap().push(s.to_string());
+        let progress = |_: Progress| {};
+        let events = Events { status: &status, progress: &progress };
+        let record = |c: &ProcessorCall, _: &AtomicBool| -> Result<(), String> {
+            calls.lock().unwrap().push(c.args.clone());
+            Ok(())
+        };
+        let cancel = AtomicBool::new(false);
+        let p = win();
+        let java = Path::new("java");
+        let client = crate::download::client("6.0.0").unwrap();
+        let job = Job { client: &client, common: &common, game_dir: &game, version: &version, java, platform: &p, cache: &cache, cancel: &cancel, events: &events, run: &record };
+        assert_eq!(install(&job).await.unwrap(), index);
+        assert_eq!(fs::read(common.join("versions").join("teste").join("teste.jar")).unwrap(), b"client");
+        assert_eq!(fs::read(lib_dir(&common).join("g").join("proc").join("1").join("proc-1.jar")).unwrap(), jar);
+        assert_eq!(fs::read(common.join("assets").join("virtual").join("t").join("a").join("b.txt")).unwrap(), b"obj");
+        assert_eq!(statuses.lock().unwrap().clone(), vec!["Conferindo os arquivos do jogo", "Instalando o Forge (1/1)"]);
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        let asked = srv.requests().len();
+        assert_eq!(asked, 3);
+
+        install(&job).await.unwrap();
+        assert_eq!(srv.requests().len(), asked, "tudo confere: nada baixado de novo");
+        assert_eq!(calls.lock().unwrap().len(), 1, "processadores só uma vez");
+
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(install(&job).await, Err(InstallError::Cancelled));
+    }
 
     fn win() -> Platform {
         Platform { os: "windows".into(), arch: "x64".into(), release: "10.0.26300".into() }
