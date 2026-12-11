@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod collect;
+pub mod net;
 pub mod text;
 pub mod windows;
 

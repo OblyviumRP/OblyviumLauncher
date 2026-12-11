@@ -33,7 +33,7 @@ pub fn parse_address(address: &str) -> Option<(String, u16)> {
 }
 
 /// O primeiro registro `_minecraft._tcp` (o helios usa `records[0]`), sem o ponto final do DNS.
-async fn srv(host: &str) -> Option<(String, u16)> {
+pub(crate) async fn srv(host: &str) -> Option<(String, u16)> {
     let resolver = hickory_resolver::Resolver::builder_tokio().ok()?.build().ok()?;
     let lookup = resolver.srv_lookup(format!("_minecraft._tcp.{host}")).await.ok()?;
     let srv = lookup.answers().iter().find_map(|r| match &r.data {
