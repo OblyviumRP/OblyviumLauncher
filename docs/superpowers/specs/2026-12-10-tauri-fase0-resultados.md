@@ -235,3 +235,36 @@ Desvios do plano: `.map(drop)` no `ensure_java` para um aviso de guard sem uso; 
 Ficaram como estão (menores da revisão): título de erro do conteúdo antes de qualquer status; "Carregando informações do servidor.." duas vezes; falha ao abrir o processo mostra um diálogo em vez do fim com -1; sem `onDistro` nem mapeamento do `t()`; Parar durante a busca do Java ainda pergunta; Jogar fica preso se a página recarregar com a pergunta do Java aberta ou se algo entrar em pânico; recusar o download do Java conta como "não"; leitura do Discord sem tempo-limite e sem PONG; `Started` pode chegar depois do `Exit` (como na 5.x).
 
 Não coberto: Linux e macOS.
+
+## Fase 5a
+
+Plano: `docs/superpowers/plans/2026-12-10-tauri-fase5a.md` (d0f5a36). Commits: 7ae95ee (arquivos do perfil), 523f117 (Modrinth), ef2b6a9 (CurseForge pelo site), 0b36650 (instalar, atualizar, reconhecer), 3e79690 (lista de bloqueio no Jogar e no Verificar), 3c5d195 (`.oblyvium`), 84c1706 (aba de conteúdo, capturas, log, pastas), 8e0e28e (Descobrir, instalar e `.oblyvium` na casca), 5a4d348 (interface e texto rico), 343c9cf (correções da revisão), 475c894 (duas diferenças da 5.x pedidas pelo Erick), 16811f5 (achado do teste).
+
+Testes: 401 no core (5 ignorados), 15 na casca, 5 do `vitest` (texto rico). Clippy limpo com `-D warnings`. Nenhum teste fala com a Modrinth, o CurseForge ou o site de verdade.
+
+Teste no app (2026-12-11, launcher aberto pelo Erick num PowerShell do Win+R, saída em `target/fase5a-teste.log`):
+- Descobrir: busca nas abas Modrinth e CurseForge, página do projeto (descrição formatada, galeria, versão compatível), link da descrição abre no navegador sem tirar o launcher da página, instalação pela Modrinth (Iris) e pelo CurseForge (Sodium Extra, pelo site, sem chave no launcher). As dependências do Sodium Extra já estavam no modpack e foram puladas, como na 5.x: o download de uma dependência ficou só nos testes automáticos, assim como o "já está instalado" (o botão já mostra instalado).
+- Aba de conteúdo: título, ícone e versão; ligar e desligar; resource pack ligado; remover para a Lixeira; atualizar; "Adicionar arquivos". Tudo ok.
+- Capturas e log depois de jogar: a captura (F2) aparece, o log mostra o fim do `latest.log`, "Abrir pasta" abre `screenshots`. Com o jogo aberto, instalar recusa com "Jogo aberto".
+- `.oblyvium`: exportado (`OblyviumVulkan-adicoes.oblyvium`, 34 entradas, índice `oblyvium-adicoes.json` no formato da 5.x; Photon como link com sha1, Excalibur embutido) e importado arrastando para a janela em outro perfil. Sem `.oblyvium` da 5.x para conferir a importação dele.
+- Lista de bloqueio: não conferida no app, a distribuição não bloqueia nada nos três servidores. Coberta pelos testes automáticos (inclusive o `.disabled` no caminho).
+- Pastas da 5.x: datas iguais antes e depois, conferidas pelo Erick fora do app do Claude.
+
+Achado no teste: um mod instalado e depois removido continuava "instalado" na Descobrir. A marca de "instalado nesta sessão" da interface nunca era apagada (o `ui/src/lib/install.ts` é o mesmo da 5.x, que tem o mesmo defeito). Corrigido em 16811f5 e conferido pelo Erick.
+
+Revisão independente (duas, em paralelo: segurança do Rust e fidelidade à 5.x). Corrigido:
+- a busca falhava sem a lista do modpack; a 5.x segue sem ela;
+- arquivo preso pelo jogo no Windows (erros 32 e 33) dava "não foi possível falar com o Modrinth", não "o arquivo está em uso pelo jogo" (provado com um teste que prende o arquivo como o Java);
+- mensagens com o nome do projeto não eram traduzidas: agora vão como modelo + `vars`, como o `t(..., { title })` da 5.x;
+- `.part` que ficava quando o rename final falhava; comentário errado no CurseForge.
+
+Diferenças da 5.x pedidas pelo Erick (475c894):
+- um `<mod>.disabled` no caminho não segura mais um mod proibido ligado: vai para a Lixeira e o mod é desligado (a 5.x desistia e o jogo abria com ele);
+- atualizar, instalar e importar seguram o "ocupado" do Jogar: recusam com o jogo aberto e o Jogar não começa no meio (a 5.x só conferia no começo da importação);
+- se o jar velho estiver preso, a atualização tira o novo, para não ficarem as duas versões.
+
+Diferenças que ficaram: os nomes de arquivo são conferidos com mais rigor que na 5.x (`com1.jar`, `:` e ponto ou espaço no fim são recusados no `.oblyvium` e nas ações da aba de conteúdo; o Windows nem cria esses nomes); a lista de capturas pula o arquivo que não dá para ler, em vez de voltar vazia.
+
+Ficaram como estão (menores da revisão): sem CSP no `tauri.conf.json` (vem das fases anteriores; a única defesa do texto rico é o DOMPurify); a importação lê cada arquivo embutido inteiro na memória; links do `.oblyvium` sem sha1 não são conferidos por hash (a exportação sempre grava); dois arquivos com o mesmo nome no mesmo plano de instalação se sobrescrevem; o `Retry-After` da Modrinth não tem teto; a lista do modpack incompleta não fica no cache; `compatibleVersion.date` vazio vira `null`.
+
+Para depois: instâncias, `.mrpack` e o `installed` dos modpacks (5b); skins e relatórios de falha (5c).
