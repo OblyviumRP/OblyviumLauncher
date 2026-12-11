@@ -291,7 +291,7 @@ pub fn clear_icon(data: &Path, id: &str) -> Result<Option<Instance>, StoreError>
 }
 
 /// `slice(0, max)` do JS (UTF-16), sem partir um caractere.
-fn utf16_prefix(s: &str, max: usize) -> String {
+pub(crate) fn utf16_prefix(s: &str, max: usize) -> String {
     let mut n = 0;
     s.chars()
         .take_while(|c| {

@@ -4,6 +4,7 @@
 pub mod args;
 pub mod install;
 pub mod meta;
+pub mod mrpack;
 pub mod store;
 pub mod view;
 
