@@ -1,7 +1,9 @@
 //! Texto do relatório de falha (porta de `app/assets/js/crashreport.js`).
 use serde::{Deserialize, Serialize};
 
+pub mod collect;
 pub mod text;
+pub mod windows;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ReportFile {
