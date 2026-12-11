@@ -39,7 +39,7 @@ pub fn raw_key(spki_b64: &str) -> Option<[u8; 32]> {
 }
 
 /// Como o `Buffer.from(…, 'base64')` do Node: aceita sem `=` e o alfabeto de URL.
-fn decode(signature: &str) -> Option<Vec<u8>> {
+pub fn decode(signature: &str) -> Option<Vec<u8>> {
     // O Node ignora espaço em branco no meio do base64.
     let s: String = signature.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     let s = s.as_str();

@@ -282,6 +282,10 @@ impl UserErr {
         UserErr { title: title.into(), message: message.into(), vars: None }
     }
 
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
+
     pub(crate) fn with_var(mut self, key: &'static str, value: &str) -> Self {
         self.vars.get_or_insert_with(Default::default).insert(key, value.to_string());
         self

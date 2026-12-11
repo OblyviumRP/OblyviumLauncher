@@ -5,6 +5,7 @@ mod content;
 mod instances;
 mod msft;
 mod play;
+mod skins;
 mod tray;
 
 use std::path::PathBuf;
@@ -81,6 +82,16 @@ fn main() {
             commands::set_maximized,
             commands::open_data_folder,
             commands::load_distribution,
+            skins::skin_profile,
+            skins::upload_skin,
+            skins::reset_skin,
+            skins::set_cape,
+            skins::skin_library,
+            skins::add_skin_from_file,
+            skins::add_skin_from_current,
+            skins::rename_library_skin,
+            skins::remove_library_skin,
+            skins::apply_library_skin,
             commands::select_server,
             commands::select_profile,
             commands::update_profile,

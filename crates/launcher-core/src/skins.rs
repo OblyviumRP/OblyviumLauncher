@@ -98,6 +98,12 @@ pub fn validate(png: &[u8]) -> Result<(), SkinError> {
     }
 }
 
+/// `data:image/png;base64,…`, como o `bufToDataUrl` da 5.x.
+pub fn to_data_url(png: &[u8]) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    format!("data:image/png;base64,{}", STANDARD.encode(png))
+}
+
 pub fn variant_of(v: &str) -> &'static str {
     if v.eq_ignore_ascii_case("slim") {
         "slim"
