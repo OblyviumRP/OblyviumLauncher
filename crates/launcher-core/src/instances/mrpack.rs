@@ -39,6 +39,8 @@ pub enum MrpackError {
     Store(StoreError),
     Download(String),
     Io(String),
+    /// Erro da Modrinth (a casca mostra com o texto da aba de conteúdo).
+    Content(crate::profile_content::ContentError),
 }
 
 impl MrpackError {
@@ -58,6 +60,7 @@ impl MrpackError {
             MrpackError::Store(_) => "STORE",
             MrpackError::Download(_) => "DOWNLOAD",
             MrpackError::Io(_) => "IO",
+            MrpackError::Content(_) => "CONTENT",
         }
     }
 }
@@ -75,6 +78,7 @@ impl fmt::Display for MrpackError {
             MrpackError::Cancelled => write!(f, "Cancelado"),
             MrpackError::Store(e) => write!(f, "{e}"),
             MrpackError::Download(e) | MrpackError::Io(e) => write!(f, "{e}"),
+            MrpackError::Content(e) => write!(f, "{e}"),
         }
     }
 }
@@ -342,6 +346,64 @@ fn write_zip(game_dir: &Path, dest: &Path, index: &Value, embed: &[&String]) -> 
     result
 }
 
+/// `installFromModrinth`: baixa o `.mrpack` da versão escolhida (conferindo o sha512) e importa com o nome, a origem
+/// e o ícone do projeto. O arquivo baixado é apagado no fim.
+pub async fn install_from_modrinth(
+    m: &Modrinth,
+    client: &reqwest::Client,
+    data: &Path,
+    project_id: &str,
+    url_ok: &(dyn Fn(&str) -> bool + Sync),
+    cancel: &AtomicBool,
+    events: &Events<'_>,
+) -> Result<Instance, MrpackError> {
+    let project = m.project(project_id).await.map_err(MrpackError::Content)?;
+    if project.project_type != "modpack" {
+        return Err(MrpackError::NotModpack);
+    }
+    let ver = m.modpack_version(&project.id).await.map_err(MrpackError::Content)?;
+    let Some(ver) = ver else { return Err(MrpackError::UnsupportedLoader("NeoForge/Quilt".into())) };
+    let file = ver.files.iter().find(|f| f.primary).or(ver.files.first()).ok_or(MrpackError::NotModpack)?;
+    // O id vira nome de arquivo: só letras e números.
+    if ver.id.is_empty() || !ver.id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(MrpackError::BadPath(ver.id.clone()));
+    }
+    let tmp = store::root(data).join(".baixando").join(format!("{}.mrpack", ver.id));
+    (events.status)(&format!("Baixando {}", project.title));
+    let sha512 = file.hashes.get("sha512").map(String::as_str).unwrap_or_default();
+    let label = file.filename.as_deref().unwrap_or_default();
+    let result = async {
+        m.download_checked(&file.url, &tmp, Algo::Sha512, sha512, label).await.map_err(MrpackError::Content)?;
+        let icon = match project.rest.get("icon_url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
+            Some(u) => fetch_icon(client, u).await,
+            None => None,
+        };
+        let source = json!({ "kind": "modrinth", "projectId": project.id, "versionId": ver.id, "name": project.title, "version": ver.version_number });
+        let o = ImportOptions {
+            name: Some(&project.title),
+            source: Some(source),
+            icon: icon.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())),
+            url_ok,
+            cancel,
+            events,
+        };
+        import_file(client, data, &tmp, &o).await
+    }
+    .await;
+    let _ = fs::remove_file(&tmp);
+    result
+}
+
+/// Ícone do projeto com 15 s de prazo; a extensão vem da URL (fora da lista vira `.png`). Erro: sem ícone.
+async fn fetch_icon(client: &reqwest::Client, url: &str) -> Option<(Vec<u8>, String)> {
+    let res = client.get(url).timeout(std::time::Duration::from_secs(15)).send().await.ok()?.error_for_status().ok()?;
+    let bytes = res.bytes().await.ok()?.to_vec();
+    let path = url::Url::parse(url).ok()?.path().to_lowercase();
+    let ext = Path::new(&path).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let ext = if store::ICON_EXT.contains(&ext.as_str()) { ext } else { ".png".into() };
+    Some((bytes, ext))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,4 +586,59 @@ mod tests {
         assert_eq!((back.mc_version.as_str(), back.loader.as_str()), ("1.20.1", "fabric"));
         assert_eq!(export_file(&m, data, "naoexiste", &dest, "1").await.unwrap_err(), MrpackError::NotFound);
     }
+
+    /// Modrinth de teste com um modpack (P) cujo arquivo é um `.mrpack` montado aqui, e um mod (M).
+    fn modpack_server(mrpack: Vec<u8>) -> crate::testserver::Server {
+        let sha512 = hex_of(Algo::Sha512, &mrpack);
+        crate::testserver::serve_fn(move |req| {
+            let base = format!("http://{}", req.headers.get("host").cloned().unwrap_or_default());
+            match req.path.as_str() {
+                "/v2/project/P" => crate::testserver::Reply::json(200, &json!({ "id": "P", "slug": "pack", "title": "Pack Legal", "project_type": "modpack", "icon_url": format!("{base}/icon.webp") })),
+                "/v2/project/M" => crate::testserver::Reply::json(200, &json!({ "id": "M", "slug": "mod", "title": "Mod", "project_type": "mod" })),
+                "/v2/project/P/version" => crate::testserver::Reply::json(200, &json!([{
+                    "id": "ver1", "project_id": "P", "version_number": "1.2", "version_type": "release", "loaders": ["fabric"],
+                    "files": [{ "url": format!("{base}/files/pack.mrpack"), "filename": "pack.mrpack", "primary": true, "hashes": { "sha512": sha512 } }]
+                }])),
+                "/files/pack.mrpack" => crate::testserver::Reply::bytes(200, mrpack.clone()),
+                "/icon.webp" => crate::testserver::Reply::bytes(200, b"RIFFwebp".to_vec()),
+                _ => crate::testserver::Reply::json(404, &json!({})),
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn installs_a_modrinth_modpack() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("dados");
+        let file = pack(tmp.path(), Some(index(json!([]))), &[("overrides/options.txt", b"x")]);
+        let srv = modpack_server(fs::read(file).unwrap());
+        let m = Modrinth::with_api("6.0.0", &format!("{}/v2", srv.base)).unwrap();
+        let client = crate::download::client("6.0.0").unwrap();
+        let seen = Mutex::new(Vec::new());
+        let status = |s: &str| seen.lock().unwrap().push(s.to_string());
+        let progress = |_: crate::download::engine::Progress| {};
+        let ev = Events { status: &status, progress: &progress };
+        let inst = install_from_modrinth(&m, &client, &data, "P", &allowed_url, &AtomicBool::new(false), &ev).await.unwrap();
+        assert_eq!(inst.name, "Pack Legal");
+        let src = inst.source.clone().unwrap();
+        assert_eq!((src["kind"].as_str(), src["projectId"].as_str(), src["versionId"].as_str(), src["version"].as_str()), (Some("modrinth"), Some("P"), Some("ver1"), Some("1.2")));
+        assert!(store::icon_path(&data, &inst).is_some_and(|p| p.extension().unwrap() == "webp"), "ícone com a extensão da URL");
+        assert!(store::game_dir(&data, &inst.id).unwrap().join("options.txt").exists());
+        assert_eq!(seen.lock().unwrap()[0], "Baixando Pack Legal");
+        let leftovers = fs::read_dir(store::root(&data).join(".baixando")).map(|d| d.count()).unwrap_or(0);
+        assert_eq!(leftovers, 0, "o .mrpack baixado some");
+    }
+
+    #[tokio::test]
+    async fn refuses_a_mod_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let srv = modpack_server(Vec::new());
+        let m = Modrinth::with_api("6.0.0", &format!("{}/v2", srv.base)).unwrap();
+        let client = crate::download::client("6.0.0").unwrap();
+        let (status, progress) = (|_: &str| {}, |_: crate::download::engine::Progress| {});
+        let ev = Events { status: &status, progress: &progress };
+        let e = install_from_modrinth(&m, &client, tmp.path(), "M", &allowed_url, &AtomicBool::new(false), &ev).await.unwrap_err();
+        assert_eq!(e, MrpackError::NotModpack);
+    }
+
 }
