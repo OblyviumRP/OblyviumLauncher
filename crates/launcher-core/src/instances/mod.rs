@@ -6,6 +6,9 @@ pub mod install;
 pub mod meta;
 pub mod store;
 
+#[cfg(test)]
+mod golden;
+
 use crate::launch::maven::{js_string, number};
 use serde_json::Value;
 use std::path::Path;
