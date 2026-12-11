@@ -2,16 +2,16 @@
 // do Rust; a Fase 2c trouxe status, notícias, notificações e changelog. A Fase 4c trouxe o Jogar, o Verificar, o Parar
 // e os avisos de memória e de Vulkan. A Fase 5a trouxe a aba de conteúdo, a Descobrir (Modrinth e CurseForge), o `.oblyvium`,
 // as capturas e o log. A Fase 5b2 trouxe os modpacks dos jogadores (criar, `.mrpack`, editar, mundos e arquivos). A Fase 5c
-// trouxe as skins e os relatórios de queda. O resto (o atualizador) ainda é a simulação (mock.ts).
+// trouxe as skins e os relatórios de queda. A Fase 6a trouxe o atualizador. Nada mais vem da simulação (mock.ts).
 import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { createMockBackend } from './mock'
 import { t } from '@/i18n'
 import { PROFILE_ICONS } from './profile-icons'
 import { render } from './richtext'
 import { UserError } from './types'
-import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, CrashDraft, FeedItem, FileEntry, GameSettings, InstanceSettings, LaunchHandlers, LauncherSettings, LaunchProgress, LibrarySkin, LoaderId, PackMod, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo, SkinProfile, TaskHandlers } from './types'
+import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, CrashDraft, FeedItem, FileEntry, GameSettings, InstanceSettings, LaunchHandlers, LauncherSettings, LaunchProgress, LibrarySkin, LoaderId, PackMod, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo, SkinProfile, TaskHandlers, UpdateEvent } from './types'
 
 /** Contas na ordem em que entraram e a selecionada (AccountsView do Rust). */
 type AccountsView = { list: AccountInfo[]; selected: string | null }
@@ -148,7 +148,6 @@ const rethrow = (title: string) => (e: unknown): never => {
 export async function createTauriBackend(): Promise<Backend> {
   // As leituras do contrato são síncronas: saem deste retrato, e cada alteração atualiza o retrato e manda o comando.
   const snap = await invoke<Snapshot>('boot_snapshot')
-  const mock = createMockBackend()
   const win = getCurrentWindow()
   const fail = (cmd: string) => (e: unknown) => console.error(`[tauri] ${cmd}`, e)
   let view: DistroView | null = null
@@ -198,7 +197,6 @@ export async function createTauriBackend(): Promise<Backend> {
     }, rethrow(title))
 
   return {
-    ...mock,
     kind: 'tauri',
     appVersion: snap.appVersion,
     isDev: import.meta.env.DEV,
@@ -509,6 +507,22 @@ export async function createTauriBackend(): Promise<Backend> {
     prepareLaunchFailureReport: () => invoke<CrashDraft | null>('prepare_launch_failure_report'),
     pendingCrashReport: () => invoke<CrashDraft | null>('pending_crash_report'),
     dismissCrashReport: () => invoke<void>('dismiss_crash_report'),
+
+    onUpdate(cb) {
+      // O Rust não busca sozinho: a primeira busca e a repetição de 30 min saem daqui, com o ouvinte já registrado.
+      void listen<UpdateEvent>('update', (e) => cb(e.payload)).then(() => {
+        invoke('check_update').catch(fail('check_update'))
+        setInterval(() => invoke('check_update').catch(fail('check_update')), 30 * 60 * 1000)
+      })
+    },
+    checkForUpdate() {
+      invoke('check_update').catch(fail('check_update'))
+    },
+    checkForUpdateNow: () => invoke<'none' | 'update' | 'error'>('check_update_now').catch(() => 'error' as const),
+    downloadUpdate() {
+      invoke('download_update').catch(fail('download_update'))
+    },
+    installUpdate: () => invoke<void>('install_update').catch(rethrow('Jogo aberto')),
     sendCrashReport: (draft, description) =>
       invoke<void>('send_crash_report', { draft, description }).catch(rethrow('Relatório não enviado')),
     prepareLogReport: (serverId, profileId) =>

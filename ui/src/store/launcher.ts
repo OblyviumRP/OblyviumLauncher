@@ -183,11 +183,7 @@ export const useLauncher = create<State>()(
           } else if (e.kind === 'ready') {
             set({ update: { state: 'ready', version: e.version } })
             get().patchTask('launcher-update', { status: 'done', progress: 100, detail: t('Pronta para instalar'), finishedAt: Date.now() })
-            try {
-              b.installUpdate()
-            } catch (err) {
-              get().showError(err)
-            }
+            Promise.resolve(b.installUpdate()).catch((err) => get().showError(err))
           } else if (e.kind === 'error') {
             if (cur.state === 'downloading') get().patchTask('launcher-update', { status: 'error', detail: t('Falha no download'), finishedAt: Date.now() })
             set({ update: { state: 'error', message: e.message } })
@@ -359,11 +355,7 @@ export const useLauncher = create<State>()(
       updateLauncher: () => {
         const u = get().update
         if (u.state === 'ready') {
-          try {
-            backend().installUpdate()
-          } catch (err) {
-            get().showError(err)
-          }
+          Promise.resolve(backend().installUpdate()).catch((err) => get().showError(err))
           return
         }
         if (u.state !== 'available') return

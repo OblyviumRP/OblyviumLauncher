@@ -345,7 +345,7 @@ export interface Backend {
   checkForUpdate(): void
   checkForUpdateNow(): Promise<'none' | 'update' | 'error'>
   downloadUpdate(): void
-  installUpdate(): void
+  installUpdate(): void | Promise<void>
   changelog(): Promise<ChangelogRelease | null>
   openExternal(url: string): void
   showFile(path: string): void

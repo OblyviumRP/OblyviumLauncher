@@ -7,7 +7,7 @@ use launcher_core::crash::net::{self, Checks, Sent};
 use launcher_core::crash::text::{drop_file, ram_mb, Redactor};
 use launcher_core::crash::{windows, Report, ReportFile, System};
 use launcher_core::download::hash::{hash_file, Algo};
-use launcher_core::{download, status};
+use launcher_core::{download, status, update};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,13 @@ pub struct FailureText {
     pub message: String,
 }
 
-/// O `CrashDraft` da tela (sem `update`: o relatório de atualização fica para o atualizador).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct UpdateInfo {
+    pub from: String,
+    pub to: String,
+}
+
+/// O `CrashDraft` da tela.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CrashDraft {
@@ -42,6 +48,8 @@ pub struct CrashDraft {
     pub drops: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<FailureText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<UpdateInfo>,
 }
 
 /// `relatorios.json`: quando saiu o último relatório de log e os hashes dos logs já enviados.
@@ -156,7 +164,7 @@ fn run_collect(j: Job) -> Report {
 }
 
 fn draft(server_id: String, code: i32, r: Report) -> CrashDraft {
-    CrashDraft { server_id, code, manual: false, log_hash: None, files: r.files, system: r.system, drops: None, failure: None }
+    CrashDraft { server_id, code, manual: false, log_hash: None, files: r.files, system: r.system, drops: None, failure: None, update: None }
 }
 
 #[tauri::command]
@@ -224,9 +232,23 @@ pub async fn prepare_launch_failure_report(state: State<'_, AppState>) -> Result
     Ok(Some(d))
 }
 
-/// Só o `hs_err` que ficou da última vez; a falha de atualização fica para o atualizador.
+/// A falha de atualização primeiro, depois o `hs_err` que ficou da última vez.
 #[tauri::command]
-pub async fn pending_crash_report(state: State<'_, AppState>) -> Result<Option<CrashDraft>, ()> {
+pub async fn pending_crash_report(app: AppHandle, state: State<'_, AppState>) -> Result<Option<CrashDraft>, ()> {
+    let current = app.package_info().version.to_string();
+    let (dir, red) = (state.launcher_dir.clone(), redactor(&commands::lock(&state)));
+    let failed = blocking(move || {
+        let f = update::pending_failure(&dir, &current, now_ms())?;
+        let r = collect::update_failure_report(&dir, &f, &red, windows::gpus(&windows::powershell), now_ms());
+        Some((f, r))
+    })
+    .await
+    .flatten();
+    if let Some((f, r)) = failed {
+        let mut d = draft("launcher".into(), -2, r);
+        d.update = Some(UpdateInfo { from: f.from, to: f.to });
+        return Ok(Some(d));
+    }
     let Ok(data) = play::data_dir(&state) else { return Ok(None) };
     let dir = state.launcher_dir.clone();
     let Some(found) = blocking(move || collect::pending_hs_err(&data.join("instances"), collect::read_seen(&dir), now_ms())).await.flatten() else {
@@ -242,6 +264,7 @@ pub async fn pending_crash_report(state: State<'_, AppState>) -> Result<Option<C
 
 #[tauri::command(async)]
 pub fn dismiss_crash_report(state: State<'_, AppState>) {
+    update::clear_pending(&state.launcher_dir);
     collect::write_seen(&state.launcher_dir, now_ms());
 }
 
@@ -350,6 +373,7 @@ mod tests {
             system: launcher_core::crash::collect::system("21".into(), 4096, vec![], vec![]),
             drops: None,
             failure: None,
+            update: None,
         }
     }
 
@@ -371,5 +395,19 @@ mod tests {
         // A tela manda de volta sem as chaves opcionais.
         let back: CrashDraft = serde_json::from_value(serde_json::to_value(draft()).unwrap()).unwrap();
         assert_eq!(back, draft());
+    }
+
+    #[test]
+    fn update_failure_draft_json() {
+        let mut d = draft();
+        d.server_id = "launcher".into();
+        d.code = -2;
+        d.update = Some(UpdateInfo { from: "6.0.0-beta.1".into(), to: "6.0.0-beta.2".into() });
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v["serverId"], "launcher");
+        assert_eq!(v["code"], -2);
+        assert_eq!(v["update"], json!({"from": "6.0.0-beta.1", "to": "6.0.0-beta.2"}));
+        assert_eq!(serde_json::from_value::<CrashDraft>(v).unwrap(), d);
+        assert!(serde_json::to_value(draft()).unwrap().get("update").is_none());
     }
 }
