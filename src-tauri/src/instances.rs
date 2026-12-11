@@ -147,12 +147,14 @@ fn worlds_in(saves: &Path) -> Vec<World> {
     out
 }
 
-/// Nome com separador (ou `.`/`..`) é ignorado, como o `path.basename(folder) !== folder` da 5.x.
+/// Só um nome comum de pasta, como o `path.basename(folder) !== folder` da 5.x; o resto é ignorado. Além da 5.x,
+/// `.`, `..` e nomes com `:` (no Windows, `C:` sairia de `saves`) também.
 fn remove_world_in(saves: &Path, folder: &str, trash: &dyn Fn(&Path) -> Result<(), String>) -> Result<(), UserErr> {
-    if folder.is_empty() || folder == "." || folder == ".." || folder.contains(['/', '\\']) {
+    if folder.contains(['/', '\\', ':']) {
         return Ok(());
     }
-    trash(&saves.join(folder)).map_err(|_| UserErr::new("Não foi possível excluir o mundo", "Feche o jogo e tente de novo."))
+    let Some(world) = download::safe_join(saves, folder) else { return Ok(()) };
+    trash(&world).map_err(|_| UserErr::new("Não foi possível excluir o mundo", "Feche o jogo e tente de novo."))
 }
 
 #[tauri::command]
@@ -443,7 +445,7 @@ mod tests {
             removed.lock().unwrap().push(p.to_path_buf());
             Ok(())
         };
-        for bad in ["a/b", "a\\b", "..", ".", ""] {
+        for bad in ["a/b", "a\\b", "..", ".", "", "C:", "C:a", "a:b"] {
             remove_world_in(&saves, bad, &trash).unwrap();
         }
         assert!(removed.lock().unwrap().is_empty());
