@@ -287,6 +287,18 @@ pub async fn find_blocked(m: &Modrinth, cf: &CurseForge, game_dir: &Path, blockl
 /// O `disableBlockedContent` da 5.x: desliga o que `find_blocked` achar e devolve o que conseguiu desligar.
 /// Sem Modrinth, a conferência é pulada inteira (fail-open, como a 5.x).
 pub async fn disable_blocked(m: &Modrinth, cf: &CurseForge, game_dir: &Path, blocklist: &HashSet<String>) -> Vec<BlockedItem> {
+    disable_blocked_with(m, cf, game_dir, blocklist, &crate::instance::move_to_trash).await
+}
+
+/// Diferença da 5.x: um `<mod>.disabled` que já existe não segura o mod proibido ligado (a 5.x desistia e o jogo
+/// abria com ele). O que estava no caminho vai para a lixeira e o mod é desligado.
+pub async fn disable_blocked_with(
+    m: &Modrinth,
+    cf: &CurseForge,
+    game_dir: &Path,
+    blocklist: &HashSet<String>,
+    trash: &(dyn Fn(&Path) -> Result<(), String> + Sync),
+) -> Vec<BlockedItem> {
     let found = match find_blocked(m, cf, game_dir, blocklist).await {
         Ok(f) => f,
         Err(e) => {
@@ -296,8 +308,16 @@ pub async fn disable_blocked(m: &Modrinth, cf: &CurseForge, game_dir: &Path, blo
     };
     let mut disabled = Vec::new();
     for item in found {
-        match set_enabled(game_dir, item.kind, &item.file_name, false) {
-            Ok(_) => disabled.push(item),
+        let mut done = set_enabled(game_dir, item.kind, &item.file_name, false).map(|_| ()).map_err(|e| e.to_string());
+        if done.is_err() && item.kind == Kind::Mod {
+            let stale = folder(game_dir, Kind::Mod).join(format!("{}{}", item.file_name, super::DISABLED));
+            if stale.exists() {
+                eprintln!("[conteudo] {} estava no caminho do mod proibido; indo para a lixeira", stale.display());
+                done = trash(&stale).and_then(|_| set_enabled(game_dir, item.kind, &item.file_name, false).map(|_| ()).map_err(|e| e.to_string()));
+            }
+        }
+        match done {
+            Ok(()) => disabled.push(item),
             Err(e) => eprintln!("[conteudo] não desligou {} proibido: {e}", item.file_name),
         }
     }
@@ -543,6 +563,23 @@ mod tests {
         assert!(dir.path().join("mods/sodium-1.0.jar.disabled").exists());
         assert!(dir.path().join("mods/iris-1.0.jar").exists());
         assert!(enabled_resource_packs(dir.path()).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_decoy_disabled_file_does_not_keep_a_blocked_mod_on() {
+        let fake = mr_fake::start();
+        let dir = game(&[("mods/sodium-1.0.jar", "sodium 1.0"), ("mods/sodium-1.0.jar.disabled", "")]);
+        let list: HashSet<String> = ["sodium".to_string()].into();
+        let trashed = Mutex::new(Vec::new());
+        let trash = |p: &Path| {
+            trashed.lock().unwrap().push(p.file_name().unwrap().to_string_lossy().into_owned());
+            std::fs::remove_file(p).map_err(|e| e.to_string())
+        };
+        let off = disable_blocked_with(&mr(&fake), &cf_down(), dir.path(), &list, &trash).await;
+        assert_eq!(off.len(), 1);
+        assert_eq!(*trashed.lock().unwrap(), ["sodium-1.0.jar.disabled"]);
+        assert!(!dir.path().join("mods/sodium-1.0.jar").exists());
+        assert_eq!(std::fs::read_to_string(dir.path().join("mods/sodium-1.0.jar.disabled")).unwrap(), "sodium 1.0");
     }
 
     #[tokio::test]

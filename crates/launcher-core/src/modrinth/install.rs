@@ -142,7 +142,11 @@ impl Modrinth {
             match std::fs::remove_file(file_path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(ContentError::io(&e, file_path)),
+                Err(e) => {
+                    // O jogo segura o jar velho: tirar o novo para não ficarem as duas versões (o jogo cai com mod repetido).
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(ContentError::io(&e, file_path));
+                }
             }
         }
         eprintln!("[modrinth] atualizado {old} para {name}{suffix}");
@@ -301,6 +305,24 @@ mod tests {
         let ups = m.check_updates(&[(old.clone(), Kind::Mod)], &target()).await.unwrap();
         assert_eq!(m.update(&old, &ups[&old], Kind::Mod).await.unwrap(), "iris-2.0.jar.disabled");
         assert_eq!(ls(&dir.path().join("mods")), ["iris-2.0.jar.disabled"]);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn update_with_the_old_jar_held_by_the_game_leaves_only_the_old_one() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let fake = fake::start();
+        let m = mr(&fake);
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("mods/iris-1.0.jar");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, "iris 1.0").unwrap();
+        let ups = m.check_updates(&[(old.clone(), Kind::Mod)], &target()).await.unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&old).unwrap();
+        let err = m.update(&old, &ups[&old], Kind::Mod).await.unwrap_err();
+        drop(held);
+        assert_eq!(err.code, Code::Io(std::io::ErrorKind::ResourceBusy));
+        assert_eq!(ls(&dir.path().join("mods")), ["iris-1.0.jar"]);
     }
 
     #[tokio::test]

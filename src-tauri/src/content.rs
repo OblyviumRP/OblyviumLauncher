@@ -189,6 +189,8 @@ pub async fn update_content(
     let dir = game_dir_of(&state, &server_id, &profile_id)?;
     let key = pending_key(&dir, kind, &file_name);
     let Some(version) = lock(&content.pending).get(&key).cloned() else { return Ok(()) };
+    let _turn = content.install.lock().await;
+    let _hold = play::hold(&state, "Feche o jogo e tente de novo.")?;
     describe::update_file(&state.modrinth, &dir, kind, &file_name, &version).await.map_err(|e| err("Não foi possível atualizar", e))?;
     lock(&content.pending).remove(&key);
     Ok(())
@@ -612,6 +614,7 @@ pub async fn content_install(state: State<'_, AppState>, content: State<'_, Cont
     let target = modrinth::server_target(server);
     let blocklist = modrinth::blocklist(server);
     let _turn = content.install.lock().await;
+    let _hold = play::hold(&state, "Feche o jogo e tente de novo.")?;
     let pack = describe::modpack_projects(m, cf, server, &sel.data.join("common"), &sel.dir, true, &content.packs).await.map_err(|e| err(TITLE, e))?;
     let installed = describe::installed_projects(m, cf, &sel.dir).await.map_err(|e| err(TITLE, e))?;
     let done = if curseforge::is_id(&project_id) {
@@ -684,9 +687,7 @@ pub async fn import_additions(app: AppHandle, state: State<'_, AppState>, file: 
     let d = additions::describe(&path).map_err(|e| additions_err(TITLE, e))?;
     let server_id = d.server.id;
     commands::distro(&state).and_then(|x| x.server(&server_id).map(|_| ())).ok_or_else(|| UserErr::new(NOT_FOUND, GONE))?;
-    if play::is_busy(&state) {
-        return Err(UserErr::new("Jogo aberto", "Feche o jogo antes de importar as adições."));
-    }
+    let _hold = play::hold(&state, "Feche o jogo antes de importar as adições.")?;
     let profile = commands::lock(&state).profiles(&server_id).selected;
     let dir = game_dir_of(&state, &server_id, &profile)?;
     let client = download::client(&app.package_info().version.to_string()).map_err(|e| UserErr::new(TITLE, e))?;

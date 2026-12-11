@@ -418,9 +418,21 @@ pub fn launcher_presence(state: &AppState, reset_timer: bool) {
     }
 }
 
-/// Uma abertura em andamento ou um jogo rodando (`isBusy() || isRunning()` da 5.x).
-pub(crate) fn is_busy(state: &AppState) -> bool {
-    lock(&state.play.game).is_some() || state.play.busy.load(SeqCst)
+/// O "ocupado" do Jogar, segurado enquanto o conteúdo do perfil muda: o Jogar e o Verificar não começam no meio.
+pub(crate) struct Hold<'a>(&'a AppState);
+
+impl Drop for Hold<'_> {
+    fn drop(&mut self) {
+        self.0.play.busy.store(false, SeqCst);
+    }
+}
+
+/// `Err` com o jogo aberto ou uma abertura em andamento. Diferença da 5.x, que só conferia no começo da importação.
+pub(crate) fn hold<'a>(state: &'a AppState, message: &str) -> Result<Hold<'a>, UserErr> {
+    if lock(&state.play.game).is_some() || state.play.busy.swap(true, SeqCst) {
+        return Err(UserErr::new("Jogo aberto", message));
+    }
+    Ok(Hold(state))
 }
 
 /// Marca ocupado; `None` se já há uma abertura ou um jogo rodando (a 5.x devolve `false`).
