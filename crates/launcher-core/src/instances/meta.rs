@@ -115,7 +115,8 @@ impl Meta {
                 Ok(r) if !(tries > 0 && RETRY_STATUS.contains(&r.status().as_u16())) => {
                     return Err(MetaError::Unavailable(format!("HTTP {} em {url}", r.status().as_u16())))
                 }
-                Err(e) if !(tries > 0 && (e.is_timeout() || e.is_connect())) => return Err(MetaError::Unavailable(e.to_string())),
+                // O `got` repetia qualquer erro de rede (ECONNRESET, EPIPE, EAI_AGAIN...), não só conexão e tempo.
+                Err(e) if !(tries > 0 && !e.is_builder()) => return Err(MetaError::Unavailable(e.to_string())),
                 _ => tokio::time::sleep(Duration::from_secs(1 << (2 - tries))).await,
             }
         }
@@ -131,10 +132,8 @@ impl Meta {
 
     pub async fn game_versions(&self) -> Result<Vec<GameVersion>, MetaError> {
         let m = self.minecraft_manifest().await?;
-        Ok(m["versions"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        Ok(list(&m, "versions")?
+            .iter()
             .map(|v| GameVersion { id: s(&v["id"]), kind: s(&v["type"]), release_time: s(&v["releaseTime"]) })
             .collect())
     }
@@ -146,10 +145,8 @@ impl Meta {
         }
         let m = self.loader_manifest(loader).await?;
         Ok(Some(
-            m["gameVersions"]
-                .as_array()
-                .into_iter()
-                .flatten()
+            list(&m, "gameVersions")?
+                .iter()
                 .filter(|g| g["id"] != PLACEHOLDER && (loader == "fabric" || g["loaders"].as_array().is_some_and(|l| !l.is_empty())))
                 .map(|g| s(&g["id"]))
                 .collect(),
@@ -162,7 +159,7 @@ impl Meta {
         }
         let m = self.loader_manifest(loader).await?;
         let want = if loader == "fabric" { PLACEHOLDER } else { mc };
-        let gv = m["gameVersions"].as_array().into_iter().flatten().find(|g| g["id"] == want);
+        let gv = list(&m, "gameVersions")?.iter().find(|g| g["id"] == want);
         Ok(gv
             .and_then(|g| g["loaders"].as_array())
             .into_iter()
@@ -199,10 +196,7 @@ impl Meta {
 
     async fn resolve_remote(&self, mc: &str, loader: &str, loader_version: Option<&str>) -> Result<Value, MetaError> {
         let m = self.minecraft_manifest().await?;
-        let entry = m["versions"]
-            .as_array()
-            .and_then(|l| l.iter().find(|v| v["id"] == mc))
-            .ok_or_else(|| MetaError::NoVersion(mc.into()))?;
+        let entry = list(&m, "versions")?.iter().find(|v| v["id"] == mc).ok_or_else(|| MetaError::NoVersion(mc.into()))?;
         let base = self.get_json(entry["url"].as_str().unwrap_or_default()).await?;
         if loader == "vanilla" {
             return Ok(base);
@@ -224,6 +218,11 @@ impl Meta {
 }
 
 /// `libKey`: `grupo:artefato[:classificador]`.
+/// A lista do manifesto. Sem ela o JS da 5.x quebrava com TypeError, que no `resolve` cai na cópia.
+fn list<'a>(m: &'a Value, key: &str) -> Result<&'a Vec<Value>, MetaError> {
+    m[key].as_array().ok_or_else(|| MetaError::Unavailable(format!("A meta da Modrinth veio sem {key}")))
+}
+
 fn lib_key(name: &str) -> String {
     let main = name.split('@').next().unwrap_or("");
     let p: Vec<&str> = main.split(':').collect();
@@ -396,6 +395,18 @@ mod tests {
         let offline = Meta::with_base(&dead_base()).unwrap();
         assert_eq!(offline.resolve(tmp.path(), "1.21", "vanilla", None).await.unwrap(), v);
         assert!(matches!(offline.resolve(tmp.path(), "1.20", "vanilla", None).await, Err(MetaError::Unavailable(_))));
+    }
+
+    #[tokio::test]
+    async fn manifest_without_a_list_uses_the_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("instancias-meta");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("1.21-vanilla-base.json"), r#"{"id":"copia"}"#).unwrap();
+        let srv = meta_server(vec![("/minecraft/v0/manifest.json", json!({}))]);
+        let m = Meta::with_base(&srv.base).unwrap();
+        assert_eq!(m.resolve(tmp.path(), "1.21", "vanilla", None).await.unwrap(), json!({ "id": "copia" }));
+        assert!(matches!(m.game_versions().await, Err(MetaError::Unavailable(_))), "o JS quebrava em m.versions.map");
     }
 
     #[tokio::test]

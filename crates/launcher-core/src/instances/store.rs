@@ -137,7 +137,8 @@ fn icon_name_ok(name: &str) -> bool {
 
 fn positive_round(v: &Value) -> Option<u64> {
     let n = js_number(v);
-    (n > 0.0).then(|| (n + 0.5).floor() as u64)
+    // `Math.round` de 1e400 dá Infinity, que o JSON grava como null.
+    (n > 0.0 && n.is_finite()).then(|| (n + 0.5).floor() as u64)
 }
 
 /// `normalize` da 5.x: corrige o que vier do arquivo. `None` se não for objeto.
@@ -310,7 +311,8 @@ fn copy_tree(from: &Path, to: &Path, skip_top: &[&str]) -> std::io::Result<()> {
             continue;
         }
         let (src, dst) = (e.path(), to.join(&name));
-        if e.file_type()?.is_dir() {
+        // `is_dir` do caminho segue o link: pasta ligada (junção) é copiada pelo conteúdo.
+        if src.is_dir() {
             copy_tree(&src, &dst, &[])?;
         } else {
             fs::copy(&src, &dst)?;
@@ -384,6 +386,7 @@ mod tests {
 
     #[test]
     fn normalize_fixes_whatever_is_on_disk() {
+        assert_eq!(normalize(&json!({ "ramMb": "1e400" }), "x").unwrap().ram_mb, None, "Infinity vira null no JSON");
         assert_eq!(normalize(&json!("texto"), "inst-00000000"), None);
         assert_eq!(normalize(&Value::Null, "inst-00000000"), None);
         let i = normalize(

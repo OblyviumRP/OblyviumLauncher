@@ -130,10 +130,12 @@ pub fn maven_path(coord: &str) -> String {
     let main = at.next().unwrap_or("");
     let ext = at.next().unwrap_or("jar");
     let p: Vec<&str> = main.split(':').collect();
-    let (a, v) = (p.get(1).copied().unwrap_or("undefined"), p.get(2).copied().unwrap_or("undefined"));
+    // Parte ausente: o `join` do JS escreve "", o template escreve "undefined".
+    let (a, v) = (p.get(1).copied(), p.get(2).copied());
     let c = p.get(3).filter(|c| !c.is_empty()).map(|c| format!("-{c}")).unwrap_or_default();
     let mut parts: Vec<String> = p[0].split('.').map(String::from).collect();
-    parts.extend([a.to_string(), v.to_string(), format!("{a}-{v}{c}.{ext}")]);
+    let file = format!("{}-{}{c}.{ext}", a.unwrap_or("undefined"), v.unwrap_or("undefined"));
+    parts.extend([a.unwrap_or("").to_string(), v.unwrap_or("").to_string(), file]);
     parts.join("/")
 }
 
@@ -217,6 +219,15 @@ pub fn sha1(v: &Value) -> Option<(Algo, String)> {
     v.as_str().map(|h| (Algo::Sha1, h.to_string()))
 }
 
+/// Endereço vazio quando falta: o `downloadAll` da 5.x pulava o item sem `url`.
+fn url_of(v: &Value) -> String {
+    if js_truthy(v) {
+        js_string(v)
+    } else {
+        String::new()
+    }
+}
+
 fn lib_asset(libs: &Path, f: LibFile) -> Result<Asset, InstallError> {
     Ok(Asset { path: join(libs, &f.rel)?, url: f.url, size: f.size, hash: f.sha1.map(|h| (Algo::Sha1, h)) })
 }
@@ -239,12 +250,12 @@ pub fn files(common: &Path, version: &Value, index: &Value, p: &Platform) -> Res
     }
     let client = &version["downloads"]["client"];
     if js_truthy(client) {
-        out.push(Asset { url: js_string(&client["url"]), path: client_jar(common, version)?, size: client["size"].as_u64(), hash: sha1(&client["sha1"]) });
+        out.push(Asset { url: url_of(&client["url"]), path: client_jar(common, version)?, size: client["size"].as_u64(), hash: sha1(&client["sha1"]) });
     }
     let log = &version["logging"]["client"]["file"];
     if js_truthy(log) {
         let path = join(&common.join("assets").join("log_configs"), &js_name(&log["id"]))?;
-        out.push(Asset { url: js_string(&log["url"]), path, size: log["size"].as_u64(), hash: sha1(&log["sha1"]) });
+        out.push(Asset { url: url_of(&log["url"]), path, size: log["size"].as_u64(), hash: sha1(&log["sha1"]) });
     }
     let objects = common.join("assets").join("objects");
     for o in index["objects"].as_object().into_iter().flatten().map(|(_, o)| o) {
@@ -481,7 +492,16 @@ pub struct Job<'a> {
 
 /// Confere (hash, com cache) e baixa o que falta ou não bate.
 async fn fetch(j: &Job<'_>, list: &[Asset]) -> Result<(), InstallError> {
-    let bad = blocking(|| verify::invalid_until(list, Mode::Quick, j.cache, &|_, _| {}, j.cancel));
+    // Como o `downloadAll` da 5.x: sem endereço não entra, e o primeiro de cada caminho vale.
+    let mut seen = std::collections::HashSet::new();
+    let list: Vec<Asset> = list.iter().filter(|a| !a.url.is_empty() && seen.insert(a.path.clone())).cloned().collect();
+    // Progresso da conferência a cada 50 arquivos, como a fase `verify` da 5.x.
+    let tick = |done: usize, total: usize| {
+        if done.is_multiple_of(50) {
+            (j.events.progress)(engine::Progress { done: done as u64, total: total as u64, speed: 0, file: String::new() });
+        }
+    };
+    let bad = blocking(|| verify::invalid_until(&list, Mode::Quick, j.cache, &tick, j.cancel));
     if j.cancel.load(Ordering::Relaxed) {
         return Err(InstallError::Cancelled);
     }
@@ -726,7 +746,7 @@ mod tests {
         assert_eq!(maven_path("a:c:1:natives-windows"), "a/c/1/c-1-natives-windows.jar");
         assert_eq!(maven_path("a:c:1@zip"), "a/c/1/c-1.zip");
         assert_eq!(maven_path("a:c:1:extra@txt"), "a/c/1/c-1-extra.txt");
-        assert_eq!(maven_path("a:c"), "a/c/undefined/c-undefined.jar");
+        assert_eq!(maven_path("a:c"), "a/c//c-undefined.jar", "o join do JS escreve a parte ausente vazia");
     }
 
     #[test]
@@ -853,6 +873,13 @@ mod tests {
 
         let escape = json!({ "virtual": true, "objects": { "../../fora.txt": { "hash": h } } });
         assert!(matches!(copy_legacy_assets(&common, &version, &game, &escape), Err(InstallError::BadPath(_))));
+    }
+
+    #[test]
+    fn missing_urls_are_empty() {
+        assert_eq!(url_of(&Value::Null), "");
+        assert_eq!(url_of(&json!("")), "");
+        assert_eq!(url_of(&json!("https://x/a.jar")), "https://x/a.jar");
     }
 
     #[test]
