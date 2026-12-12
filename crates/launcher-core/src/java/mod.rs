@@ -72,7 +72,10 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    /// Pasta de dados com JDKs falsos (só o `javaw.exe`) e a sondagem falsa que responde por eles.
+    /// O sistema da máquina: os caminhos do tempdir usam o separador dela, e `root_of` corta por ele.
+    const OS: &str = std::env::consts::OS;
+
+    /// Pasta de dados com JDKs falsos (só o executável) e a sondagem falsa que responde por eles.
     struct Fx {
         dir: tempfile::TempDir,
         props: HashMap<PathBuf, Props>,
@@ -83,7 +86,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let mut props = HashMap::new();
             for (name, version) in jdks {
-                let exec = exec_from_root(&runtime_dir(dir.path(), "x64").join(name), "windows");
+                let exec = exec_from_root(&runtime_dir(dir.path(), "x64").join(name), OS);
                 fs::create_dir_all(exec.parent().unwrap()).unwrap();
                 fs::write(&exec, "").unwrap();
                 let p: Props = [("java.version", *version), ("sun.arch.data.model", "64"), ("os.arch", "amd64")]
@@ -96,7 +99,7 @@ mod tests {
         }
 
         fn exec(&self, name: &str) -> String {
-            exec_from_root(&runtime_dir(self.dir.path(), "x64").join(name), "windows").to_string_lossy().into_owned()
+            exec_from_root(&runtime_dir(self.dir.path(), "x64").join(name), OS).to_string_lossy().into_owned()
         }
 
         /// Resultado, avisos de status e quantas vezes sondou.
@@ -108,7 +111,7 @@ mod tests {
             };
             let seen = Mutex::new(Vec::new());
             let status = |s: &str| seen.lock().unwrap().push(s.to_string());
-            let found = find(current, self.dir.path(), range, "windows", "x64", &probe, &status);
+            let found = find(current, self.dir.path(), range, OS, "x64", &probe, &status);
             (found, seen.into_inner().unwrap(), calls.get())
         }
     }
