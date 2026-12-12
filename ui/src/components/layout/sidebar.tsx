@@ -1,4 +1,4 @@
-import { PanelLeftClose, PanelLeftOpen, Play, Plus } from 'lucide-react'
+import { PanelLeftClose, PanelLeftOpen, Play, Plus, Search } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
@@ -7,6 +7,7 @@ import { CreateInstanceDialog } from '@/components/shared/create-instance-dialog
 import { ProfileIcon, profileLabel } from '@/components/shared/profile-icon'
 import { ServerIcon } from '@/components/shared/server-art'
 import { OblyviumMark } from '@/components/shared/oblyvium-mark'
+import { Input } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
 import { Tooltip } from '@/components/ui/tooltip'
 import { footerNav, isActive, mainNav, type NavItem } from '@/config/navigation'
@@ -15,6 +16,10 @@ import { cn } from '@/lib/utils'
 import { isBusy, useLauncher, useServer } from '@/store/launcher'
 import { AccountSwitcher } from './account-switcher'
 import { SidebarItemMenu } from './sidebar-item-menu'
+
+/** A busca da biblioteca: sem acento e sem maiúsculas. */
+const fold = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+const matches = (name: string, query: string) => fold(name).includes(fold(query.trim()))
 
 const fade = { initial: { opacity: 0, x: -4 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: -4 }, transition: { duration: 0.12 } }
 
@@ -60,8 +65,8 @@ function NavLinkItem({ item, collapsed, badge }: { item: NavItem; collapsed: boo
 }
 
 /** Os servidores oficiais, fixos no topo: clique abre o perfil, ▶ já joga. Sem criar, remover nem reordenar. */
-function OfficialNav({ collapsed }: { collapsed: boolean }) {
-  const officials = useLauncher(useShallow((s) => s.servers.filter((x) => x.kind === 'official')))
+function OfficialNav({ collapsed, query = '' }: { collapsed: boolean; query?: string }) {
+  const officials = useLauncher(useShallow((s) => s.servers.filter((x) => x.kind === 'official' && matches(x.name, query))))
   const serverId = useLauncher((s) => s.serverId)
   const selectServer = useLauncher((s) => s.selectServer)
   const launchGame = useLauncher((s) => s.launchGame)
@@ -92,13 +97,13 @@ function OfficialNav({ collapsed }: { collapsed: boolean }) {
               navigate('/perfil')
             }}
             className={cn(
-              'flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-sm text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-              collapsed ? 'justify-center' : 'w-full pl-2 pr-14',
+              'flex h-12 shrink-0 cursor-pointer items-center gap-3 rounded-md text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+              collapsed ? 'w-full justify-center' : 'w-full pl-2 pr-14',
               on ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
             )}
           >
             <span className="relative">
-              <ServerIcon server={s} className="size-6" />
+              <ServerIcon server={s} className="size-8" />
               {playing && <span className="absolute -bottom-1 -right-1 size-2.5 rounded-full border-2 border-sidebar bg-success-fg" aria-hidden />}
             </span>
             {!collapsed && (
@@ -135,8 +140,8 @@ function OfficialNav({ collapsed }: { collapsed: boolean }) {
   )
 }
 
-function InstancesNav({ collapsed }: { collapsed: boolean }) {
-  const instances = useLauncher(useShallow((s) => s.servers.filter((x) => x.kind === 'instance')))
+function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: string }) {
+  const instances = useLauncher(useShallow((s) => s.servers.filter((x) => x.kind === 'instance' && matches(x.name, query))))
   const serverId = useLauncher((s) => s.serverId)
   const selectServer = useLauncher((s) => s.selectServer)
   const launch = useLauncher((s) => s.launch)
@@ -166,7 +171,7 @@ function InstancesNav({ collapsed }: { collapsed: boolean }) {
           <Tooltip content={t('Criar modpack')}>{add}</Tooltip>
         </span>
       )}
-      <div className="flex flex-col gap-0.5 overflow-y-auto">
+      <div className={cn('flex flex-col gap-0.5 overflow-y-auto', collapsed && '[scrollbar-width:none]')}>
         {instances.map((s) => {
           const on = s.id === serverId
           const playing = on && launch.state === 'running'
@@ -182,13 +187,13 @@ function InstancesNav({ collapsed }: { collapsed: boolean }) {
                 navigate('/perfil')
               }}
               className={cn(
-                'flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-sm text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                collapsed ? 'justify-center' : 'w-full pl-2 pr-8',
+                'flex h-12 shrink-0 cursor-pointer items-center gap-3 rounded-md text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                collapsed ? 'w-full justify-center' : 'w-full pl-2 pr-8',
                 on ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
               <span className="relative">
-                <ServerIcon server={s} className="size-6" />
+                <ServerIcon server={s} className="size-8" />
                 {playing && <span className="absolute -bottom-1 -right-1 size-2.5 rounded-full border-2 border-sidebar bg-success-fg" aria-hidden />}
               </span>
               {!collapsed && (
@@ -229,6 +234,10 @@ function InstancesNav({ collapsed }: { collapsed: boolean }) {
   )
 }
 
+/**
+ * Duas colunas: o trilho de ícones (páginas, console, configurações e conta), sempre visível, e a biblioteca
+ * (busca, servidores oficiais, seus modpacks e perfis), que o botão do trilho ou a tecla [ escondem.
+ */
 export function Sidebar() {
   const collapsed = useLauncher((s) => s.sidebarCollapsed)
   const toggle = useLauncher((s) => s.toggleSidebar)
@@ -239,122 +248,108 @@ export function Sidebar() {
   const activeTasks = useLauncher((s) => s.tasks.filter((x) => x.status === 'active').length)
   const launch = useLauncher((s) => s.launch)
   const locked = isBusy(launch.state)
+  const [query, setQuery] = useState('')
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
       if (e.key === '[' && !e.ctrlKey && !e.metaKey && !['INPUT', 'TEXTAREA'].includes(el.tagName) && !el.isContentEditable) toggle()
-
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [toggle])
 
-  const toggleBtn = (
-    <button
-      type="button"
-      onClick={toggle}
-      aria-label={collapsed ? t('Expandir menu') : t('Recolher menu')}
-      aria-expanded={!collapsed}
-      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-    >
-      {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
-    </button>
-  )
-
   return (
-    <motion.nav
-      aria-label={t('Navegação principal')}
-      initial={false}
-      animate={{ width: collapsed ? 56 : 240 }}
-      transition={{ type: 'spring', stiffness: 380, damping: 38 }}
-      className="flex h-full shrink-0 flex-col gap-5 overflow-hidden border-r border-border bg-sidebar px-2 py-3"
-    >
-      <div className={cn('flex items-center gap-2', collapsed ? 'flex-col' : 'justify-between pl-1.5')}>
-        <Link to="/" className="flex items-center gap-2.5 rounded-sm" aria-label={t('Oblyvium Launcher, início')}>
-          <OblyviumMark className="size-7 shrink-0 text-primary-light" />
-          <AnimatePresence initial={false}>
-            {!collapsed && (
-              <motion.span {...fade} className="whitespace-nowrap font-minecraft text-[11px] leading-none tracking-wide text-foreground">
-                OBLYVIUM
-              </motion.span>
-            )}
-          </AnimatePresence>
+    <>
+      <nav aria-label={t('Navegação principal')} className="flex h-full w-16 shrink-0 flex-col items-center gap-1.5 border-r border-border bg-sidebar py-3">
+        <Link to="/" className="mb-3 grid size-10 place-items-center rounded-md" aria-label={t('Oblyvium Launcher, início')}>
+          <OblyviumMark className="size-7 text-primary-light" />
         </Link>
-        {collapsed ? (
-          <Tooltip content={<span className="flex items-center gap-2">{t('Expandir menu')} <Kbd className="border-background/30 bg-transparent text-background">[</Kbd></span>}>{toggleBtn}</Tooltip>
-        ) : (
-          toggleBtn
-        )}
-      </div>
-
-      <div className="flex flex-col gap-0.5">
-        {mainNav.map((item) => (
-          <NavLinkItem key={item.to} item={item} collapsed={collapsed} badge={item.to === '/downloads' ? activeTasks : undefined} />
-        ))}
-      </div>
-
-      <OfficialNav collapsed={collapsed} />
-
-      <InstancesNav collapsed={collapsed} />
-
-      {server && server.kind === 'official' && profiles.length > 1 && (
-        <div className="flex min-h-0 flex-col gap-0.5">
-          {collapsed ? (
-            <span className="mx-2 mb-1 h-px bg-border" />
-          ) : (
-            <span className="flex items-center gap-2 whitespace-nowrap px-2.5 pb-1 font-mono text-2xs uppercase tracking-wider text-muted-2">
-              <ServerIcon server={server} className="size-4" />
-              <span className="truncate">{t('Perfis · {name}', { name: server.name })}</span>
-            </span>
-          )}
-          <div className="flex flex-col gap-0.5 overflow-y-auto">
-            {profiles.map((p) => {
-              const on = p.id === profileId
-              const playing = on && launch.state === 'running'
-              const btn = (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => selectProfile(p.id)}
-                  disabled={locked && !on}
-                  aria-pressed={on}
-                  aria-label={collapsed ? t('Perfil {name}', { name: profileLabel(p) }) : undefined}
-                  className={cn(
-                    'flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-sm text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                    collapsed ? 'justify-center' : 'px-2.5',
-                    on ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                  )}
-                >
-                  <span className="relative">
-                    <ProfileIcon name={p.icon} className={cn('size-[18px]', on && 'text-primary-light')} />
-                    {playing && <span className="absolute -bottom-1 -right-1 size-2.5 rounded-full border-2 border-sidebar bg-success-fg" aria-hidden />}
-                  </span>
-                  {!collapsed && <span className="truncate">{profileLabel(p)}</span>}
-                  {!collapsed && playing && <span className="ml-auto font-mono text-2xs text-success-fg">{t('jogando')}</span>}
-                </button>
-              )
-              return collapsed ? (
-                <Tooltip key={p.id} content={on ? t('{name} · selecionado', { name: profileLabel(p) }) : profileLabel(p)}>
-
-                  {btn}
-                </Tooltip>
-              ) : (
-                btn
-              )
-            })}
-          </div>
+        <div className="flex w-full flex-col gap-1 px-2.5">
+          {mainNav.map((item) => (
+            <NavLinkItem key={item.to} item={item} collapsed badge={item.to === '/downloads' ? activeTasks : undefined} />
+          ))}
         </div>
-      )}
+        <Tooltip content={<span className="flex items-center gap-2">{collapsed ? t('Mostrar biblioteca') : t('Esconder biblioteca')} <Kbd className="border-background/30 bg-transparent text-background">[</Kbd></span>}>
+          <button
+            type="button"
+            onClick={toggle}
+            aria-label={collapsed ? t('Mostrar biblioteca') : t('Esconder biblioteca')}
+            aria-expanded={!collapsed}
+            className="mt-1 grid size-11 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            {collapsed ? <PanelLeftOpen className="size-[18px]" /> : <PanelLeftClose className="size-[18px]" />}
+          </button>
+        </Tooltip>
+        {/* Biblioteca escondida: os servidores e modpacks continuam no trilho, só com o ícone. */}
+        {collapsed ? (
+          <div className="flex min-h-0 w-full flex-1 flex-col gap-2 overflow-y-auto px-2.5 pt-2 [scrollbar-width:none]">
+            <OfficialNav collapsed />
+            <InstancesNav collapsed />
+          </div>
+        ) : (
+          <div className="flex-1" />
+        )}
+        <div className="flex w-full flex-col gap-1 px-2.5">
+          {footerNav.map((item) => (
+            <NavLinkItem key={item.to} item={item} collapsed />
+          ))}
+        </div>
+        <AccountSwitcher collapsed />
+      </nav>
 
-      <div className="flex-1" />
+      <motion.aside
+        aria-label={t('Biblioteca')}
+        initial={false}
+        animate={{ width: collapsed ? 0 : 264 }}
+        transition={{ type: 'spring', stiffness: 380, damping: 38 }}
+        className="h-full shrink-0 overflow-hidden border-r border-border bg-sidebar"
+        inert={collapsed || undefined}
+      >
+        <div className="flex h-full w-[264px] flex-col gap-5 px-3 py-4">
+          <label className="relative flex shrink-0 items-center">
+            <span className="sr-only">{t('Buscar na biblioteca')}</span>
+            <Search className="pointer-events-none absolute left-3 size-4 text-muted-2" aria-hidden />
+            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Buscar')} className="h-10 rounded-md pl-9" />
+          </label>
 
-      <div className="flex flex-col gap-0.5">
-        {footerNav.map((item) => (
-          <NavLinkItem key={item.to} item={item} collapsed={collapsed} />
-        ))}
-      </div>
-      <AccountSwitcher collapsed={collapsed} />
-    </motion.nav>
+          <OfficialNav collapsed={false} query={query} />
+
+          <InstancesNav collapsed={false} query={query} />
+
+          {server && server.kind === 'official' && profiles.length > 1 && (
+            <div className="flex min-h-0 flex-col gap-0.5">
+              <span className="flex items-center gap-2 whitespace-nowrap px-2.5 pb-1 font-mono text-2xs uppercase tracking-wider text-muted-2">
+                <ServerIcon server={server} className="size-4" />
+                <span className="truncate">{t('Perfis · {name}', { name: server.name })}</span>
+              </span>
+              <div className="flex flex-col gap-0.5 overflow-y-auto">
+                {profiles.map((p) => {
+                  const on = p.id === profileId
+                  const playing = on && launch.state === 'running'
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => selectProfile(p.id)}
+                      disabled={locked && !on}
+                      aria-pressed={on}
+                      className={cn(
+                        'flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                        on ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                      )}
+                    >
+                      <ProfileIcon name={p.icon} className={cn('size-[18px]', on && 'text-primary-light')} />
+                      <span className="truncate">{profileLabel(p)}</span>
+                      {playing && <span className="ml-auto font-mono text-2xs text-success-fg">{t('jogando')}</span>}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </motion.aside>
+    </>
   )
 }
