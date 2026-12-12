@@ -222,8 +222,8 @@ pub fn select_server(state: State<'_, AppState>, id: String) -> Result<DistroVie
         c.set_selected_server(&id);
         Ok(())
     })
-    // A 5.x só mexe no Discord ao escolher um servidor.
-    .inspect(|_| if !modpack { crate::play::launcher_presence(&state, false) })
+    // O status segue o que está escolhido: servidor oficial ou modpack do jogador.
+    .inspect(|_| crate::play::launcher_presence(&state, false))
 }
 
 #[tauri::command(async)]

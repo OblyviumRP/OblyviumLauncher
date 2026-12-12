@@ -36,6 +36,8 @@ pub struct Progress {
     /// Bytes por segundo, medidos entre dois avisos.
     pub speed: u64,
     pub file: String,
+    /// Arquivos baixados nesta leva: só no aviso final do `download_all`, 0 nos outros.
+    pub files: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -90,7 +92,7 @@ impl Meter {
     }
 
     fn snapshot(&self, file: &str) -> Progress {
-        Progress { done: self.done, total: self.total, speed: self.speed, file: file.to_string() }
+        Progress { done: self.done, total: self.total, speed: self.speed, file: file.to_string(), files: 0 }
     }
 
     /// Bytes que vão ser baixados de novo (o arquivo recomeçou do zero).
@@ -306,6 +308,7 @@ pub async fn download_all(
     let mut seen = HashSet::new();
     let list: Vec<&Asset> = assets.iter().filter(|a| seen.insert(a.path.clone())).collect();
     let total = list.iter().filter_map(|a| a.size).sum();
+    let count = list.len() as u64;
     let meter = Mutex::new(Meter { done: 0, total, speed: 0, last_at: Instant::now(), last_done: 0 });
     let cx = Ctx { client, cancel, meter: &meter, progress };
     if cancel.load(Ordering::Relaxed) {
@@ -314,7 +317,7 @@ pub async fn download_all(
     stream::iter(list.into_iter().map(Ok))
         .try_for_each_concurrent(opts.concurrency.max(1), |a| one(&cx, a, opts))
         .await?;
-    let last = cx.meter().snapshot("");
+    let last = Progress { files: count, ..cx.meter().snapshot("") };
     progress(last);
     Ok(())
 }
@@ -367,6 +370,8 @@ mod tests {
         assert!(!part_path(&list[0].path).exists());
         let last = seen.last().unwrap();
         assert_eq!((last.done, last.total), (38, 38));
+        assert_eq!(last.files, 2, "o aviso final conta os arquivos baixados (o Reparar mostra o número)");
+        assert!(seen[..seen.len() - 1].iter().all(|p| p.files == 0), "só o aviso final leva a contagem");
     }
 
     #[tokio::test]

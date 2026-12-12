@@ -530,10 +530,14 @@ export const useLauncher = create<State>()(
         await lastSelect
         const serv = get().servers.find((x) => x.id === get().serverId)
         const taskId = get().addTask({ title: t('{name} · verificação', { name: serv?.name ?? '' }), detail: t('Verificando arquivos'), progress: null, kind: 'game' })
+        let fixed = 0
         try {
           const ran = await backend().verifyFiles({
             onStatus: (text) => get().patchTask(taskId, { detail: text }),
-            onProgress: ({ percent }) => get().patchTask(taskId, { progress: percent }),
+            onProgress: ({ percent, files }) => {
+              fixed += files ?? 0
+              get().patchTask(taskId, { progress: percent })
+            },
             onModsDisabled: (fileNames) => warnModsDisabled(get().notify, fileNames),
           })
           if (!ran) {
@@ -541,8 +545,9 @@ export const useLauncher = create<State>()(
             get().patchTask(taskId, { status: 'error', detail: t('Cancelado'), finishedAt: Date.now() })
             return
           }
-          get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Arquivos verificados'), finishedAt: Date.now() })
-          toast.success(t('Arquivos verificados'), { description: t('Tudo pronto para jogar.') })
+          const done = fixed > 0 ? tn(fixed, '{n} arquivo corrigido', '{n} arquivos corrigidos') : t('Tudo certo')
+          get().patchTask(taskId, { status: 'done', progress: 100, detail: done, finishedAt: Date.now() })
+          toast.success(done, { description: t('Tudo pronto para jogar.') })
         } catch (err) {
           get().patchTask(taskId, { status: 'error', detail: t('Falhou'), finishedAt: Date.now() })
           get().showError(err, 'Não foi possível verificar os arquivos')

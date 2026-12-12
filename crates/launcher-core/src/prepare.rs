@@ -97,7 +97,7 @@ async fn run_steps(
             let d = (offset + done) as u64;
             let pct = d * 100 / total.max(1) as u64;
             if shown.fetch_max(pct + 1, Relaxed) < pct + 1 {
-                (ev.progress)(engine::Progress { done: d, total: total as u64, speed: 0, file: String::new() });
+                (ev.progress)(engine::Progress { done: d, total: total as u64, speed: 0, file: String::new(), files: 0 });
             }
         }
     };

@@ -4,11 +4,10 @@ import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { backend, type ServerInfo } from '@/backend'
 import { useInstanceActions } from '@/components/shared/instance-actions'
+import { useMemoryField } from '@/components/shared/memory-field'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -17,17 +16,14 @@ import { isBusy, useLauncher } from '@/store/launcher'
 /** Memória própria e tela cheia de um modpack, sem abrir a página dele. */
 function QuickSettings({ server, onClose }: { server: ServerInfo; onClose: () => void }) {
   const s = backend().instanceSettings(server.id)
-  const g = backend().gameSettings()
   const showError = useLauncher((st) => st.showError)
   const refreshServers = useLauncher((st) => st.refreshServers)
-  const [customRam, setCustomRam] = useState(s.ramMb != null)
-  const [ramGb, setRamGb] = useState((s.ramMb ?? g.maxRamGB * 1024) / 1024)
+  const memory = useMemoryField(s.ramMb)
   const [fullscreen, setFullscreen] = useState(s.fullscreen)
-  const maxGb = Math.max(1, Math.floor(g.systemRamGB))
 
   const save = async () => {
     try {
-      await backend().updateInstance(server.id, { ramMb: customRam ? Math.round(ramGb * 1024) : null, fullscreen })
+      await backend().updateInstance(server.id, { ramMb: memory.ramMb, fullscreen })
       refreshServers()
       toast.success(t('Configurações salvas'))
       onClose()
@@ -38,16 +34,7 @@ function QuickSettings({ server, onClose }: { server: ServerInfo; onClose: () =>
 
   return (
     <div className="flex flex-col gap-4">
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox checked={customRam} onCheckedChange={(v) => setCustomRam(v === true)} />
-        {t('Memória própria (senão usa a das configurações do jogo)')}
-      </label>
-      {customRam && (
-        <div className="flex items-center gap-3">
-          <Slider aria-label={t('Memória')} min={1} max={maxGb} step={0.5} value={[ramGb]} onValueChange={(v) => setRamGb(v[0])} />
-          <span className="w-16 shrink-0 text-right font-mono text-sm">{ramGb.toString().replace('.', ',')} GB</span>
-        </div>
-      )}
+      {memory.field}
       <label className="flex items-center justify-between gap-2 text-sm">
         {t('Tela cheia')}
         <Switch checked={fullscreen} onCheckedChange={setFullscreen} />
@@ -82,6 +69,8 @@ export function SidebarItemMenu({ server, collapsed, children }: { server: Serve
     <div
       className="group relative"
       onContextMenu={(e) => {
+        // Eventos do React atravessam portais: um clique direito no diálogo ou no próprio menu não reabre o menu.
+        if (!e.currentTarget.contains(e.target as Node)) return
         e.preventDefault()
         setOpen(true)
       }}
@@ -91,6 +80,7 @@ export function SidebarItemMenu({ server, collapsed, children }: { server: Serve
         <DropdownMenuTrigger asChild>
           <button
             type="button"
+            tabIndex={collapsed ? -1 : undefined}
             aria-label={t('Opções de {name}', { name: server.name })}
             className={cn(
               'absolute right-1 top-1/2 grid size-6 -translate-y-1/2 cursor-pointer place-items-center rounded-sm text-muted-foreground opacity-0 transition-opacity hover:bg-border-2 hover:text-foreground focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100',
@@ -107,6 +97,7 @@ export function SidebarItemMenu({ server, collapsed, children }: { server: Serve
           {instance && (
             <>
               <DropdownMenuItem
+                disabled={locked}
                 onSelect={() => {
                   selectServer(server.id)
                   navigate('/perfil?aba=config')

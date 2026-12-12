@@ -7,7 +7,7 @@ export function playTimeLabel(ms: number): string {
   const h = Math.floor(minutes / 60)
   const m = minutes % 60
   if (h === 0) return tn(m, '{n} min jogado', '{n} min jogados')
-  return m === 0 ? t('{h} h jogadas', { h }) : t('{h} h {m} min jogadas', { h, m })
+  return m === 0 ? tn(h, '{n} h jogada', '{n} h jogadas') : tn(h, '{n} h {m} min jogada', '{n} h {m} min jogadas', { m })
 }
 
 /** Último jogo em dias de calendário: "hoje", "ontem", "há N dias". `null` sem data legível. */

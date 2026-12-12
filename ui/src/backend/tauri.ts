@@ -20,7 +20,7 @@ type LoginReply = { account: AccountInfo; accounts: AccountsView }
 /** Eventos do Jogar e do Verificar (PlayEvent do Rust). */
 type PlayEvent =
   | { kind: 'status'; text: string }
-  | { kind: 'progress'; phase: LaunchProgress['phase']; percent: number }
+  | { kind: 'progress'; phase: LaunchProgress['phase']; percent: number; files: number }
   | { kind: 'askJava'; major: number }
   | { kind: 'modsDisabled'; files: string[] }
   | { kind: 'blocked'; items: { title: string; type: ContentType }[] }
@@ -34,7 +34,7 @@ function playChannel(h: Partial<LaunchHandlers>): Channel<PlayEvent> {
   ch.onmessage = (e) => {
     switch (e.kind) {
       case 'status': h.onStatus?.(e.text); break
-      case 'progress': h.onProgress?.({ phase: e.phase, percent: e.percent }); break
+      case 'progress': h.onProgress?.({ phase: e.phase, percent: e.percent, files: e.files }); break
       case 'askJava':
         void Promise.resolve(h.askDownloadJava?.({ major: e.major }) ?? false)
           .catch(() => false)

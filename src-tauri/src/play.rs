@@ -84,7 +84,8 @@ pub struct BlockedView {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PlayEvent {
     Status { text: String },
-    Progress { phase: &'static str, percent: f64 },
+    /// `files`: arquivos baixados numa leva, só no aviso final dela (o Reparar soma e mostra).
+    Progress { phase: &'static str, percent: f64, files: u64 },
     AskJava { major: u64 },
     ModsDisabled { files: Vec<String> },
     /// Itens proibidos pela staff que foram desligados (`onBlocked`).
@@ -208,7 +209,7 @@ async fn prepare_files(
     };
     let progress = |p: Progress| {
         let phase = phase_of(&lock(&last));
-        send(ev, PlayEvent::Progress { phase, percent: percent(p.done, p.total) });
+        send(ev, PlayEvent::Progress { phase, percent: percent(p.done, p.total), files: p.files });
     };
     let report = prepare::run(&job, &Events { status: &status, progress: &progress })
         .await
@@ -245,7 +246,7 @@ async fn ensure_java(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>,
             }
             let client = download::client(&launcher_version(app)).map_err(|e| UserErr::new(FAILURE, e))?;
             let status = |s: &str| send(ev, PlayEvent::Status { text: s.into() });
-            let progress = |p: Progress| send(ev, PlayEvent::Progress { phase: "java", percent: percent(p.done, p.total) });
+            let progress = |p: Progress| send(ev, PlayEvent::Progress { phase: "java", percent: percent(p.done, p.total), files: p.files });
             java::install::install(&client, &remote::Endpoints::default(), &server.java, data, os, arch, cancel, &Events { status: &status, progress: &progress })
                 .await
                 .map_err(|e| UserErr::new("Erro Durante o Download do Java", e))?
@@ -417,7 +418,7 @@ async fn instance_java(app: &AppHandle, ev: &Channel<PlayEvent>, cancel: &Atomic
     let options = JavaOptions { supported, suggested_major: u64::from(major), distribution: if os == "darwin" { "CORRETTO" } else { "TEMURIN" }.into() };
     let client = download::client(&launcher_version(app)).map_err(|e| UserErr::new(FAILURE, e))?;
     let status = |s: &str| send(ev, PlayEvent::Status { text: s.into() });
-    let progress = |p: Progress| send(ev, PlayEvent::Progress { phase: "java", percent: percent(p.done, p.total) });
+    let progress = |p: Progress| send(ev, PlayEvent::Progress { phase: "java", percent: percent(p.done, p.total), files: p.files });
     java::install::install(&client, &remote::Endpoints::default(), &options, data, os, arch, cancel, &Events { status: &status, progress: &progress })
         .await
         .map_err(|e| UserErr::new("Erro Durante o Download do Java", e))
@@ -481,7 +482,7 @@ async fn install_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEv
     let status = |s: &str| send(ev, PlayEvent::Status { text: s.into() });
     let progress = |p: Progress| {
         let phase = if p.file.is_empty() { "verify" } else { "download" };
-        send(ev, PlayEvent::Progress { phase, percent: percent(p.done, p.total) });
+        send(ev, PlayEvent::Progress { phase, percent: percent(p.done, p.total), files: p.files });
     };
     let events = Events { status: &status, progress: &progress };
     let java_path = PathBuf::from(&java);
@@ -666,12 +667,15 @@ fn sink(app: AppHandle, ev: Channel<PlayEvent>, info: ExitInfo) -> game::Sink {
 
 /// `updateLauncherPresence`: "No launcher" no Discord, a não ser que o jogo esteja com ele.
 pub fn launcher_presence(state: &AppState, reset_timer: bool) {
+    // Antes da config: nunca segurar as duas travas juntas.
+    let playing = lock(&state.play.game).is_some();
     let c = commands::lock(state);
     if !c.launcher_settings().discord_presence {
         state.discord.clear();
         return;
     }
-    if state.play.game_rpc.load(SeqCst) {
+    // Com o jogo aberto o status é o da partida ("Jogando …"), não o "No launcher".
+    if playing || state.play.game_rpc.load(SeqCst) {
         return;
     }
     let Some(d) = commands::distro(state) else { return };
@@ -749,7 +753,7 @@ pub async fn verify_files(app: AppHandle, state: State<'_, AppState>, events: Ch
     let Some(cancel) = begin(&state) else { return Ok(false) };
     let instance = commands::lock(&state).selected_instance().map(str::to_string);
     let result = match (&instance, data_dir(&state)) {
-        // O Reparar de um modpack do jogador: refaz os hashes de Mojang, loader, bibliotecas e Java.
+        // O Reparar de um modpack do jogador: refaz os hashes de Mojang, loader e bibliotecas (o Java só é procurado e testado).
         (Some(id), Ok(_)) => install_instance(&app, &state, &events, &cancel, id, true).await.map(|r| r.is_some()),
         (None, Ok(data)) => prepare_files(&app, &state, &events, &cancel, &data, false).await.map(|_| true),
         (_, Err(e)) => Err(e),

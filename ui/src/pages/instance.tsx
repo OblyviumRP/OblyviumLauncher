@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { backend, type ContentType, type LoaderId, type ServerInfo } from '@/backend'
 import { ImagePick } from '@/components/shared/create-instance-dialog'
 import { useInstanceActions } from '@/components/shared/instance-actions'
+import { useMemoryField } from '@/components/shared/memory-field'
 import { Card, EmptyState } from '@/components/shared/page'
 import { PlayButton } from '@/components/shared/play-button'
 import { ServerArt, ServerIcon } from '@/components/shared/server-art'
@@ -13,7 +14,6 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -325,20 +325,18 @@ function JavaMemory({ server, onChanged }: { server: ServerInfo; onChanged: () =
   const s = backend().instanceSettings(server.id)
   const g = backend().gameSettings()
   const showError = useLauncher((st) => st.showError)
-  const [customRam, setCustomRam] = useState(s.ramMb != null)
-  const [ramGb, setRamGb] = useState((s.ramMb ?? g.maxRamGB * 1024) / 1024)
+  const memory = useMemoryField(s.ramMb)
   const [jvm, setJvm] = useState(s.jvmArgs)
   const [java, setJava] = useState(s.javaPath ?? '')
   const [customWindow, setCustomWindow] = useState(s.width != null)
   const [width, setWidth] = useState(String(s.width ?? g.width))
   const [height, setHeight] = useState(String(s.height ?? g.height))
   const [fullscreen, setFullscreen] = useState(s.fullscreen)
-  const maxGb = Math.max(1, Math.floor(g.systemRamGB))
 
   const save = async () => {
     try {
       await backend().updateInstance(server.id, {
-        ramMb: customRam ? Math.round(ramGb * 1024) : null,
+        ramMb: memory.ramMb,
         jvmArgs: jvm,
         javaPath: java.trim() || null,
         width: customWindow ? Number(width) || null : null,
@@ -358,16 +356,7 @@ function JavaMemory({ server, onChanged }: { server: ServerInfo; onChanged: () =
         <h3 className="text-sm font-semibold">{t('Java e memória')}</h3>
         <p className="text-xs text-muted-foreground">{t('No seu modpack tudo é livre. O launcher baixa sozinho o Java certo para a versão do Minecraft.')}</p>
       </div>
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox checked={customRam} onCheckedChange={(v) => setCustomRam(v === true)} />
-        {t('Memória própria (senão usa a das configurações do jogo)')}
-      </label>
-      {customRam && (
-        <div className="flex items-center gap-3">
-          <Slider aria-label={t('Memória')} min={1} max={maxGb} step={0.5} value={[ramGb]} onValueChange={(v) => setRamGb(v[0])} />
-          <span className="w-16 shrink-0 text-right font-mono text-sm">{ramGb.toString().replace('.', ',')} GB</span>
-        </div>
-      )}
+      {memory.field}
       <label className="flex flex-col gap-1.5 text-sm">
         {t('Argumentos da JVM')}
         <Input value={jvm} onChange={(e) => setJvm(e.target.value)} placeholder="-XX:+UseG1GC" className="font-mono" />

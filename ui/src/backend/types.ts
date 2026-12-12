@@ -166,7 +166,8 @@ export type CrashDraft = {
   failure?: { title: string; message: string }
 }
 
-export type LaunchProgress = { phase: 'verify' | 'download' | 'java'; percent: number }
+/** `files`: arquivos baixados numa leva, só no aviso final dela (o Reparar soma). */
+export type LaunchProgress = { phase: 'verify' | 'download' | 'java'; percent: number; files?: number }
 
 export type LaunchHandlers = {
   onStatus: (text: string) => void

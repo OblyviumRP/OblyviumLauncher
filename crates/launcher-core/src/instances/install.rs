@@ -498,7 +498,7 @@ async fn fetch(j: &Job<'_>, list: &[Asset]) -> Result<(), InstallError> {
     // Progresso da conferência a cada 50 arquivos, como a fase `verify` da 5.x.
     let tick = |done: usize, total: usize| {
         if done.is_multiple_of(50) {
-            (j.events.progress)(engine::Progress { done: done as u64, total: total as u64, speed: 0, file: String::new() });
+            (j.events.progress)(engine::Progress { done: done as u64, total: total as u64, speed: 0, file: String::new(), files: 0 });
         }
     };
     let bad = blocking(|| verify::invalid_until(&list, Mode::Quick, j.cache, &tick, j.cancel));

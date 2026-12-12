@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { backend } from '@/backend'
 import { t } from '@/i18n'
@@ -12,6 +12,7 @@ export function useInstanceActions() {
   const confirm = useLauncher((s) => s.confirm)
   const verifyFiles = useLauncher((s) => s.verifyFiles)
   const navigate = useNavigate()
+  const { pathname } = useLocation()
 
   const duplicate = async (id: string) => {
     try {
@@ -32,7 +33,8 @@ export function useInstanceActions() {
       tone: 'danger',
     })
     if (!ok) return
-    const wasOpen = useLauncher.getState().serverId === id
+    // Só sai da tela se ela for a do modpack excluído.
+    const wasOpen = useLauncher.getState().serverId === id && pathname.startsWith('/perfil')
     try {
       await backend().removeInstance(id)
       refreshServers()
