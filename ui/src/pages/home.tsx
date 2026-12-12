@@ -1,4 +1,4 @@
-import { ArrowRight, Download, ExternalLink, Layers, Newspaper, Plus, Settings2 } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Download, ExternalLink, Newspaper, Plus, Settings2 } from 'lucide-react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
 import { Link } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
@@ -12,6 +12,7 @@ import { Progress } from '@/components/ui/progress'
 import { Tooltip } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
+import { playTimeLabel } from '@/lib/play-time'
 import { cn, formatDate } from '@/lib/utils'
 import { isBusy, useLauncher, useProfile, useServer } from '@/store/launcher'
 
@@ -34,7 +35,7 @@ function Art({ server }: { server: ServerInfo }) {
         exit={{ opacity: 0 }}
         transition={{ duration: 0.5 }}
       >
-        {hasRealArt(server) ? <ServerArt server={server} className="absolute inset-0 size-full" /> : <img src={jormungandr} alt="" className="absolute inset-x-0 top-0 h-[80%] w-full object-cover" />}
+        {hasRealArt(server) ? <ServerArt server={server} className="absolute inset-0 size-full" /> : <img src={jormungandr} alt="" className="absolute inset-0 size-full object-cover" />}
         {/* Desfoque do site (o vidro do cabeçalho do oblyvium.com.br), entrando aos poucos no pé da arte. */}
         <div className="absolute inset-0 bg-background/85 backdrop-blur-md [mask-image:linear-gradient(to_top,#000_30%,transparent_70%)] supports-[not(backdrop-filter:blur(0))]:bg-background" />
         <div className="absolute inset-0 bg-[linear-gradient(to_top,var(--background)_26%,transparent_44%)]" />
@@ -63,7 +64,7 @@ function formatPlayTime(ms: number) {
 function InstanceSheet({ server }: { server: ServerInfo }) {
   const s = backend().instanceSettings(server.id)
   return (
-    <motion.aside variants={rise} aria-label={t('Seu modpack')} className="w-full max-w-[260px] rounded-lg border border-border bg-card/90 p-4">
+    <motion.aside variants={rise} aria-label={t('Seu modpack')} className="min-w-0 rounded-lg border border-border bg-card p-4">
       <div className="flex items-center gap-2.5 pb-2">
         <ServerIcon server={server} className="size-8" />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold">{server.name}</span>
@@ -85,7 +86,7 @@ function InstanceSheet({ server }: { server: ServerInfo }) {
 function ServerSheet({ server }: { server: ServerInfo }) {
   const { data, loading } = useAsync(() => backend().serverStatus(server.id), [server.address])
   return (
-    <motion.aside variants={rise} aria-label={t('Servidor')} className="w-full max-w-[260px] rounded-lg border border-border bg-card/90 p-4">
+    <motion.aside variants={rise} aria-label={t('Servidor')} className="min-w-0 rounded-lg border border-border bg-card p-4">
       <div className="flex items-center gap-2.5">
         <span className="min-w-0 flex-1 truncate text-sm font-semibold">{t('Servidor')}</span>
         <span className={cn('size-2 shrink-0 rounded-full', loading ? 'animate-pulse bg-muted-2' : data ? 'bg-success-fg' : 'bg-danger-fg')} aria-hidden />
@@ -123,6 +124,23 @@ function ServerSheet({ server }: { server: ServerInfo }) {
         {server.version && <Fact label={t('Pacote')}>v{server.version}</Fact>}
       </dl>
     </motion.aside>
+  )
+}
+
+/** Etiquetas sobre o nome: jogadores e resposta (oficial) ou tempo de jogo (modpack), e a versão. */
+function HeroChips({ server }: { server: ServerInfo }) {
+  const { data } = useAsync(() => (server.kind === 'official' ? backend().serverStatus(server.id) : Promise.resolve(null)), [server.id, server.address])
+  const chip = 'rounded-full border border-border-2 bg-background/80 px-2.5 py-1 font-mono text-xs text-muted-foreground backdrop-blur-sm'
+  return (
+    <div className="flex flex-wrap gap-2">
+      {server.kind === 'official' && data && (
+        <span className={cn(chip, 'border-success-line text-success-fg')}>● {t('{online} de {max} online · {ms} ms', { online: data.online, max: data.max, ms: data.pingMs })}</span>
+      )}
+      <span className={chip}>
+        Minecraft {server.mcVersion} · {server.loader}
+      </span>
+      {server.kind === 'instance' && <span className={chip}>{playTimeLabel(backend().instanceSettings(server.id).playTimeMs)}</span>}
+    </div>
   )
 }
 
@@ -201,11 +219,7 @@ export function HomePage() {
   const server = useServer()
   const profile = useProfile()
   const profiles = useLauncher((s) => s.profiles)
-  const servers = useLauncher(
-    useShallow((s) => s.servers.filter((x) => x.kind === 'official').sort((a, b) => Number(b.main) - Number(a.main) || Number(b.group === 'Vulkan') - Number(a.group === 'Vulkan'))),
-  )
   const selectProfile = useLauncher((s) => s.selectProfile)
-  const selectServer = useLauncher((s) => s.selectServer)
   const locked = useLauncher((s) => isBusy(s.launch.state))
   const tasks = useLauncher(useShallow((s) => s.tasks.filter((x) => x.status === 'active')))
 
@@ -213,10 +227,11 @@ export function HomePage() {
     return <p className="p-6 text-sm text-muted-foreground">{t('Nenhum servidor disponível na distribuição.')}</p>
   }
   return (
-    <motion.div variants={stagger} initial="hidden" animate="show" className="relative isolate flex min-h-[calc(100vh-2.5rem)] flex-col">
-      <Art server={server} />
-      <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-5 px-6 pb-5 pt-6">
-        <div className="flex flex-1 flex-wrap items-end justify-between gap-6">
+    <motion.div variants={stagger} initial="hidden" animate="show" className="flex min-h-[calc(100vh-2.5rem)] flex-col">
+      <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-4 p-4">
+        {/* Destaque: a arte num quadro, com o nome, as etiquetas e o Jogar embaixo à esquerda. */}
+        <div className="relative isolate flex min-h-[380px] flex-1 items-end overflow-hidden rounded-xl border border-border p-7">
+          <Art server={server} />
           {/* Destaque: nome do servidor sobre a arte, embaixo à esquerda. */}
           <AnimatePresence mode="wait" initial={false}>
             <motion.section
@@ -228,6 +243,7 @@ export function HomePage() {
               transition={{ duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }}
               className="flex min-w-0 max-w-[560px] flex-1 flex-col gap-3"
             >
+              <HeroChips server={server} />
               <h1 className="font-display text-5xl font-bold leading-[1.05] text-foreground [text-shadow:0_2px_18px_var(--background)]">{server.name}</h1>
               {/* Ornamento da forja: filete com losango. */}
               <span className="flex items-center gap-2" aria-hidden>
@@ -285,17 +301,16 @@ export function HomePage() {
               )}
             </motion.section>
           </AnimatePresence>
-
-          {server.kind === 'instance' ? <InstanceSheet key={server.id} server={server} /> : <ServerSheet key={server.address ?? server.id} server={server} />}
+          {!hasRealArt(server) && <span className="absolute bottom-3 right-4 text-2xs text-muted-2">{t('Arte conceitual, não é uma captura do servidor')}</span>}
         </div>
 
-        {/* Notícias em destaque (duas colunas); outros servidores numa lista compacta ao lado. */}
-        <div className="grid gap-3 md:grid-cols-3">
-          <NewsPanel className="md:col-span-2" />
+        {/* Embaixo: a ficha (servidor ou modpack), os downloads ou outros servidores, e as notícias. */}
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {server.kind === 'instance' ? <InstanceSheet key={server.id} server={server} /> : <ServerSheet key={server.address ?? server.id} server={server} />}
 
           <Panel
-            title={tasks.length ? t('Downloads') : t('Modpacks oficiais')}
-            icon={tasks.length ? <Download /> : <Layers />}
+            title={tasks.length ? t('Downloads') : t('Pronto para jogar')}
+            icon={tasks.length ? <Download /> : <CheckCircle2 />}
             action={
               tasks.length > 0 && (
                 <Link to="/downloads" className="flex items-center gap-1 text-xs text-primary-light hover:underline">
@@ -314,47 +329,18 @@ export function HomePage() {
                   <Progress value={task.progress ?? 0} label={task.title} />
                 </div>
               ))
-            ) : servers.length <= 1 ? (
-              <p className="text-sm text-muted-foreground">{t('Nada baixando agora. Os arquivos do servidor são conferidos sempre que você joga.')}</p>
             ) : (
-              <ul className="-mx-1.5 flex flex-col gap-0.5">
-                {servers.map((s) => {
-                  const on = s.id === server.id
-                  return (
-                  <li key={s.id}>
-                    <button
-                      type="button"
-                      disabled={locked && !on}
-                      aria-current={on || undefined}
-                      onClick={() => selectServer(s.id)}
-                      aria-label={on ? t('{name} (em uso)', { name: s.name }) : t('Jogar em {name}', { name: s.name })}
-                      className={cn(
-                        'group flex w-full items-center gap-2.5 rounded-sm border px-1.5 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60',
-                        on ? 'cursor-default border-primary-line bg-primary-soft' : 'cursor-pointer border-transparent hover:bg-accent',
-                      )}
-                    >
-                      <ServerIcon server={s} className="size-7" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{s.name}</span>
-                        <span className="block font-mono text-2xs text-muted-foreground">
-                          {s.mcVersion} · {s.group}
-                        </span>
-                      </span>
-                      {on ? (
-                        <span className="font-mono text-2xs uppercase tracking-wider text-primary-light">{t('Em uso')}</span>
-                      ) : (
-                        <ArrowRight className="size-3.5 text-muted-2 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
-                      )}
-                    </button>
-                  </li>
-                  )
-                })}
-              </ul>
+              <div className="flex flex-col gap-2 text-sm">
+                <span className="flex items-center gap-2.5">
+                  <span aria-hidden className="size-2 rounded-full bg-success-fg" />
+                  {t('Nada baixando agora')}
+                </span>
+                <p className="text-muted-foreground">{t('Os arquivos do servidor são conferidos sempre que você joga.')}</p>
+              </div>
             )}
           </Panel>
+          <NewsPanel className="md:col-span-2" />
         </div>
-
-        {!hasRealArt(server) && <span className="self-end text-2xs text-muted-2">{t('Arte conceitual, não é uma captura do servidor')}</span>}
       </div>
     </motion.div>
   )
