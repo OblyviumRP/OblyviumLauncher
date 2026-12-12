@@ -16,6 +16,7 @@ O Erick quer que o launcher 6.0 tenha o que os launchers mais usados (Prism, Mod
 6. **Atualizar em segundo plano** o pack dos servidores oficiais.
 7. **Tempo de jogo por modpack** visível.
 8. **Compartilhar log em um clique** pelo mclo.gs.
+9. **Modpacks oficiais fixos na barra lateral**, para chegar ao Jogar mais rápido (pedido do Erick depois da aprovação).
 
 ## Fora do escopo
 
@@ -127,6 +128,15 @@ Para quase todos os itens há um caminho óbvio dentro do que o código já faz;
 - Mostrar `playTimeMs` e `lastPlayed` na página do modpack (cabeçalho: "12 h 30 min jogadas · último jogo há 2 dias") e como dica ao passar o mouse na barra lateral.
 - Nada novo a gravar.
 
+### 9. Modpacks oficiais na barra lateral
+
+- Seção "Servidores oficiais" acima de "Seus modpacks" em `sidebar.tsx`, com os servidores `kind === 'official'` da distribuição, na ordem dela. Fixa: o jogador não remove nem reordena.
+- Clique: `selectServer(id)` e vai para o perfil (`/perfil`), como o clique num modpack do jogador já faz.
+- Ao passar o mouse (e no foco do teclado): botão ▶ que seleciona e já aperta o Jogar. Com o jogo aberto, o item do servidor em jogo mostra o mesmo indicador de "jogando" dos perfis.
+- Barra recolhida: só os ícones (`ServerIcon`), com o nome na dica, como os modpacks.
+- Sem menu de três pontinhos nos oficiais além de Jogar, Reparar e Abrir pasta (nada de excluir ou duplicar).
+(Desenho meu a partir do pedido.)
+
 ### 8. Compartilhar log
 
 - Botão "Compartilhar log" na aba Logs do modpack/servidor e na tela Console.
@@ -137,7 +147,7 @@ Para quase todos os itens há um caminho óbvio dentro do que o código já faz;
 
 ## Ordem
 
-1. Menu, Reparar, tempo de jogo, Discord (pequenos, só launcher).
+1. Servidores oficiais na barra, menu, Reparar, tempo de jogo, Discord (pequenos, só launcher).
 2. Predefinições de desempenho e atualizar em segundo plano (só launcher).
 3. Log no mclo.gs (só launcher) e modpacks do CurseForge (launcher + backend + site).
 
