@@ -619,6 +619,7 @@ export const es: Record<string, string> = {
   "Buscar na biblioteca": "Buscar en la biblioteca",
   "Esconder biblioteca": "Ocultar biblioteca",
   "Mostrar biblioteca": "Mostrar biblioteca",
+  "Faltam arquivos": "Faltan archivos",
   "Seus modpacks": "Tus modpacks",
   "Seções do modpack": "Secciones del modpack",
   "Tamanho de janela próprio": "Tamaño de ventana propio",
