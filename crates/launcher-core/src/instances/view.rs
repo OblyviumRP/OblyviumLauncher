@@ -13,6 +13,7 @@ fn loader_label(loader: &str) -> &'static str {
     match loader {
         "fabric" => "Fabric",
         "forge" => "Forge",
+        "neoforge" => "NeoForge",
         _ => "Vanilla",
     }
 }

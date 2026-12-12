@@ -12,7 +12,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const LOADERS: [&str; 3] = ["vanilla", "fabric", "forge"];
+pub const LOADERS: [&str; 4] = ["vanilla", "fabric", "forge", "neoforge"];
 pub const ICON_EXT: [&str; 5] = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
 pub const ICON_MAX: u64 = 5 * 1024 * 1024;
 const META: &str = "instancia.json";
@@ -462,6 +462,7 @@ mod tests {
         assert_eq!(i.created, json!("2026-01-01T00:00:00.000Z"));
         assert_eq!(i.last_played, Value::Null);
 
+        assert_eq!(normalize(&json!({ "loader": "neoforge", "loaderVersion": "21.1.77" }), "inst-00000001").unwrap().loader, "neoforge");
         let j = normalize(&json!({ "loader": "forge", "loaderVersion": "", "icon": "icone-1.PNG", "fullscreen": true, "source": { "a": 1 } }), "inst-00000000").unwrap();
         assert_eq!(j.loader_version, None, "texto vazio é falso no JS");
         assert_eq!(j.icon, Some("icone-1.PNG".into()));

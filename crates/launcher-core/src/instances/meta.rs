@@ -1,4 +1,4 @@
-//! Versões do Minecraft, Fabric e Forge pela meta da Modrinth: `core/metamodrinth.js` da 5.x.
+//! Versões do Minecraft, Fabric, Forge e NeoForge pela meta da Modrinth: `core/metamodrinth.js` da 5.x.
 
 use super::js_name;
 use crate::distro::js_truthy;
@@ -127,7 +127,9 @@ impl Meta {
     }
 
     pub async fn loader_manifest(&self, loader: &str) -> Result<Value, MetaError> {
-        self.get_json(&format!("{META}/{loader}/v0/manifest.json")).await
+        // Na meta da Modrinth o NeoForge mora em /neo.
+        let path = if loader == "neoforge" { "neo" } else { loader };
+        self.get_json(&format!("{META}/{path}/v0/manifest.json")).await
     }
 
     pub async fn game_versions(&self) -> Result<Vec<GameVersion>, MetaError> {
@@ -354,6 +356,9 @@ mod tests {
                 ] },
                 { "id": "24w01a", "loaders": [] }
             ] })),
+            ("/neo/v0/manifest.json", json!({ "gameVersions": [
+                { "id": "1.21.1", "loaders": [{ "id": "21.1.77", "stable": false, "url": url("/neo/v0/versions/21.1.77.json") }] }
+            ] })),
             ("/forge/v0/versions/51.0.1.json", json!({
                 "id": "1.21-forge-51.0.1", "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
                 "libraries": [], "data": { "SIDE": { "client": "client" } }, "processors": [{ "jar": "a:b:1" }]
@@ -377,6 +382,8 @@ mod tests {
         assert_eq!(m.default_loader_version("fabric", "1.21").await.unwrap(), Some("0.16.0".into()), "o primeiro estável");
         assert_eq!(m.default_loader_version("forge", "1.21").await.unwrap(), Some("51.0.1".into()), "sem estável: o primeiro");
         assert_eq!(m.default_loader_version("forge", "1.0").await.unwrap(), None);
+        assert_eq!(m.supported_game_versions("neoforge").await.unwrap().unwrap(), HashSet::from(["1.21.1".to_string()]), "neoforge mora em /neo");
+        assert_eq!(m.default_loader_version("neoforge", "1.21.1").await.unwrap(), Some("21.1.77".into()));
         let before = srv.requests().len();
         m.loader_versions("fabric", "1.21").await.unwrap();
         assert_eq!(srv.requests().len(), before, "cache de 10 minutos");

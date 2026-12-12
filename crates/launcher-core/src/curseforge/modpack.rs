@@ -68,7 +68,7 @@ pub fn parse_manifest(v: &Value) -> Result<Manifest, MrpackError> {
         Some(id) => match id.split_once('-') {
             Some(("forge", ver)) => ("forge".to_string(), Some(ver.to_string())),
             Some(("fabric", ver)) => ("fabric".to_string(), Some(ver.to_string())),
-            Some(("neoforge", _)) => return Err(MrpackError::UnsupportedLoader("NeoForge".into())),
+            Some(("neoforge", ver)) => ("neoforge".to_string(), Some(ver.to_string())),
             Some(("quilt", _)) => return Err(MrpackError::UnsupportedLoader("Quilt".into())),
             _ => return Err(MrpackError::UnsupportedLoader(id.to_string())),
         },
@@ -408,7 +408,11 @@ mod tests {
         assert_eq!(m.files, [(1, 10), (3, 30)]);
         let mut neo = manifest(json!([]));
         neo["minecraft"]["modLoaders"] = json!([{ "id": "neoforge-21.1.1", "primary": true }]);
-        assert_eq!(parse_manifest(&neo), Err(MrpackError::UnsupportedLoader("NeoForge".into())));
+        let n = parse_manifest(&neo).unwrap();
+        assert_eq!((n.loader.as_str(), n.loader_version.as_deref()), ("neoforge", Some("21.1.1")));
+        let mut quilt = manifest(json!([]));
+        quilt["minecraft"]["modLoaders"] = json!([{ "id": "quilt-0.26", "primary": true }]);
+        assert_eq!(parse_manifest(&quilt), Err(MrpackError::UnsupportedLoader("Quilt".into())));
         let mut bad = manifest(json!([]));
         bad["overrides"] = json!("../x");
         assert!(matches!(parse_manifest(&bad), Err(MrpackError::BadPath(_))));

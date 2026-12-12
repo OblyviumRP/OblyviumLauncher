@@ -443,10 +443,10 @@ impl Modrinth {
         })
     }
 
-    /// `modpackVersion` do mrpack.js: a primeira release de Fabric, Forge ou vanilla, senão a primeira dessas.
+    /// `modpackVersion` do mrpack.js: a primeira release de Fabric, Forge, NeoForge ou vanilla, senão a primeira dessas.
     pub async fn modpack_version(&self, project_id: &str) -> Result<Option<Version>, ContentError> {
         let versions: Vec<Version> = self.get(&format!("project/{}/version", encode_component(project_id)), &[]).await?;
-        let ok: Vec<Version> = versions.into_iter().filter(|v| v.loaders.iter().any(|l| l == "fabric" || l == "forge" || l == "minecraft")).collect();
+        let ok: Vec<Version> = versions.into_iter().filter(|v| v.loaders.iter().any(|l| l == "fabric" || l == "forge" || l == "neoforge" || l == "minecraft")).collect();
         Ok(ok.iter().find(|v| v.version_type == "release").or(ok.first()).cloned())
     }
 

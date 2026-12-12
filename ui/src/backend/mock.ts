@@ -88,7 +88,7 @@ const instSettings: Record<string, InstanceSettings> = {}
 
 function addMockInstance(name: string, mcVersion: string, loader: InstanceSettings['loader'], loaderVersion: string | null, icon: string | null = null) {
   const id = `inst-${uid()}`
-  servers.push({ id, name, description: '', mcVersion, version: loaderVersion ?? '', loader: loader === 'vanilla' ? 'Vanilla' : loader === 'fabric' ? 'Fabric' : 'Forge', icon, background: null, address: null, main: false, scene: 'grove', packModCount: 0, group: 'OpenGL', kind: 'instance' })
+  servers.push({ id, name, description: '', mcVersion, version: loaderVersion ?? '', loader: loader === 'vanilla' ? 'Vanilla' : loader === 'fabric' ? 'Fabric' : loader === 'neoforge' ? 'NeoForge' : 'Forge', icon, background: null, address: null, main: false, scene: 'grove', packModCount: 0, group: 'OpenGL', kind: 'instance' })
   profiles[id] = [{ id: 'padrao', name, icon: 'espada', created: null, isDefault: true }]
   selectedProfile[id] = 'padrao'
   instSettings[id] = { mcVersion, loader, loaderVersion, ramMb: null, jvmArgs: '', javaPath: null, width: null, height: null, fullscreen: false, playTimeMs: 0, lastPlayed: null, created: new Date().toISOString(), source: null }
@@ -504,8 +504,8 @@ export function createMockBackend(): Backend {
       { id: '1.20.1', type: 'release' },
       { id: '1.12.2', type: 'release' },
     ],
-    supportedVersions: async (loader) => (loader === 'vanilla' ? null : loader === 'forge' ? ['1.21.1', '1.20.1', '1.12.2'] : ['26.3', '26.4-rc-1', '1.21.1', '1.20.1']),
-    loaderVersions: async (loader) => (loader === 'fabric' ? [{ id: '0.20.1', stable: true }, { id: '0.20.0', stable: false }] : loader === 'forge' ? [{ id: '47.4.29', stable: false }] : []),
+    supportedVersions: async (loader) => (loader === 'vanilla' ? null : loader === 'forge' ? ['1.21.1', '1.20.1', '1.12.2'] : loader === 'neoforge' ? ['1.21.1', '1.20.1'] : ['26.3', '26.4-rc-1', '1.21.1', '1.20.1']),
+    loaderVersions: async (loader) => (loader === 'fabric' ? [{ id: '0.20.1', stable: true }, { id: '0.20.0', stable: false }] : loader === 'forge' ? [{ id: '47.4.29', stable: false }] : loader === 'neoforge' ? [{ id: '21.1.228', stable: false }] : []),
     async createInstance(o) {
       await wait(300)
       return addMockInstance(o.name, o.mcVersion, o.loader, o.loaderVersion, o.iconPath)

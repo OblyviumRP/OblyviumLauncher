@@ -619,6 +619,8 @@ export const en: Record<string, string> = {
   "Modpacks do {source}. Instalar cria um modpack seu, que entra em qualquer servidor, menos no Oblyvium.": "Modpacks from {source}. Installing creates a modpack of your own, which joins any server except Oblyvium.",
   "O autor destes arquivos não libera o download por launchers. Baixe cada um no navegador; o launcher acha na pasta Downloads e continua sozinho.": "The author of these files does not allow downloads by launchers. Download each one in your browser; the launcher finds it in your Downloads folder and continues on its own.",
   "Procurando na pasta Downloads…": "Looking in the Downloads folder…",
+  "Modpacks de {loader} ainda não são suportados. Use Fabric, Forge, NeoForge ou vanilla.": "{loader} modpacks are not supported yet. Use Fabric, Forge, NeoForge or vanilla.",
+  "NeoForge": "NeoForge",
   "Seus modpacks": "Your modpacks",
   "Seções do modpack": "Modpack sections",
   "Tamanho de janela próprio": "Own window size",
