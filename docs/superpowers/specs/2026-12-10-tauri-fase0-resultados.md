@@ -350,3 +350,17 @@ Contratos para a 6c (o que a CI precisa fazer): registrar a chave da versão ant
 Ficaram (menores): `-beta.01` e `-beta.1` contam como a mesma versão; o `.sig` é lido inteiro na memória; faltam testes de URL com truques codificados; a cópia estável → beta não espera um envio de beta simultâneo; o painel manda dois feeds na ordem da seleção (estável antes do beta falha); o botão do beta no Mac oferece o `.app.tar.gz`; o beta some num sistema sem instalador da 5.x; o texto de assinatura diferente deveria dizer para apagar o `.sig` antes; o "Como publicar" do painel só fala da 5.x; testadores do Android beta passam a levar 403 em vez de 400 no ticket.
 
 Próximo: PR do site, deploy (com o Erick) e 6c (CI com `tauri build`, VAC e publicação).
+
+## Fase 6c
+
+Plano: `docs/superpowers/plans/2026-12-11-tauri-fase6c.md`. Workflow `.github/workflows/tauri.yml`: tag `tauri-v*` compila e publica; `workflow_dispatch` com publicação opcional; PR para `main` só compila (versão `6.0.0-beta.0`, nunca publica). Jobs: versão, testes, VAC (checkout do VacOblyvium em `VAC_REF` com deploy key só leitura), builds de Windows, macOS universal e Linux, feed e limpeza. Commits principais: 063fc50 (o artefato do VAC vai cifrado com AES-256-GCM, `scripts/vac-artifact.cjs`, e é apagado no fim, porque o repositório é público), 3dd8c62 (gatilho de PR), e3b4f92 e 2b57fd3 (testes do Java e das instâncias que só passavam no Windows).
+
+Fora do launcher, para o beta entrar no servidor: VacOblyvium #52 (módulo C da release), oblyvium-backend #29 (`LauncherVersions` aceita `x.y.z-beta.N`; o `/api/launcher/ticket` de produção vai para o backend Java, não para o site) e VacOblyvium #53 (o proxy, `Check.parseVersion`, aceita beta; proxy 26.3-0.28 em produção). As três checagens de versão (site, backend e proxy) seguem a mesma regra: beta vem antes da estável de mesmo número, e entre betas vale o N.
+
+Teste real (Erick, 2026-12-12): o beta.3 foi cancelado no meio e nunca saiu. O beta.4 (eb157be) foi instalado pela página `/launcher` e entrou no servidor. O beta.5 (cf2c325, já com o design novo e as melhorias de modpacks) saiu pela tag, e o beta.4 instalado se atualizou sozinho e reabriu no beta.5. O feed `latest-tauri.json` continua sem publicar.
+
+Para refazer uma publicação, usar "Re-run all jobs", nunca "Re-run failed jobs": o artefato do VAC já foi apagado.
+
+Ficaram (menores): os testes do `publishtauri` não rodam no job de testes da CI; a checagem da versão no nome do arquivo usa `includes` (beta.2 casa com beta.20); o job do feed lê todo `*.json` da pasta; macOS sem `dmg/` não foi testado; o app do Mac não é assinado (Gatekeeper); o `LAUNCHER_PUBLISH_URL` é secret, mas os workflows leem `vars`; o backend não roda testes na CI (`-x test`) e o VacOblyvium não tem CI. Em aberto: qual serviço fica dono das rotas `/api/launcher/*` (backend Java ou o app-integrations do site, que tem as mesmas rotas).
+
+Próximo: 6d (opt-in da 5.x para o beta, com aviso).
