@@ -17,6 +17,7 @@
     }
   },
   "bundle": {
+    "publisher": "Oblyvium",
     "active": true,
     "createUpdaterArtifacts": true,
     "targets": ["nsis", "dmg", "appimage"],
