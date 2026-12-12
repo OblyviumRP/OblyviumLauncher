@@ -619,6 +619,7 @@ export const en: Record<string, string> = {
   "Mostrar biblioteca": "Show library",
   "Modpacks de {loader} ainda não são suportados. Use Fabric, Forge, NeoForge ou vanilla.": "{loader} modpacks are not supported yet. Use Fabric, Forge, NeoForge or vanilla.",
   "NeoForge": "NeoForge",
+  "Faltam arquivos": "Files missing",
   "Seus modpacks": "Your modpacks",
   "Seções do modpack": "Modpack sections",
   "Tamanho de janela próprio": "Own window size",

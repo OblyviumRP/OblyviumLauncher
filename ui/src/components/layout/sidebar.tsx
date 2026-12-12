@@ -1,8 +1,9 @@
-import { PanelLeftClose, PanelLeftOpen, Play, Plus, Search } from 'lucide-react'
+import { Download, PanelLeftClose, PanelLeftOpen, Play, Plus, Search } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
+import { backend } from '@/backend'
 import { CreateInstanceDialog } from '@/components/shared/create-instance-dialog'
 import { ProfileIcon, profileLabel } from '@/components/shared/profile-icon'
 import { ServerIcon } from '@/components/shared/server-art'
@@ -149,6 +150,18 @@ function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: s
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [creating, setCreating] = useState(false)
+  // Modpacks do CurseForge esperando arquivos baixados à mão: ficam fora da lista até terminar, mas aparecem aqui
+  // para reabrir a tela "Faltam N arquivos". Relê sempre que essa tela abre ou fecha.
+  const missing = useLauncher((s) => s.missing)
+  const openMissing = useLauncher((s) => s.openMissing)
+  const [pending, setPending] = useState<{ id: string; title: string }[]>([])
+  useEffect(() => {
+    void backend().pendingModpacks().then(setPending, () => setPending([]))
+  }, [missing])
+  const reopen = async (p: { id: string; title: string }) => {
+    const files = await backend().modpackMissing(p.id)
+    if (files.length > 0) openMissing({ ...p, files })
+  }
 
   const add = (
     <button
@@ -212,10 +225,37 @@ function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: s
             </SidebarItemMenu>
           )
         })}
+        {pending
+          .filter((p) => matches(p.title, query))
+          .map((p) => {
+            const btn = (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => void reopen(p)}
+                aria-label={collapsed ? p.title : undefined}
+                className={cn(
+                  'flex h-12 shrink-0 cursor-pointer items-center gap-3 rounded-md text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                  collapsed ? 'w-full justify-center' : 'w-full pl-2 pr-2',
+                )}
+              >
+                <span className="grid size-8 shrink-0 place-items-center rounded-md border border-dashed border-warning-fg/60 text-warning-fg">
+                  <Download className="size-4" />
+                </span>
+                {!collapsed && (
+                  <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
+                    <span className="truncate">{p.title}</span>
+                    <span className="truncate font-mono text-2xs text-warning-fg">{t('Faltam arquivos')}</span>
+                  </span>
+                )}
+              </button>
+            )
+            return collapsed ? <Tooltip key={p.id} content={`${p.title} · ${t('Faltam arquivos')}`}>{btn}</Tooltip> : btn
+          })}
         {collapsed ? (
           <Tooltip content={t('Criar modpack')}>{add}</Tooltip>
         ) : (
-          instances.length === 0 && (
+          instances.length === 0 && pending.length === 0 && (
             <button
               type="button"
               onClick={() => setCreating(true)}
