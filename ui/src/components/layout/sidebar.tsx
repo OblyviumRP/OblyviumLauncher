@@ -98,7 +98,7 @@ function OfficialNav({ collapsed, query = '' }: { collapsed: boolean; query?: st
             }}
             className={cn(
               'flex h-12 shrink-0 cursor-pointer items-center gap-3 rounded-md text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-              collapsed ? 'justify-center' : 'w-full pl-2 pr-14',
+              collapsed ? 'w-full justify-center' : 'w-full pl-2 pr-14',
               on ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
             )}
           >
@@ -171,7 +171,7 @@ function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: s
           <Tooltip content={t('Criar modpack')}>{add}</Tooltip>
         </span>
       )}
-      <div className="flex flex-col gap-0.5 overflow-y-auto">
+      <div className={cn('flex flex-col gap-0.5 overflow-y-auto', collapsed && '[scrollbar-width:none]')}>
         {instances.map((s) => {
           const on = s.id === serverId
           const playing = on && launch.state === 'running'
@@ -188,7 +188,7 @@ function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: s
               }}
               className={cn(
                 'flex h-12 shrink-0 cursor-pointer items-center gap-3 rounded-md text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                collapsed ? 'justify-center' : 'w-full pl-2 pr-8',
+                collapsed ? 'w-full justify-center' : 'w-full pl-2 pr-8',
                 on ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
@@ -283,7 +283,7 @@ export function Sidebar() {
         </Tooltip>
         {/* Biblioteca escondida: os servidores e modpacks continuam no trilho, só com o ícone. */}
         {collapsed ? (
-          <div className="flex min-h-0 w-full flex-1 flex-col gap-2 overflow-y-auto px-2.5 pt-2">
+          <div className="flex min-h-0 w-full flex-1 flex-col gap-2 overflow-y-auto px-2.5 pt-2 [scrollbar-width:none]">
             <OfficialNav collapsed />
             <InstancesNav collapsed />
           </div>
