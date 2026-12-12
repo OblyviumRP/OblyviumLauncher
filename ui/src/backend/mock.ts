@@ -545,7 +545,6 @@ export function createMockBackend(): Backend {
     },
     worlds: async () => [{ folder: 'Novo mundo', lastPlayed: Date.now() - 3600_000, iconUrl: null }],
     removeWorld: async () => undefined,
-    instanceSize: async (id) => (id.length * 397 % 40 + 3) * 64 * 1024 * 1024,
     listFiles: async (_id, rel) => (rel ? [{ name: 'exemplo.txt', dir: false, size: 1200, modified: Date.now() }] : [{ name: 'config', dir: true, size: 0, modified: Date.now() }, { name: 'mods', dir: true, size: 0, modified: Date.now() }, { name: 'options.txt', dir: false, size: 5300, modified: Date.now() }]),
     openInstancePath() {},
     uploadContent: async () => 0,

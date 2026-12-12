@@ -330,8 +330,6 @@ export interface Backend {
   worlds(id: string): Promise<WorldInfo[]>
   removeWorld(id: string, folder: string): Promise<void>
   listFiles(id: string, rel: string): Promise<FileEntry[]>
-  /** Bytes da pasta do jogo do modpack (0 se não der para ler). */
-  instanceSize(id: string): Promise<number>
   openInstancePath(id: string, rel: string): void
   uploadContent(serverId: string, profileId: string, type: ContentType): Promise<number>
 

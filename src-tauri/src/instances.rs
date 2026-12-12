@@ -417,24 +417,6 @@ pub fn list_files(state: State<'_, AppState>, id: String, rel: String) -> Result
     Ok(list_dir(&game_dir(&state, &id)?, &rel))
 }
 
-/// Bytes da pasta do jogo, para comparar os modpacks na home. Links simbólicos não contam (podem apontar para fora).
-fn dir_size(p: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(p) else { return 0 };
-    entries
-        .flatten()
-        .map(|e| match e.path().symlink_metadata() {
-            Ok(m) if m.is_dir() => dir_size(&e.path()),
-            Ok(m) if m.is_file() => m.len(),
-            _ => 0,
-        })
-        .sum()
-}
-
-#[tauri::command(async)]
-pub fn instance_size(state: State<'_, AppState>, id: String) -> Result<u64, UserErr> {
-    Ok(dir_size(&game_dir(&state, &id)?))
-}
-
 #[tauri::command(async)]
 pub fn open_instance_path(app: AppHandle, state: State<'_, AppState>, id: String, rel: String) -> Result<(), UserErr> {
     let root = game_dir(&state, &id)?;
@@ -458,17 +440,6 @@ mod tests {
         }
         let f = fs::File::options().write(true).open(p).unwrap();
         f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(at)).unwrap();
-    }
-
-    #[test]
-    fn dir_size_sums_files_in_subfolders() {
-        let tmp = tempfile::tempdir().unwrap();
-        fs::create_dir_all(tmp.path().join("mods/sub")).unwrap();
-        fs::write(tmp.path().join("options.txt"), "12345").unwrap();
-        fs::write(tmp.path().join("mods/a.jar"), "123").unwrap();
-        fs::write(tmp.path().join("mods/sub/b.jar"), "12").unwrap();
-        assert_eq!(dir_size(tmp.path()), 10);
-        assert_eq!(dir_size(&tmp.path().join("nada")), 0, "pasta que não existe");
     }
 
     #[test]
