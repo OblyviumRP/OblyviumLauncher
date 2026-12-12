@@ -281,7 +281,15 @@ export function Sidebar() {
             {collapsed ? <PanelLeftOpen className="size-[18px]" /> : <PanelLeftClose className="size-[18px]" />}
           </button>
         </Tooltip>
-        <div className="flex-1" />
+        {/* Biblioteca escondida: os servidores e modpacks continuam no trilho, só com o ícone. */}
+        {collapsed ? (
+          <div className="flex min-h-0 w-full flex-1 flex-col gap-2 overflow-y-auto px-2.5 pt-2">
+            <OfficialNav collapsed />
+            <InstancesNav collapsed />
+          </div>
+        ) : (
+          <div className="flex-1" />
+        )}
         <div className="flex w-full flex-col gap-1 px-2.5">
           {footerNav.map((item) => (
             <NavLinkItem key={item.to} item={item} collapsed />
