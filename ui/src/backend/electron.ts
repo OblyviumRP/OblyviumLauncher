@@ -1150,6 +1150,10 @@ export function createElectronBackend(): Backend {
         throw instanceError(err, 'Não foi possível instalar o modpack')
       }
     },
+    // A 5.x não instala modpack do CurseForge: nada fica pendente.
+    modpackMissing: async () => [],
+    takeDownloads: async () => [],
+    cancelModpack: async () => undefined,
     async exportMrpack(id, versionId) {
       const i = inst(id)
       const res = await remote.dialog.showSaveDialog(remote.getCurrentWindow(), {

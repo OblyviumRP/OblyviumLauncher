@@ -11,7 +11,7 @@ import { t } from '@/i18n'
 import { PROFILE_ICONS } from './profile-icons'
 import { render } from './richtext'
 import { UserError } from './types'
-import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, CrashDraft, FeedItem, FileEntry, GameSettings, InstanceSettings, LaunchHandlers, LauncherSettings, LaunchProgress, LibrarySkin, LoaderId, PackMod, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo, SkinProfile, TaskHandlers, UpdateEvent } from './types'
+import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, CrashDraft, FeedItem, FileEntry, GameSettings, InstanceSettings, LaunchHandlers, LauncherSettings, LaunchProgress, LibrarySkin, LoaderId, MissingFile, PackMod, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo, SkinProfile, TaskHandlers, UpdateEvent } from './types'
 
 /** Contas na ordem em que entraram e a selecionada (AccountsView do Rust). */
 type AccountsView = { list: AccountInfo[]; selected: string | null }
@@ -468,6 +468,11 @@ export async function createTauriBackend(): Promise<Backend> {
       const [id] = await invoke<[string, DistroView]>('install_modpack', { projectId, events }).catch(rethrow('Não foi possível instalar o modpack'))
       await change('reload_instances', {}, 'Não foi possível carregar os modpacks')
       return id
+    },
+    modpackMissing: (id) => invoke<MissingFile[]>('modpack_missing', { id }).catch(() => []),
+    takeDownloads: (id) => invoke<MissingFile[]>('take_downloads', { id }).catch(rethrow('Não foi possível conferir os downloads')),
+    async cancelModpack(id) {
+      await invoke('cancel_modpack', { id }).catch(rethrow('Não foi possível cancelar'))
     },
     exportMrpack: (id, versionId) =>
       invoke<string | null>('export_mrpack', { id, versionId, title: t('Exportar modpack') }).catch(rethrow('Não foi possível exportar o modpack')),

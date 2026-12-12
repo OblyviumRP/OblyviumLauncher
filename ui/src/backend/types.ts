@@ -63,6 +63,8 @@ export type AccountInfo = { id: string; name: string; kind: 'microsoft' | 'offli
 
 export type ContentType = 'mod' | 'resourcepack' | 'shader'
 
+export type MissingFile = { project: string; fileName: string; pageUrl: string; folder: string; fingerprint: number }
+
 export type DiscoverType = ContentType | 'modpack'
 
 export type ContentFile = {
@@ -310,6 +312,12 @@ export interface Backend {
   pickImage(): Promise<{ path: string; url: string } | null>
   importMrpack(h: TaskHandlers, file?: string): Promise<string | null>
   installModpack(projectId: string, h: TaskHandlers): Promise<string>
+  /** Arquivos do CurseForge bloqueados para launchers, que o jogador baixa no navegador (vazio: nada pendente). */
+  modpackMissing(id: string): Promise<MissingFile[]>
+  /** Procura os que faltam na pasta Downloads e devolve o que ainda falta; vazio = modpack pronto. */
+  takeDownloads(id: string): Promise<MissingFile[]>
+  /** Desiste do modpack que esperava downloads. */
+  cancelModpack(id: string): Promise<void>
   exportMrpack(id: string, versionId: string): Promise<string | null>
   instanceSettings(id: string): InstanceSettings
   updateInstance(id: string, patch: InstancePatch): Promise<void>

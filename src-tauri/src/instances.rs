@@ -5,6 +5,7 @@ use crate::content::{self, modpack};
 use crate::play;
 use launcher_core::distro::view::DistroView;
 use launcher_core::download::{self, Events};
+use launcher_core::curseforge::modpack as cfpack;
 use launcher_core::instance;
 use launcher_core::instances::mrpack::{self, ImportOptions, MrpackError};
 use launcher_core::instances::store::{self, NewInstance, StoreError};
@@ -269,10 +270,32 @@ pub async fn install_modpack(app: AppHandle, state: State<'_, AppState>, project
     let (status, progress) = task_events(&events);
     let ev = Events { status: &status, progress: &progress };
     let cancel = AtomicBool::new(false);
-    let i = mrpack::install_from_modrinth(&state.modrinth, &client, &data, &project_id, &mrpack::allowed_url, &cancel, &ev)
-        .await
-        .map_err(|e| instance_err(TITLE, e))?;
-    Ok((i.id, view(&app, &state)?))
+    let id = if launcher_core::curseforge::is_id(&project_id) {
+        // Com arquivo bloqueado o modpack fica escondido; a tela pergunta o que falta (`modpack_missing`).
+        cfpack::install(&state.curseforge, &state.modrinth, &client, &data, &project_id, &cancel, &ev).await.map_err(|e| instance_err(TITLE, e))?.instance.id
+    } else {
+        mrpack::install_from_modrinth(&state.modrinth, &client, &data, &project_id, &mrpack::allowed_url, &cancel, &ev).await.map_err(|e| instance_err(TITLE, e))?.id
+    };
+    Ok((id, view(&app, &state)?))
+}
+
+/// Os arquivos do CurseForge que o jogador ainda precisa baixar no navegador (vazio: nada pendente).
+#[tauri::command(async)]
+pub fn modpack_missing(state: State<'_, AppState>, id: String) -> Result<Vec<cfpack::Missing>, UserErr> {
+    Ok(cfpack::pending(&play::data_dir(&state)?, &id))
+}
+
+/// Procura na pasta Downloads os que faltam e move para o modpack; devolve o que ainda falta.
+#[tauri::command(async)]
+pub fn take_downloads(state: State<'_, AppState>, id: String) -> Result<Vec<cfpack::Missing>, UserErr> {
+    const TITLE: &str = "Não foi possível conferir os downloads";
+    let downloads = dirs::download_dir().ok_or_else(|| UserErr::new(TITLE, "Pasta Downloads não encontrada."))?;
+    cfpack::take_downloads(&play::data_dir(&state)?, &id, &downloads).map_err(|e| instance_err(TITLE, e))
+}
+
+#[tauri::command(async)]
+pub fn cancel_modpack(state: State<'_, AppState>, id: String) -> Result<(), UserErr> {
+    cfpack::cancel_pending(&play::data_dir(&state)?, &id).map_err(|e| instance_err("Não foi possível cancelar", e))
 }
 
 /// O nome sugerido: `<nome sem <>:"/\|?*>-<versão>.mrpack`.

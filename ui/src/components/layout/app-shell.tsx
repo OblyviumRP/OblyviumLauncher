@@ -6,6 +6,7 @@ import { backend } from '@/backend'
 import { t } from '@/i18n'
 import { Toaster, toast } from 'sonner'
 import { AskDialog } from '@/components/shared/ask-dialog'
+import { MissingFilesDialog } from '@/components/shared/missing-files-dialog'
 import { CrashReportDialog } from '@/components/shared/crash-report-dialog'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useLauncher } from '@/store/launcher'
@@ -22,6 +23,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <TooltipProvider delayDuration={150} skipDelayDuration={0}>
         {children}
         <AskDialog />
+        <MissingFilesDialog />
         <CrashReportDialog />
         <Toaster
           theme="dark"

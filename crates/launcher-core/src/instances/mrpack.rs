@@ -24,7 +24,7 @@ const EXPORT_DIRS: [&str; 7] = ["mods", "resourcepacks", "shaderpacks", "config"
 const CONTENT_DIRS: [&str; 3] = ["mods", "resourcepacks", "shaderpacks"];
 /// Desvio aprovado: a 5.x lia o índice e as entradas sem limite.
 pub(crate) const MAX_INDEX: u64 = 16 * 1024 * 1024;
-const MAX_ENTRY: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_ENTRY: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, PartialEq)]
 pub enum MrpackError {
@@ -89,7 +89,7 @@ impl From<StoreError> for MrpackError {
     }
 }
 
-fn io_err(e: impl ToString) -> MrpackError {
+pub(crate) fn io_err(e: impl ToString) -> MrpackError {
     MrpackError::Io(e.to_string())
 }
 
@@ -106,7 +106,7 @@ pub struct Info {
 
 /// `safeJoin` do mrpack.js (barra invertida vira `/`; vazio, absoluto, `X:`, `..` ou parte vazia recusados), e
 /// depois o `safe_join` do download, que também recusa nome que o Windows não aceita.
-fn join(root: &Path, rel: &str) -> Result<PathBuf, MrpackError> {
+pub(crate) fn join(root: &Path, rel: &str) -> Result<PathBuf, MrpackError> {
     let clean = rel.replace('\\', "/");
     let drive = clean.as_bytes().get(1) == Some(&b':') && clean.as_bytes()[0].is_ascii_alphabetic();
     let bad = clean.is_empty() || clean.starts_with('/') || drive || clean.split('/').any(|p| p == ".." || p.is_empty());
@@ -121,9 +121,9 @@ pub fn allowed_url(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| ALLOWED_HOSTS.contains(&h)) && u.username().is_empty())
 }
 
-type Archive = zip::ZipArchive<fs::File>;
+pub(crate) type Archive = zip::ZipArchive<fs::File>;
 
-fn open(file: &Path) -> Result<Archive, MrpackError> {
+pub(crate) fn open(file: &Path) -> Result<Archive, MrpackError> {
     let f = fs::File::open(file).map_err(io_err)?;
     zip::ZipArchive::new(f).map_err(io_err)
 }
@@ -405,7 +405,7 @@ pub async fn install_from_modrinth(
 }
 
 /// Ícone do projeto com 15 s de prazo; a extensão vem da URL (fora da lista vira `.png`). Erro: sem ícone.
-async fn fetch_icon(client: &reqwest::Client, url: &str) -> Option<(Vec<u8>, String)> {
+pub(crate) async fn fetch_icon(client: &reqwest::Client, url: &str) -> Option<(Vec<u8>, String)> {
     let res = client.get(url).timeout(std::time::Duration::from_secs(15)).send().await.ok()?.error_for_status().ok()?;
     let bytes = res.bytes().await.ok()?.to_vec();
     let path = url::Url::parse(url).ok()?.path().to_lowercase();

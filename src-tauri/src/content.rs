@@ -598,6 +598,12 @@ pub async fn content_categories(state: State<'_, AppState>, kind: String, source
 pub async fn content_search(state: State<'_, AppState>, content: State<'_, ContentState>, o: SearchArgs) -> Result<SearchView, UserErr> {
     const TITLE: &str = "Busca indisponível";
     let (m, cf) = (&state.modrinth, &state.curseforge);
+    if o.kind == "modpack" && o.source == "curseforge" {
+        let res = cf.search_modpacks(&o.query, &o.sort, o.offset).await.map_err(|e| err(TITLE, e))?;
+        let installed = installed_modpacks(&state);
+        let hits = res.hits.iter().map(|h| curseforge_hit(h, &installed)).collect();
+        return Ok(SearchView { hits, total: res.total, page_size: modrinth::PAGE_SIZE });
+    }
     if o.kind == "modpack" {
         let res = m.search_modpacks(&o.query, &o.categories, &o.sort, o.offset).await.map_err(|e| err(TITLE, e))?;
         let installed = installed_modpacks(&state);
@@ -630,6 +636,13 @@ pub async fn content_project(state: State<'_, AppState>, id_or_slug: String) -> 
     let target = &sel.target;
     if curseforge::is_id(&id_or_slug) {
         let project = cf.project(&id_or_slug).await.map_err(|e| err(TITLE, e))?;
+        if project["classId"].as_u64() == Some(curseforge::modpack::MODPACK_CLASS) {
+            let (body, file) = tokio::join!(cf.description(&id_or_slug), cf.modpack_file(&id_or_slug));
+            let installed = installed_modpacks(&state).contains(&id_or_slug);
+            let mut page = curseforge_page(&project, Kind::Mod, body.unwrap_or_default(), installed, file.ok().flatten().as_ref());
+            page.kind = "modpack".into();
+            return Ok(page);
+        }
         let kind = curseforge::kind_of(&project).unwrap_or(Kind::Mod);
         let (installed, body, file) = tokio::join!(
             describe::installed_projects(m, cf, &sel.dir),

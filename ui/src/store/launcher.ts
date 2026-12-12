@@ -2,7 +2,7 @@ import { toast } from 'sonner'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { t, tn } from '@/i18n'
-import { backend, UserError, type AdditionCounts, type AccountInfo, type CrashDraft, type FeedItem, type LogLine, type ProfileInfo, type ServerInfo } from '@/backend'
+import { backend, UserError, type AdditionCounts, type AccountInfo, type CrashDraft, type FeedItem, type LogLine, type MissingFile, type ProfileInfo, type ServerInfo } from '@/backend'
 
 // Estado da interface. Tudo que é do launcher (servidores, perfis, contas, config)
 // mora no backend; aqui fica o espelho para a tela e o que só a UI precisa.
@@ -75,6 +75,9 @@ type State = {
   refreshAccounts: () => void
   refreshInstances: () => Promise<void>
   installModpack: (projectId: string, title: string) => Promise<string | null>
+  /** Modpack do CurseForge esperando os arquivos que o jogador baixa no navegador. */
+  missing: { id: string; title: string; files: MissingFile[] } | null
+  closeMissing: () => void
   /** `onTask` recebe o id da tarefa quando ela aparece, para quem quer mostrar o andamento. */
   importMrpack: (file?: string, onTask?: (taskId: string) => void) => Promise<string | null>
   reportLog: (serverId: string, profileId: string) => Promise<void>
@@ -141,6 +144,8 @@ export const useLauncher = create<State>()(
       update: { state: 'idle' },
       contentRev: 0,
       ask: null,
+      missing: null,
+      closeMissing: () => set({ missing: null }),
       crash: null,
       windowMaximized: false,
 
@@ -236,6 +241,12 @@ export const useLauncher = create<State>()(
             onStatus: (text) => get().patchTask(taskId, { detail: text }),
             onProgress: (percent) => get().patchTask(taskId, { progress: percent }),
           })
+          const files = await backend().modpackMissing(id)
+          if (files.length > 0) {
+            get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Faltam {n} arquivos', { n: files.length }), finishedAt: Date.now() })
+            set({ missing: { id, title, files } })
+            return null
+          }
           get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Modpack criado'), finishedAt: Date.now() })
           get().refreshServers()
           toast.success(t('{title} instalado', { title }), { description: t('O modpack apareceu na barra lateral.') })

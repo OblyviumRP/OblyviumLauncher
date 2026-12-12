@@ -116,7 +116,7 @@ export function DiscoverPage() {
   const [params, setParams] = useSearchParams()
   const type = ((params.get('tipo') as DiscoverType) || 'mod') as DiscoverType
   const modpacks = type === 'modpack'
-  const source: ContentSource = !modpacks && params.get('fonte') === 'curseforge' ? 'curseforge' : 'modrinth'
+  const source: ContentSource = params.get('fonte') === 'curseforge' ? 'curseforge' : 'modrinth'
   const sourceLabel = sources.find((s) => s.id === source)!.label
   const [q, setQ] = useState('')
   const [sort, setSort] = useState('relevance')
@@ -144,7 +144,7 @@ export function DiscoverPage() {
         title={t('Descobrir')}
         description={
           modpacks ? (
-            <span>{t('Modpacks do Modrinth. Instalar cria um modpack seu, que entra em qualquer servidor, menos no Oblyvium.')}</span>
+            <span>{t('Modpacks do {source}. Instalar cria um modpack seu, que entra em qualquer servidor, menos no Oblyvium.', { source: sourceLabel })}</span>
           ) : server && profile ? (
             <span className="flex flex-wrap items-center gap-2">
               {t('Do {source}, só o que é compatível com o modpack escolhido. Instalar em', { source: sourceLabel })}
@@ -170,7 +170,7 @@ export function DiscoverPage() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-          {!modpacks && (
+          {(
           <Tabs
             value={source}
             onValueChange={(v) => {
