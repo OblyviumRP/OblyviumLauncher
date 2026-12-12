@@ -1,9 +1,10 @@
-import { ArrowLeft, ArrowUp, Copy, File, Folder, FolderOpen, Globe, Loader2, Share2, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowUp, Copy, File, Folder, FolderOpen, Globe, Loader2, Share2, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { backend, type ContentType, type LoaderId, type ServerInfo } from '@/backend'
 import { ImagePick } from '@/components/shared/create-instance-dialog'
+import { useInstanceActions } from '@/components/shared/instance-actions'
 import { Card, EmptyState } from '@/components/shared/page'
 import { PlayButton } from '@/components/shared/play-button'
 import { ServerArt, ServerIcon } from '@/components/shared/server-art'
@@ -189,11 +190,8 @@ function Share({ server }: { server: ServerInfo }) {
 
 function General({ server, onChanged }: { server: ServerInfo; onChanged: () => void }) {
   const [name, setName] = useState(server.name)
-  const navigate = useNavigate()
-  const confirm = useLauncher((s) => s.confirm)
   const showError = useLauncher((s) => s.showError)
-  const selectServer = useLauncher((s) => s.selectServer)
-  const refreshServers = useLauncher((s) => s.refreshServers)
+  const actions = useInstanceActions()
   const locked = useLauncher((s) => isBusy(s.launch.state))
   const valid = name.trim().length >= 1 && name.trim().length <= 40
 
@@ -220,34 +218,6 @@ function General({ server, onChanged }: { server: ServerInfo; onChanged: () => v
     await backend().clearInstanceIcon(server.id)
     onChanged()
   }
-  const duplicate = async () => {
-    try {
-      const id = await backend().duplicateInstance(server.id)
-      refreshServers()
-      selectServer(id)
-      toast.success(t('Modpack duplicado'))
-    } catch (err) {
-      showError(err)
-    }
-  }
-  const remove = async () => {
-    const ok = await confirm({
-      title: t('Excluir o modpack {name}?', { name: server.name }),
-      body: t('A pasta do modpack (mundos, mods, capturas e configs) vai para a lixeira do sistema.'),
-      confirm: t('Excluir'),
-      tone: 'danger',
-    })
-    if (!ok) return
-    try {
-      await backend().removeInstance(server.id)
-      refreshServers()
-      navigate('/')
-      toast(t('{name} excluído', { name: server.name }))
-    } catch (err) {
-      showError(err)
-    }
-  }
-
   return (
     <Card className="flex flex-col gap-4 p-4">
       <h3 className="text-sm font-semibold">{t('Geral')}</h3>
@@ -265,10 +235,15 @@ function General({ server, onChanged }: { server: ServerInfo; onChanged: () => v
         </div>
       </div>
       <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-        <Button variant="secondary" onClick={duplicate} disabled={locked}>
+        <Tooltip content={t('Confere e baixa de novo os arquivos do Minecraft, do loader e das bibliotecas. Mundos, mods e configs não mudam.')}>
+          <Button variant="secondary" onClick={() => void actions.repair(server.id)} disabled={locked}>
+            <Wrench /> {t('Reparar')}
+          </Button>
+        </Tooltip>
+        <Button variant="secondary" onClick={() => void actions.duplicate(server.id)} disabled={locked}>
           <Copy /> {t('Duplicar')}
         </Button>
-        <Button variant="destructive" onClick={remove} disabled={locked}>
+        <Button variant="destructive" onClick={() => void actions.remove(server.id, server.name)} disabled={locked}>
           <Trash2 /> {t('Excluir')}
         </Button>
       </div>

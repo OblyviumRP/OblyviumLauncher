@@ -1,4 +1,4 @@
-import { PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react'
+import { PanelLeftClose, PanelLeftOpen, Play, Plus } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
@@ -14,6 +14,7 @@ import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { isBusy, useLauncher, useServer } from '@/store/launcher'
 import { AccountSwitcher } from './account-switcher'
+import { SidebarItemMenu } from './sidebar-item-menu'
 
 const fade = { initial: { opacity: 0, x: -4 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: -4 }, transition: { duration: 0.12 } }
 
@@ -56,6 +57,82 @@ function NavLinkItem({ item, collapsed, badge }: { item: NavItem; collapsed: boo
     </Link>
   )
   return collapsed ? <Tooltip content={badge ? t('{label} · {n} ativos', { label: t(item.label), n: badge }) : t(item.label)}>{link}</Tooltip> : link
+}
+
+/** Os servidores oficiais, fixos no topo: clique abre o perfil, ▶ já joga. Sem criar, remover nem reordenar. */
+function OfficialNav({ collapsed }: { collapsed: boolean }) {
+  const officials = useLauncher(useShallow((s) => s.servers.filter((x) => x.kind === 'official')))
+  const serverId = useLauncher((s) => s.serverId)
+  const selectServer = useLauncher((s) => s.selectServer)
+  const launchGame = useLauncher((s) => s.launchGame)
+  const launch = useLauncher((s) => s.launch)
+  const locked = isBusy(launch.state)
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  if (officials.length === 0) return null
+
+  return (
+    <div className="flex shrink-0 flex-col gap-0.5">
+      {collapsed ? (
+        <span className="mx-2 mb-1 h-px bg-border" />
+      ) : (
+        <span className="whitespace-nowrap pb-1 pl-2.5 font-mono text-2xs uppercase tracking-wider text-muted-2">{t('Servidores oficiais')}</span>
+      )}
+      {officials.map((s) => {
+        const on = s.id === serverId
+        const playing = on && launch.state === 'running'
+        const btn = (
+          <button
+            type="button"
+            disabled={locked && !on}
+            aria-current={on && pathname.startsWith('/perfil') ? 'page' : undefined}
+            aria-label={collapsed ? s.name : undefined}
+            onClick={() => {
+              selectServer(s.id)
+              navigate('/perfil')
+            }}
+            className={cn(
+              'flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-sm text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+              collapsed ? 'justify-center' : 'w-full pl-2 pr-14',
+              on ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+            )}
+          >
+            <span className="relative">
+              <ServerIcon server={s} className="size-6" />
+              {playing && <span className="absolute -bottom-1 -right-1 size-2.5 rounded-full border-2 border-sidebar bg-success-fg" aria-hidden />}
+            </span>
+            {!collapsed && (
+              <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
+                <span className="truncate">{s.name}</span>
+                <span className="truncate font-mono text-2xs text-muted-2">{s.mcVersion}</span>
+              </span>
+            )}
+          </button>
+        )
+        return (
+          <SidebarItemMenu key={s.id} server={s} collapsed={collapsed}>
+            {collapsed ? <Tooltip content={s.name}>{btn}</Tooltip> : btn}
+            {!collapsed && (
+              <Tooltip content={t('Jogar {name}', { name: s.name })}>
+                <button
+                  type="button"
+                  disabled={locked}
+                  aria-label={t('Jogar {name}', { name: s.name })}
+                  onClick={() => {
+                    selectServer(s.id)
+                    void launchGame()
+                  }}
+                  className="absolute right-8 top-1/2 grid size-6 -translate-y-1/2 cursor-pointer place-items-center rounded-sm text-primary-light opacity-0 transition-opacity hover:bg-border-2 focus-visible:opacity-100 disabled:hidden group-focus-within:opacity-100 group-hover:opacity-100"
+                >
+                  <Play className="size-3.5 fill-current" />
+                </button>
+              </Tooltip>
+            )}
+          </SidebarItemMenu>
+        )
+      })}
+    </div>
+  )
 }
 
 function InstancesNav({ collapsed }: { collapsed: boolean }) {
@@ -106,7 +183,7 @@ function InstancesNav({ collapsed }: { collapsed: boolean }) {
               }}
               className={cn(
                 'flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-sm text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                collapsed ? 'justify-center' : 'px-2',
+                collapsed ? 'justify-center' : 'w-full pl-2 pr-8',
                 on ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
@@ -124,12 +201,10 @@ function InstancesNav({ collapsed }: { collapsed: boolean }) {
               )}
             </button>
           )
-          return collapsed ? (
-            <Tooltip key={s.id} content={`${s.name} · ${s.loader} ${s.mcVersion}`}>
-              {btn}
-            </Tooltip>
-          ) : (
-            btn
+          return (
+            <SidebarItemMenu key={s.id} server={s} collapsed={collapsed}>
+              {collapsed ? <Tooltip content={`${s.name} · ${s.loader} ${s.mcVersion}`}>{btn}</Tooltip> : btn}
+            </SidebarItemMenu>
           )
         })}
         {collapsed ? (
@@ -218,6 +293,8 @@ export function Sidebar() {
           <NavLinkItem key={item.to} item={item} collapsed={collapsed} badge={item.to === '/downloads' ? activeTasks : undefined} />
         ))}
       </div>
+
+      <OfficialNav collapsed={collapsed} />
 
       <InstancesNav collapsed={collapsed} />
 

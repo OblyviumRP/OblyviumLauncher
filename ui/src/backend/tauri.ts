@@ -217,7 +217,7 @@ export async function createTauriBackend(): Promise<Backend> {
     servers: () => view?.servers ?? [],
     selectedServerId: () => view?.selectedServerId ?? null,
     selectServer(id) {
-      send('select_server', { id }, (v) => { v.selectedServerId = id }).catch(fail('select_server'))
+      return send('select_server', { id }, (v) => { v.selectedServerId = id }).then(() => undefined, fail('select_server'))
     },
     profiles: (serverId) => view?.profiles[serverId]?.list ?? [],
     selectedProfileId: (serverId) => view?.profiles[serverId]?.selected ?? DEFAULT_PROFILE,

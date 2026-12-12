@@ -101,6 +101,8 @@ type State = {
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10)
+/** A última troca de servidor a caminho do Rust: Jogar e Verificar logo depois de trocar esperam por ela. */
+let lastSelect: Promise<unknown> = Promise.resolve()
 const MAX_LOGS = 5000
 
 function clock() {
@@ -323,7 +325,7 @@ export const useLauncher = create<State>()(
           return
         }
         try {
-          backend().selectServer(id)
+          lastSelect = Promise.resolve(backend().selectServer(id)).catch(() => undefined)
           set({ serverId: id })
           get().refreshProfiles()
         } catch (err) {
@@ -365,6 +367,7 @@ export const useLauncher = create<State>()(
       },
 
       launchGame: async () => {
+        await lastSelect
         const s = get()
         if (isBusy(s.launch.state)) return
         const askUpdate = async () => {
@@ -520,6 +523,7 @@ export const useLauncher = create<State>()(
       },
 
       verifyFiles: async () => {
+        await lastSelect
         if (isBusy(get().launch.state)) return
         const serv = get().servers.find((x) => x.id === get().serverId)
         const taskId = get().addTask({ title: t('{name} · verificação', { name: serv?.name ?? '' }), detail: t('Verificando arquivos'), progress: null, kind: 'game' })

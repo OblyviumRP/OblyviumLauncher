@@ -232,7 +232,8 @@ export interface Backend {
   // Servidores e perfis
   servers(): ServerInfo[]
   selectedServerId(): string | null
-  selectServer(id: string): void
+  /** A promessa termina quando a troca chegou ao Rust (o Jogar e o Verificar esperam por ela). */
+  selectServer(id: string): void | Promise<void>
   profiles(serverId: string): ProfileInfo[]
   selectedProfileId(serverId: string): string
   selectProfile(serverId: string, profileId: string): void
