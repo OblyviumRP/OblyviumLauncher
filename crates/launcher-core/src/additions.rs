@@ -5,6 +5,7 @@ use crate::distro::js_truthy;
 use crate::download::engine::{self, Progress};
 use crate::download::hash::{hash_file, same, Algo};
 use crate::download::Asset;
+use crate::instances::mrpack::{self, MAX_INDEX};
 use crate::modrinth::Modrinth;
 use crate::profile_content::{Code, ContentError};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,7 @@ pub const EXTENSION: &str = ".oblyvium";
 const ALLOWED_HOSTS: [&str; 1] = ["cdn.modrinth.com"];
 const OPTION_FILES: [&str; 3] = ["options.txt", "optionsof.txt", "optionsshaders.txt"];
 const LINKABLE: [&str; 3] = ["mods", "resourcepacks", "shaderpacks"];
+const FOLDERS: [&str; 4] = ["mods", "resourcepacks", "shaderpacks", "config"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum AdditionsError {
@@ -154,15 +156,23 @@ fn summarize_index(files: &[Value]) -> Counts {
     summarize(files.iter().map(|f| f["path"].as_str().unwrap_or("")))
 }
 
-/// O `safeJoin` da 5.x e, por cima, o `download::safe_join` (que também recusa nome de dispositivo e ponto no fim).
+/// O caminho de um item do índice na pasta do jogo. Só entra o que `collect` exporta (as quatro pastas e os arquivos
+/// de opções): um `.oblyvium` vem de outro jogador e não pode trocar mundos, `servers.dat` e afins. Em cima disso o
+/// `mrpack::join` (`safeJoin` da 5.x e `download::safe_join`).
 fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, AdditionsError> {
     let bad = || AdditionsError::BadPath(format!("Caminho inválido: {rel}"));
     let clean = rel.replace('\\', "/");
-    let drive = clean.len() >= 2 && clean.as_bytes()[0].is_ascii_alphabetic() && clean.as_bytes()[1] == b':';
-    if clean.is_empty() || clean.starts_with('/') || drive || clean.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+    let first = clean.split('/').next().unwrap_or("");
+    let multi = clean.contains('/');
+    if !((multi && FOLDERS.contains(&first)) || OPTION_FILES.contains(&clean.as_str())) {
         return Err(bad());
     }
-    crate::download::safe_join(root, &clean).ok_or_else(bad)
+    crate::instances::mrpack::join(root, rel).map_err(|_| bad())
+}
+
+/// Confere todos os caminhos do índice (a prévia recusa o que a importação recusaria).
+fn check_paths(entries: &[Value]) -> Result<(), AdditionsError> {
+    entries.iter().try_for_each(|f| safe_join(Path::new("."), f["path"].as_str().unwrap_or("")).map(drop))
 }
 
 /// O `Baixador.isValid`: com sha1 confere o hash; sem ele, o tamanho (ou só não estar vazio).
@@ -261,7 +271,11 @@ fn open(file: &Path) -> Result<zip::ZipArchive<fs::File>, AdditionsError> {
 
 fn read_index(z: &mut zip::ZipArchive<fs::File>) -> Result<Value, AdditionsError> {
     let mut s = String::new();
-    z.by_name(INDEX).map_err(|_| AdditionsError::NotAdditions)?.read_to_string(&mut s).map_err(|_| AdditionsError::NotAdditions)?;
+    let entry = z.by_name(INDEX).map_err(|_| AdditionsError::NotAdditions)?;
+    entry.take(MAX_INDEX + 1).read_to_string(&mut s).map_err(|_| AdditionsError::NotAdditions)?;
+    if s.len() as u64 > MAX_INDEX {
+        return Err(AdditionsError::NotAdditions);
+    }
     let index: Value = serde_json::from_str(&s).map_err(|_| AdditionsError::NotAdditions)?;
     if index["formato"].as_f64() != Some(1.0) || !js_truthy(&index["servidor"]["id"]) || !index["files"].is_array() {
         return Err(AdditionsError::NotAdditions);
@@ -284,6 +298,7 @@ fn server_of(index: &Value) -> ServerTag {
 /// Servidor, data e contagens, sem importar nada.
 pub fn describe(file: &Path) -> Result<Description, AdditionsError> {
     let index = read_index(&mut open(file)?)?;
+    check_paths(index["files"].as_array().expect("conferido"))?;
     Ok(Description {
         server: server_of(&index),
         created: index["criado"].as_str().map(str::to_string),
@@ -311,8 +326,9 @@ pub async fn import_file(
         let dest = safe_join(game_dir, rel)?;
         match f["url"].as_str().filter(|u| !u.is_empty()) {
             Some(url) => {
-                let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
-                if !ALLOWED_HOSTS.contains(&host.as_str()) {
+                let allowed = url::Url::parse(url)
+                    .is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| ALLOWED_HOSTS.contains(&h)) && u.username().is_empty());
+                if !allowed {
                     return Err(AdditionsError::BadUrl(format!("Download fora dos sites permitidos: {rel}")));
                 }
                 let sha1 = f["sha1"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
@@ -334,12 +350,8 @@ pub async fn import_file(
         engine::download_all(client, &downloads, &engine::Options::default(), cancel, progress).await.map_err(|e| AdditionsError::Download(e.to_string()))?;
     }
     for (dest, name) in embedded {
-        let mut bytes = Vec::new();
-        z.by_name(&name).and_then(|mut e| e.read_to_end(&mut bytes).map_err(Into::into)).map_err(|e| AdditionsError::Io(io::ErrorKind::Other, e.to_string()))?;
-        if let Some(dir) = dest.parent() {
-            fs::create_dir_all(dir).map_err(|e| AdditionsError::io(&e, dir))?;
-        }
-        fs::write(&dest, bytes).map_err(|e| AdditionsError::io(&e, &dest))?;
+        let mut entry = z.by_name(&name).map_err(|e| AdditionsError::Io(io::ErrorKind::Other, e.to_string()))?;
+        mrpack::copy_limited(&mut entry, &dest, mrpack::MAX_ENTRY, &name).map_err(|e| AdditionsError::Io(io::ErrorKind::Other, format!("{e:?}")))?;
     }
     Ok(summarize_index(entries))
 }
@@ -508,14 +520,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = game(&[]);
         for bad in ["../fora.txt", "/raiz.txt", "C:/x.txt", "c:x.txt", "a//b.txt", "a/./b.txt", "a/../b.txt", "a\\..\\b.txt", "", "con.txt"] {
-            let index = json!({ "formato": 1, "servidor": { "id": "a" }, "files": [{ "path": "ok.txt" }, { "path": bad }] });
-            let file = package(dir.path(), &index, &[("ok.txt", "ok"), (bad, "x")]);
+            let index = json!({ "formato": 1, "servidor": { "id": "a" }, "files": [{ "path": "options.txt" }, { "path": bad }] });
+            let file = package(dir.path(), &index, &[("options.txt", "ok"), (bad, "x")]);
             let err = import_file(&client(), target.path(), &file, &AtomicBool::new(false), &no_progress).await.unwrap_err();
             assert!(matches!(err, AdditionsError::BadPath(_)), "{bad}: {err:?}");
         }
-        for url in ["https://evil.com/x.jar", "nada", "http://cdn.modrinth.com.evil.com/x.jar"] {
-            let index = json!({ "formato": 1, "servidor": { "id": "a" }, "files": [{ "path": "ok.txt" }, { "path": "mods/x.jar", "url": url }] });
-            let file = package(dir.path(), &index, &[("ok.txt", "ok")]);
+        for url in [
+            "https://evil.com/x.jar",
+            "nada",
+            "http://cdn.modrinth.com.evil.com/x.jar",
+            "http://cdn.modrinth.com/data/A/x.jar",
+            "https://usuario@cdn.modrinth.com/data/A/x.jar",
+        ] {
+            let index = json!({ "formato": 1, "servidor": { "id": "a" }, "files": [{ "path": "options.txt" }, { "path": "mods/x.jar", "url": url }] });
+            let file = package(dir.path(), &index, &[("options.txt", "ok")]);
             let err = import_file(&client(), target.path(), &file, &AtomicBool::new(false), &no_progress).await.unwrap_err();
             assert!(matches!(err, AdditionsError::BadUrl(_)), "{url}");
         }
@@ -531,12 +549,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn any_path_inside_the_game_folder_is_accepted_like_5x() {
+    async fn paths_outside_what_collect_exports_are_refused_and_nothing_is_touched() {
         let dir = tempfile::tempdir().unwrap();
-        let index = json!({ "formato": 1, "servidor": { "id": "a" }, "files": [{ "path": "saves/mundo/level.dat" }] });
+        let target = game(&[("saves/mundo/level.dat", "original"), ("servers.dat", "lista")]);
+        for bad in ["saves/mundo/level.dat", "servers.dat", "oblyvium/em-uso.txt", "defaultconfigs/x.toml", "mods", "Optionsx.txt"] {
+            let index = json!({ "formato": 1, "servidor": { "id": "a" }, "files": [{ "path": "options.txt" }, { "path": bad }] });
+            let file = package(dir.path(), &index, &[("options.txt", "novo"), (bad, "invadido")]);
+            let err = describe(&file).unwrap_err();
+            assert!(matches!(err, AdditionsError::BadPath(_)), "describe {bad}: {err:?}");
+            let err = import_file(&client(), target.path(), &file, &AtomicBool::new(false), &no_progress).await.unwrap_err();
+            assert!(matches!(err, AdditionsError::BadPath(_)), "import {bad}: {err:?}");
+        }
+        assert_eq!(fs::read_to_string(target.path().join("saves/mundo/level.dat")).unwrap(), "original");
+        assert_eq!(fs::read_to_string(target.path().join("servers.dat")).unwrap(), "lista");
+        assert!(!target.path().join("options.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn the_folders_and_option_files_collect_exports_are_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["mods/a.jar", "resourcepacks/p.zip", "shaderpacks/s.zip", "config/a/b.toml", "options.txt", "optionsof.txt", "optionsshaders.txt"];
+        let files: Vec<Value> = paths.iter().map(|p| json!({ "path": p })).collect();
+        let index = json!({ "formato": 1, "servidor": { "id": "a" }, "files": files });
+        let embedded: Vec<(&str, &str)> = paths.iter().map(|p| (*p, "x")).collect();
+        let file = package(dir.path(), &index, &embedded);
+        assert_eq!(describe(&file).unwrap().counts, Counts { mods: 1, resourcepacks: 1, shaders: 1, configs: 1, options: 3 });
         let target = game(&[]);
-        import_file(&client(), target.path(), &package(dir.path(), &index, &[("saves/mundo/level.dat", "dados")]), &AtomicBool::new(false), &no_progress).await.unwrap();
-        assert_eq!(fs::read_to_string(target.path().join("saves/mundo/level.dat")).unwrap(), "dados");
+        import_file(&client(), target.path(), &file, &AtomicBool::new(false), &no_progress).await.unwrap();
+        assert!(target.path().join("config/a/b.toml").exists());
+    }
+
+    #[test]
+    fn oversized_index_is_not_additions() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = json!({ "formato": 1, "servidor": { "id": "a" }, "files": [], "x": "a".repeat(crate::instances::mrpack::MAX_INDEX as usize) });
+        assert_eq!(describe(&package(dir.path(), &index, &[])).unwrap_err(), AdditionsError::NotAdditions);
     }
 
     #[tokio::test]

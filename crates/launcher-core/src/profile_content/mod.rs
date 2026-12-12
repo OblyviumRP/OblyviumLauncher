@@ -99,10 +99,7 @@ fn read_lines(file: &Path) -> io::Result<Vec<String>> {
 
 /// Como a 5.x: junta com `\n` e termina com `\n` (um `options.txt` com CRLF volta com LF).
 fn write_lines(file: &Path, lines: &[String]) -> io::Result<()> {
-    if let Some(dir) = file.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    fs::write(file, lines.join("\n") + "\n")
+    crate::download::write_atomic(file, (lines.join("\n") + "\n").as_bytes()).map_err(io::Error::other)
 }
 
 fn get_prop<'a>(lines: &'a [String], key: &str) -> Option<&'a str> {

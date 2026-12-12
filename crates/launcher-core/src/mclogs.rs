@@ -1,21 +1,16 @@
 //! Compartilhar log pelo mclo.gs (`POST /1/log` com o campo `content`; volta `{success, url}` ou `{success, error}`).
 
 use crate::crash::text::Redactor;
-use regex::Regex;
 use serde_json::Value;
-use std::sync::LazyLock;
 
 pub const API: &str = "https://api.mclo.gs";
 /// Limites da API do mclo.gs (10 MiB e 25 mil linhas); acima disso ela corta ou recusa.
 const MAX_BYTES: usize = 10 * 1024 * 1024;
 const MAX_LINES: usize = 25_000;
 
-static CLIENT_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(--clientToken[\s=]+)\S+").unwrap());
-
-/// Tokens das contas e `--accessToken`/`--clientToken` viram `[oculto]`; a pasta do usuário vira `~`.
+/// Tokens das contas, `--accessToken`, `--clientId` e `--xuid` viram `[oculto]`; a pasta do usuário vira `~`.
 pub fn clean(text: &str, redactor: &Redactor) -> String {
-    let out = redactor.redact(text).replace("%USERPROFILE%", "~");
-    CLIENT_TOKEN.replace_all(&out, "${1}[oculto]").into_owned()
+    redactor.redact(text).replace("%USERPROFILE%", "~")
 }
 
 /// As últimas linhas que cabem nos limites do mclo.gs (o fim do log é o que importa para achar o erro).
@@ -53,8 +48,8 @@ mod tests {
     #[test]
     fn clean_hides_tokens_and_the_user_folder() {
         let r = Redactor::new(&["tokendaconta123".into()], Some(r"C:\Users\Erick"), Some("Erick"));
-        let log = r"--accessToken tokendaconta123 --clientToken abc123 C:\Users\Erick\AppData\x Nick";
-        assert_eq!(clean(log, &r), r"--accessToken [oculto] --clientToken [oculto] ~\AppData\x Nick");
+        let log = r"--accessToken tokendaconta123 --clientId abc123 --xuid 2535123 C:\Users\Erick\AppData\x Nick";
+        assert_eq!(clean(log, &r), r"--accessToken [oculto] --clientId [oculto] --xuid [oculto] ~\AppData\x Nick");
     }
 
     #[test]

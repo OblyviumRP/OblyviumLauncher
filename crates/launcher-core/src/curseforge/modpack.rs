@@ -381,7 +381,11 @@ pub fn cancel_pending(data: &Path, id: &str) -> Result<(), MrpackError> {
     if !dir.join(IMPORTING).exists() {
         return Err(MrpackError::NotFound);
     }
-    fs::remove_dir_all(dir).map_err(io_err)
+    // Os que o jogador baixou à mão já foram tirados de Downloads: lixeira primeiro, apagar só se ela falhar.
+    if crate::instance::move_to_trash(&dir).is_err() {
+        fs::remove_dir_all(&dir).map_err(io_err)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

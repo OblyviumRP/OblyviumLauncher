@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 pub type VacJars = (PathBuf, PathBuf);
 
 /// O que o `build` precisa. `vac` grava o agente e o mod do VAC em `natives` e devolve os dois caminhos
-/// (`vac::unpack` no app; falso nos testes).
+/// (`vac::unpack_built_in` no app; falso nos testes).
 pub struct Inputs<'a> {
     pub server: &'a Server,
     /// JSON da versão do Minecraft (`common/versions/<mc>/<mc>.json`).

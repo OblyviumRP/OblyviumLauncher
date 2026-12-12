@@ -35,7 +35,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".part");
-    std::fs::write(&tmp, bytes).map_err(fail)?;
+    // sync_all antes do rename: uma queda de energia não pode deixar o arquivo final vazio.
+    let mut f = std::fs::File::create(&tmp).map_err(fail)?;
+    std::io::Write::write_all(&mut f, bytes).map_err(fail)?;
+    f.sync_all().map_err(fail)?;
+    drop(f);
     std::fs::rename(&tmp, path).map_err(fail)
 }
 

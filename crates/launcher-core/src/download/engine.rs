@@ -180,6 +180,10 @@ async fn fetch(cx: &Ctx<'_>, a: &Asset, counted: &mut u64) -> Result<(), Attempt
     if let Some(dir) = a.path.parent() {
         fs::create_dir_all(dir).map_err(fail)?;
     }
+    // Sem hash nada confere a emenda: um `.part` de outra versão do arquivo passaria. Recomeça do zero.
+    if a.hash.is_none() {
+        let _ = fs::remove_file(&part);
+    }
     let have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     let name = a.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // `.part` completo e certo (a troca falhou da outra vez): só renomeia.
@@ -435,6 +439,22 @@ mod tests {
         let reqs = srv.requests();
         assert_eq!(reqs.len(), 1);
         assert_eq!(reqs[0].headers.get("range").map(String::as_str), Some("bytes=10-"));
+    }
+
+    #[tokio::test]
+    async fn part_without_a_hash_is_not_resumed() {
+        let srv = serve_routes(vec![Route::new("/a", 200, BODY).ranges()]);
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = asset(&srv.base, dir.path(), "a", BODY);
+        a.hash = None;
+        fs::create_dir_all(a.path.parent().unwrap()).unwrap();
+        fs::write(part_path(&a.path), "VERSAO VELHA").unwrap();
+        let (r, _) = run(std::slice::from_ref(&a), &quick()).await;
+        r.unwrap();
+        assert_eq!(fs::read_to_string(&a.path).unwrap(), BODY);
+        let reqs = srv.requests();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].headers.get("range"), None);
     }
 
     #[tokio::test]

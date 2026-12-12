@@ -163,19 +163,17 @@ pub fn loaders_for(kind: &str, target: &Target) -> Vec<String> {
 pub fn safe_file_name(name: Option<&str>, kind: Kind) -> Result<&str, ContentError> {
     let bad = |n: &str| ContentError::new(Code::BadFilename, format!("Invalid file name: {n:?}"));
     let Some(name) = name else { return Err(bad("null")) };
-    if name.is_empty() || name == "." || name == ".." || name.chars().any(|c| "<>:\"/\\|?*".contains(c) || (c as u32) < 0x20) {
+    if name.is_empty() || name.chars().any(|c| "<>:\"/\\|?*".contains(c) || (c as u32) < 0x20) {
         return Err(bad(name));
     }
     let lower = name.to_ascii_lowercase();
-    let stem = lower.split('.').next().unwrap_or("");
-    let device = ["con", "prn", "aux", "nul"].contains(&stem)
-        || ((stem.starts_with("com") || stem.starts_with("lpt")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
     // `path.extname`: do último ponto em diante, e nada se o único ponto é o primeiro caractere.
     let ext = match lower.rfind('.') {
         Some(i) if i > 0 => &lower[i..],
         _ => "",
     };
-    if device || ext != kind.extension() {
+    // `.`, `..` e nome de dispositivo do Windows: a mesma lista do `download::safe_join`.
+    if crate::download::safe_join(Path::new("x"), name).is_none() || ext != kind.extension() {
         return Err(bad(name));
     }
     Ok(name)

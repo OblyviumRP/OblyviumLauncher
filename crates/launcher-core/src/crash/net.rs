@@ -50,7 +50,11 @@ impl<'a> Checks<'a> {
             lookup: Box::new(|h| {
                 let h = h.to_string();
                 Box::pin(async move {
-                    let found = tokio::net::lookup_host((h.as_str(), 0)).await.map_err(|e| e.to_string())?;
+                    // Sem prazo, o resolvedor do Windows segura a tela por dezenas de segundos.
+                    let found = timeout(SRV_TIMEOUT, tokio::net::lookup_host((h.as_str(), 0)))
+                        .await
+                        .map_err(|_| "tempo esgotado".to_string())?
+                        .map_err(|e| e.to_string())?;
                     Ok(found.map(|a| a.ip().to_string()).collect())
                 })
             }),

@@ -17,7 +17,8 @@ impl Redactor {
             rules.push((Regex::new(&regex::escape(s)).unwrap(), HIDDEN.into()));
         }
         rules.push((
-            Regex::new(r"(--accessToken[\s=]+)\S+").unwrap(),
+            // `[oculto]` primeiro: o valor já trocado pela regra dos segredos não pode virar `[oculto]]`.
+            Regex::new(&format!(r"(--(?:accessToken|clientId|xuid)[\s=,]+)(?:{}|[^\s,\]]+)", regex::escape(HIDDEN))).unwrap(),
             format!("${{1}}{HIDDEN}"),
         ));
         rules.push((
@@ -212,6 +213,16 @@ mod tests {
         let input = "abcdefgh curto --accessToken xyz\nUSERNAME=Joao\nC:\\Users\\Joao\\a C:/Users/Joao/b D:\\Users\\Joao\\c";
         let want = "[oculto] curto --accessToken [oculto]\nUSERNAME=[oculto]\n%USERPROFILE%\\a %USERPROFILE%/b D:\\Users\\[oculto]\\c";
         assert_eq!(r.redact(input), want);
+    }
+
+    #[test]
+    fn redactor_hides_xuid_and_client_id_in_the_comma_form() {
+        let r = Redactor::new(&[], None, None);
+        assert_eq!(
+            r.redact("ModLauncher running: args [--xuid, 2535123, --clientId, abc123, --accessToken, tok, --version, 1.20.1]"),
+            "ModLauncher running: args [--xuid, [oculto], --clientId, [oculto], --accessToken, [oculto], --version, 1.20.1]"
+        );
+        assert_eq!(r.redact("--xuid=2535123 --clientId abc123"), "--xuid=[oculto] --clientId [oculto]");
     }
 
     #[test]
