@@ -103,6 +103,7 @@ type State = {
 const uid = () => Math.random().toString(36).slice(2, 10)
 /** A última troca de servidor a caminho do Rust: Jogar e Verificar logo depois de trocar esperam por ela. */
 let lastSelect: Promise<unknown> = Promise.resolve()
+let verifying = false
 const MAX_LOGS = 5000
 
 function clock() {
@@ -471,7 +472,7 @@ export const useLauncher = create<State>()(
             },
             onExit: ({ code, started: wasStarted, crashReport, stoppedByPlayer }) => {
               const crashed = code !== 0 && code != null && !stoppedByPlayer
-              if (serv?.kind === 'instance') get().refreshServers()
+              if (serv?.kind === 'instance') void get().refreshInstances() // relê o tempo de jogo gravado
               set((st) => ({
                 launch: { ...st.launch, state: crashed ? 'crashed' : 'idle', status: '', progress: null, code, crashReport },
                 logs: [...st.logs, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: `Processo encerrado com código ${code ?? '?'}` }],
@@ -523,22 +524,31 @@ export const useLauncher = create<State>()(
       },
 
       verifyFiles: async () => {
+        // Um Verificar/Reparar por vez: o segundo clique (de outro item da barra, por exemplo) é ignorado.
+        if (verifying || isBusy(get().launch.state)) return
+        verifying = true
         await lastSelect
-        if (isBusy(get().launch.state)) return
         const serv = get().servers.find((x) => x.id === get().serverId)
         const taskId = get().addTask({ title: t('{name} · verificação', { name: serv?.name ?? '' }), detail: t('Verificando arquivos'), progress: null, kind: 'game' })
         try {
-          await backend().verifyFiles({
+          const ran = await backend().verifyFiles({
             onStatus: (text) => get().patchTask(taskId, { detail: text }),
             onProgress: ({ percent }) => get().patchTask(taskId, { progress: percent }),
             onModsDisabled: (fileNames) => warnModsDisabled(get().notify, fileNames),
           })
+          if (!ran) {
+            // O Rust recusou (outra tarefa em andamento) ou o jogador cancelou.
+            get().patchTask(taskId, { status: 'error', detail: t('Cancelado'), finishedAt: Date.now() })
+            return
+          }
           get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Arquivos verificados'), finishedAt: Date.now() })
           toast.success(t('Arquivos verificados'), { description: t('Tudo pronto para jogar.') })
         } catch (err) {
           get().patchTask(taskId, { status: 'error', detail: t('Falhou'), finishedAt: Date.now() })
           get().showError(err, 'Não foi possível verificar os arquivos')
           offerFailureReport(set)
+        } finally {
+          verifying = false
         }
       },
 
