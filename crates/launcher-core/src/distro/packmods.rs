@@ -1,6 +1,6 @@
 //! Mods opcionais do modpack (core/distrosync.js: as funções puras).
 
-use super::Module;
+use super::{Module, Required};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -100,25 +100,9 @@ pub fn resolve(mdls: &[Module], old: Option<&Map<String, Value>>) -> Map<String,
     mods
 }
 
-/// `Boolean(x)` do JS para o que pode estar em `value`.
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
-        Value::String(s) => !s.is_empty(),
-        _ => true,
-    }
-}
-
-/// packModValue: a mesma regra do lançamento (ProcessBuilder.isModEnabled).
+/// packModValue: a mesma regra do lançamento, porque é a própria (`is_mod_enabled`).
 pub fn value_of(conf: &Map<String, Value>, id: &str, def: bool) -> bool {
-    match conf.get(id) {
-        None | Some(Value::Null) => def,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Object(o)) => o.get("value").is_none_or(truthy),
-        Some(_) => def,
-    }
+    crate::launch::mods::is_mod_enabled(conf.get(id), &Required { value: false, def })
 }
 
 /// packModTree: só os mods do modpack, com o estado que o lançamento vai usar.
@@ -241,6 +225,9 @@ mod tests {
         assert!(!value_of(&map(json!({ "x": false })), "x", true));
         assert!(value_of(&map(json!({ "x": { "mods": {} } })), "x", false));
         assert!(!value_of(&map(json!({ "x": { "value": false } })), "x", true));
+        // Valores estranhos de um config à mão: a tela e o lançamento têm de concordar.
+        assert!(value_of(&map(json!({ "x": [] })), "x", false));
+        assert!(!value_of(&map(json!({ "x": "sim" })), "x", true));
     }
 
     #[test]

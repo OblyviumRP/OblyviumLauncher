@@ -123,12 +123,12 @@ function GameSettingsSection() {
         <div className="flex flex-wrap items-end gap-2">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             {t('Largura')}
-            <Input inputMode="numeric" value={w} onChange={(e) => setW(e.target.value.replace(/\D/g, ''))} onBlur={() => set('width', Number(w))} className="w-24 font-mono" disabled={g.fullscreen} />
+            <Input inputMode="numeric" value={w} onChange={(e) => setW(e.target.value.replace(/\D/g, ''))} onBlur={() => (Number(w) > 0 ? set('width', Number(w)) : setW(String(g.width)))} className="w-24 font-mono" disabled={g.fullscreen} />
           </label>
           <span className="pb-2 text-muted-2">×</span>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             {t('Altura')}
-            <Input inputMode="numeric" value={h} onChange={(e) => setH(e.target.value.replace(/\D/g, ''))} onBlur={() => set('height', Number(h))} className="w-24 font-mono" disabled={g.fullscreen} />
+            <Input inputMode="numeric" value={h} onChange={(e) => setH(e.target.value.replace(/\D/g, ''))} onBlur={() => (Number(h) > 0 ? set('height', Number(h)) : setH(String(g.height)))} className="w-24 font-mono" disabled={g.fullscreen} />
           </label>
           <label className="ml-auto flex items-center gap-2 pb-1.5 text-sm">
             {t('Abrir o jogo em tela cheia')} <Switch checked={g.fullscreen} onCheckedChange={(v) => set('fullscreen', v)} />

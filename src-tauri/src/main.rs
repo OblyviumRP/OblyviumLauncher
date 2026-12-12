@@ -66,6 +66,7 @@ fn main() {
                 distro: Mutex::new(None),
                 feed: Mutex::new(Default::default()),
                 changelog: launcher_core::feeds::changelog::Cache::new(),
+                news: Default::default(),
                 play: Default::default(),
                 discord: launcher_core::discord::Discord::start(),
                 modrinth,

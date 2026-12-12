@@ -19,44 +19,8 @@ pub fn node_platform() -> &'static str {
     }
 }
 
-/// `process.arch` do Node.
-pub fn node_arch() -> &'static str {
-    match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        "x86" => "ia32",
-        arch => arch,
-    }
-}
-
-/// `parseInt` do JS: espaços à esquerda, sinal e os dígitos do começo. Sem dígito é NaN, aqui `None`.
-fn parse_int(s: &str) -> Option<i64> {
-    let s = s.trim_start();
-    let (neg, rest) = match s.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, s.strip_prefix('+').unwrap_or(s)),
-    };
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    let n: i64 = digits.parse().ok()?;
-    Some(if neg { -n } else { n })
-}
-
-/// `mcVersionAtLeast` do helios: compara pedaço a pedaço; um pedaço que não é número não decide.
-pub fn mc_version_at_least(desired: &str, actual: &str) -> bool {
-    let actual: Vec<&str> = actual.split('.').collect();
-    for (i, d) in desired.split('.').enumerate() {
-        let a = actual.get(i).copied().unwrap_or("0");
-        if let (Some(d), Some(a)) = (parse_int(d), parse_int(a)) {
-            if a > d {
-                return true;
-            }
-            if a < d {
-                return false;
-            }
-        }
-    }
-    true
-}
+pub use crate::launch::maven::mc_version_at_least;
+pub use crate::mojang::node_arch;
 
 /// Java do servidor para esta plataforma (helios: parseEffectiveJavaOptions).
 pub fn effective(server: &Value, platform: &str, arch: &str) -> JavaOptions {
@@ -93,8 +57,8 @@ pub fn effective(server: &Value, platform: &str, arch: &str) -> JavaOptions {
 
 /// Minecraft 26 em diante pede Java 25 (javadefaults.js: requiredJava).
 pub fn required_java(mc: &str) -> Option<(&'static str, u64)> {
-    let major = parse_int(mc.split('.').next().unwrap_or_default())?;
-    (major >= 26).then_some((">=25.x", 25))
+    let major = crate::launch::maven::parse_int(mc.split('.').next().unwrap_or_default())?;
+    (major >= 26.0).then_some((">=25.x", 25))
 }
 
 /// O servidor escolheu o Java na distribuição (javadefaults.js: hasExplicitJava). Só `ram` não conta.

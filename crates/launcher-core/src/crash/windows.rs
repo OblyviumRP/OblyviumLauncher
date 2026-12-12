@@ -15,6 +15,11 @@ const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
 /// `-NoProfile -NonInteractive`, sem janela, 20 s, saída até 4 MiB; qualquer erro vira `None`.
 pub fn powershell(script: &str) -> Option<String> {
+    powershell_within(script, TIMEOUT)
+}
+
+/// O mesmo com outro prazo.
+pub fn powershell_within(script: &str, timeout: Duration) -> Option<String> {
     let mut cmd = Command::new("powershell.exe");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
@@ -41,7 +46,7 @@ pub fn powershell(script: &str) -> Option<String> {
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
-            Ok(None) if started.elapsed() < TIMEOUT && !overflow.load(Ordering::SeqCst) => std::thread::sleep(Duration::from_millis(25)),
+            Ok(None) if started.elapsed() < timeout && !overflow.load(Ordering::SeqCst) => std::thread::sleep(Duration::from_millis(25)),
             _ => break None,
         }
     };

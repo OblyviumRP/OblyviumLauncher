@@ -84,18 +84,7 @@ pub fn page_files_from(json: &Value, volume: &dyn Fn(&str) -> (f64, f64)) -> Vec
 
 /// `ramMb` do crashreport.js: `4G` → 4096, `512M` → 512, outra coisa → 0. A 4c passa o `maxRAM` do perfil.
 pub fn ram_mb(value: &str) -> f64 {
-    let t = value.trim();
-    let Some(unit) = t.chars().last() else { return 0.0 };
-    let digits = &t[..t.len() - unit.len_utf8()];
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return 0.0;
-    }
-    let n: f64 = digits.parse().unwrap_or(0.0);
-    match unit {
-        'G' | 'g' => n * 1024.0,
-        'M' | 'm' => n,
-        _ => 0.0,
-    }
+    crate::crash::text::ram_mb(value) as f64
 }
 
 /// `memoryWarning`: primeiro sem os arquivos de paginação; só se faltar, lê os arquivos (PowerShell) e confere de novo.
@@ -163,51 +152,13 @@ const PAGEFILES_PS: &str = concat!(
 /// `readPageFiles`: PowerShell escondido, 10 s no máximo; qualquer falha é lista vazia.
 #[cfg(windows)]
 fn read_page_files() -> Vec<PageFile> {
-    let Some(out) = powershell(PAGEFILES_PS, std::time::Duration::from_secs(10)) else { return Vec::new() };
+    let Some(out) = crate::crash::windows::powershell_within(PAGEFILES_PS, std::time::Duration::from_secs(10)) else { return Vec::new() };
     serde_json::from_str::<Value>(&out).map(|j| page_files_from(&j, &volume_of)).unwrap_or_default()
 }
 
 #[cfg(not(windows))]
 fn read_page_files() -> Vec<PageFile> {
     Vec::new()
-}
-
-/// Saída de um PowerShell sem janela, como o `execFile` da 5.x: `None` se não abriu, saiu com erro ou passou do tempo.
-#[cfg(windows)]
-fn powershell(script: &str, timeout: std::time::Duration) -> Option<String> {
-    use std::io::Read;
-    use std::os::windows::process::CommandExt;
-    use std::process::Stdio;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut child = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .ok()?;
-    let mut out = child.stdout.take()?;
-    // Sem UTF-8 válido (página de código OEM) a saída vem trocada, não vazia, como no `execFile`.
-    let reader = std::thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = out.read_to_end(&mut b);
-        String::from_utf8_lossy(&b).into_owned()
-    });
-    let deadline = std::time::Instant::now() + timeout;
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-        }
-    };
-    let out = reader.join().ok()?;
-    ok.then_some(out)
 }
 
 /// `volumeOf`: tamanho e livre do disco do arquivo (raiz como o `path.parse(file).root`), em MB; erro é (0, 0).

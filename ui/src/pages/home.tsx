@@ -83,8 +83,7 @@ function InstanceSheet({ server }: { server: ServerInfo }) {
 }
 
 /** Ficha do servidor: jogadores em destaque e os dados técnicos em lista. */
-function ServerSheet({ server }: { server: ServerInfo }) {
-  const { data, loading } = useAsync(() => backend().serverStatus(server.id), [server.address])
+function ServerSheet({ server, status: { data, loading } }: { server: ServerInfo; status: ServerStatus }) {
   return (
     <motion.aside variants={rise} aria-label={t('Servidor')} className="min-w-0 rounded-lg border border-border bg-card p-4">
       <div className="flex items-center gap-2.5">
@@ -128,8 +127,7 @@ function ServerSheet({ server }: { server: ServerInfo }) {
 }
 
 /** Etiquetas sobre o nome: jogadores e resposta (oficial) ou tempo de jogo (modpack), e a versão. */
-function HeroChips({ server }: { server: ServerInfo }) {
-  const { data } = useAsync(() => (server.kind === 'official' ? backend().serverStatus(server.id) : Promise.resolve(null)), [server.id, server.address])
+function HeroChips({ server, data }: { server: ServerInfo; data: ServerStatus['data'] }) {
   const chip = 'rounded-full border border-border-2 bg-background/80 px-2.5 py-1 font-mono text-xs text-muted-foreground backdrop-blur-sm'
   return (
     <div className="flex flex-wrap gap-2">
@@ -255,6 +253,12 @@ function PlayTimePanel({ className }: { className?: string }) {
   )
 }
 
+/** O ping do servidor oficial selecionado: um só pedido, que a etiqueta e a ficha dividem. */
+type ServerStatus = ReturnType<typeof useServerStatus>
+function useServerStatus(server: ServerInfo | null) {
+  return useAsync(() => (server?.kind === 'official' ? backend().serverStatus(server.id) : Promise.resolve(null)), [server?.id, server?.address])
+}
+
 export function HomePage() {
   const server = useServer()
   const profile = useProfile()
@@ -262,6 +266,7 @@ export function HomePage() {
   const selectProfile = useLauncher((s) => s.selectProfile)
   const locked = useLauncher((s) => isBusy(s.launch.state))
   const tasks = useLauncher(useShallow((s) => s.tasks.filter((x) => x.status === 'active')))
+  const status = useServerStatus(server)
 
   if (!server || !profile) {
     return <p className="p-6 text-sm text-muted-foreground">{t('Nenhum servidor disponível na distribuição.')}</p>
@@ -283,7 +288,7 @@ export function HomePage() {
               transition={{ duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }}
               className="flex min-w-0 max-w-[560px] flex-1 flex-col gap-3"
             >
-              <HeroChips server={server} />
+              <HeroChips server={server} data={status.data} />
               <h1 className="font-display text-5xl font-bold leading-[1.05] text-foreground [text-shadow:0_2px_18px_var(--background)]">{server.name}</h1>
               {/* Ornamento da forja: filete com losango. */}
               <span className="flex items-center gap-2" aria-hidden>
@@ -346,7 +351,7 @@ export function HomePage() {
 
         {/* Embaixo: a ficha (servidor ou modpack), os downloads ou outros servidores, e as notícias. */}
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {server.kind === 'instance' ? <InstanceSheet key={server.id} server={server} /> : <ServerSheet key={server.address ?? server.id} server={server} />}
+          {server.kind === 'instance' ? <InstanceSheet key={server.id} server={server} /> : <ServerSheet key={server.address ?? server.id} server={server} status={status} />}
 
           <Panel
             title={tasks.length ? t('Downloads') : t('Pronto para jogar')}

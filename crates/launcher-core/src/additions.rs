@@ -351,14 +351,42 @@ pub async fn import_file(
     }
     for (dest, name) in embedded {
         let mut entry = z.by_name(&name).map_err(|e| AdditionsError::Io(io::ErrorKind::Other, e.to_string()))?;
-        mrpack::copy_limited(&mut entry, &dest, mrpack::MAX_ENTRY, &name).map_err(|e| AdditionsError::Io(io::ErrorKind::Other, format!("{e:?}")))?;
+        copy_embedded(&mut entry, &dest, mrpack::MAX_ENTRY, &name)?;
     }
     Ok(summarize_index(entries))
+}
+
+/// Grava num `.part` e só então troca: uma entrada corrompida ou grande demais não corta o arquivo do jogador.
+fn copy_embedded(entry: &mut dyn io::Read, dest: &Path, max: u64, name: &str) -> Result<(), AdditionsError> {
+    let mut part = dest.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let done = mrpack::copy_limited(entry, &part, max, name)
+        .map_err(|e| AdditionsError::Io(io::ErrorKind::Other, format!("{e:?}")))
+        .and_then(|()| fs::rename(&part, dest).map_err(|e| AdditionsError::Io(e.kind(), e.to_string())));
+    if done.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    done
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_oversized_embedded_entry_leaves_the_existing_file_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("options.txt");
+        fs::write(&dest, "keybinds").unwrap();
+        let mut big: &[u8] = &[7u8; 100];
+        assert!(copy_embedded(&mut big, &dest, 10, "x").is_err());
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "keybinds");
+        assert!(!dir.path().join("options.txt.part").exists());
+        let mut ok: &[u8] = b"novo";
+        copy_embedded(&mut ok, &dest, 10, "x").unwrap();
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "novo");
+    }
     use crate::download::hash::{hex_of, Algo};
     use crate::modrinth::fake;
     use crate::profile_content::tests::game;

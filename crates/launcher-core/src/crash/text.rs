@@ -17,8 +17,8 @@ impl Redactor {
             rules.push((Regex::new(&regex::escape(s)).unwrap(), HIDDEN.into()));
         }
         rules.push((
-            // `[oculto]` primeiro: o valor já trocado pela regra dos segredos não pode virar `[oculto]]`.
-            Regex::new(&format!(r"(--(?:accessToken|clientId|xuid)[\s=,]+)(?:{}|[^\s,\]]+)", regex::escape(HIDDEN))).unwrap(),
+            // O valor não começa com `-` (valor vazio não engole a flag seguinte). `[oculto]` primeiro: o valor já trocado pela regra dos segredos não pode virar `[oculto]]`.
+            Regex::new(&format!(r"(--(?:accessToken|clientId|xuid)[\s=,]+)(?:{}|[^\s,\]\-][^\s,\]]*)", regex::escape(HIDDEN))).unwrap(),
             format!("${{1}}{HIDDEN}"),
         ));
         rules.push((
@@ -223,6 +223,8 @@ mod tests {
             "ModLauncher running: args [--xuid, [oculto], --clientId, [oculto], --accessToken, [oculto], --version, 1.20.1]"
         );
         assert_eq!(r.redact("--xuid=2535123 --clientId abc123"), "--xuid=[oculto] --clientId [oculto]");
+        // Valor vazio: não engole a flag seguinte.
+        assert_eq!(r.redact("--clientId, , --assetIndex, 17"), "--clientId, , --assetIndex, 17");
     }
 
     #[test]

@@ -29,6 +29,7 @@ pub struct AppState {
     /// Feed de notificações entre uma leitura e outra (electron.ts: feedCache, feedEtag, feedClock).
     pub feed: Mutex<FeedState>,
     pub changelog: changelog::Cache,
+    pub news: news::Cache,
     /// Uma abertura por vez, o jogo rodando e a pergunta do Java (`busy`/`running` do launchservice).
     pub play: crate::play::PlayState,
     pub discord: launcher_core::discord::Discord,
@@ -501,7 +502,7 @@ pub async fn server_status(state: State<'_, AppState>, server_id: String) -> Res
 pub async fn load_news(app: AppHandle, state: State<'_, AppState>) -> Result<Option<Vec<news::Article>>, String> {
     let rss = distro(&state).and_then(|d| d.raw["rss"].as_str().map(str::to_string));
     let client = feeds::client(&app_version(&app))?;
-    Ok(news::fetch_news(&client, rss.as_deref()).await)
+    Ok(state.news.get(&client, rss.as_deref()).await)
 }
 
 /// electron.ts pollFeed: lê o feed (com ETag), guarda, limpa os vistos que saíram e devolve o que mostrar agora.

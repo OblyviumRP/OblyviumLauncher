@@ -29,18 +29,22 @@ pub struct Events<'a> {
 
 /// Grava inteiro num `.part` ao lado e troca pelo final (quem lê nunca vê o arquivo pela metade).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("Não foi possível gravar {}: {e}", path.display());
+    write_atomic_io(path, bytes).map_err(|e| format!("Não foi possível gravar {}: {e}", path.display()))
+}
+
+/// Igual ao `write_atomic`, mas guarda o `io::Error` (quem mostra a causa ao jogador precisa do `ErrorKind`).
+pub fn write_atomic_io(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(fail)?;
+        std::fs::create_dir_all(dir)?;
     }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".part");
     // sync_all antes do rename: uma queda de energia não pode deixar o arquivo final vazio.
-    let mut f = std::fs::File::create(&tmp).map_err(fail)?;
-    std::io::Write::write_all(&mut f, bytes).map_err(fail)?;
-    f.sync_all().map_err(fail)?;
+    let mut f = std::fs::File::create(&tmp)?;
+    std::io::Write::write_all(&mut f, bytes)?;
+    f.sync_all()?;
     drop(f);
-    std::fs::rename(&tmp, path).map_err(fail)
+    std::fs::rename(&tmp, path)
 }
 
 /// Junta um caminho relativo vindo de JSON remoto. Recusa vazio, absoluto, `..` e letra de disco.
@@ -84,6 +88,19 @@ pub fn client(version: &str) -> Result<reqwest::Client, String> {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn write_atomic_io_keeps_the_error_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        // Trocar um arquivo por uma pasta: no Windows é acesso negado (PermissionDenied), nunca `Other`.
+        std::fs::create_dir(dir.path().join("options.txt")).unwrap();
+        let e = write_atomic_io(&dir.path().join("options.txt"), b"x").unwrap_err();
+        assert_ne!(e.kind(), std::io::ErrorKind::Other);
+        if cfg!(windows) {
+            assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+        }
+        assert!(write_atomic(&dir.path().join("options.txt"), b"x").unwrap_err().starts_with("Não foi possível gravar"));
+    }
 
     #[test]
     fn safe_join_accepts_relative_paths() {

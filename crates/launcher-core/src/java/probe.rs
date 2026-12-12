@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 pub type Props = HashMap<String, String>;
 
 static LEGACY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"1.(\d+).(\d+)_(\d+)(?:-b(\d+))?").expect("regex"));
-static MODERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+)\.(\d+).(\d+)(?:[+.](\d+))?").expect("regex"));
+static MODERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?").expect("regex"));
 
 /// Linhas `    chave = valor` da saída de `-XshowSettings:properties`. As de continuação (8 espaços) ficam de fora:
 /// nenhuma chave usada aqui tem mais de um valor. Valor é o que fica entre o 1º e o 2º `=`, como no helios.
@@ -28,11 +28,11 @@ pub fn parse_props(stderr: &str) -> Props {
     out
 }
 
-/// `1.8.0_452` → 8.0.452; `25.0.4.1` → 25.0.4. Sem os três números, `None` (o helios também recusa `25`).
+/// `1.8.0_452` → 8.0.452; `25.0.4.1` → 25.0.4. Faltando minor ou patch (`25`, `25+36`), vale 0: é o GA sem atualização (o helios recusava).
 pub fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
     let re = if v.starts_with("1.") { &*LEGACY } else { &*MODERN };
     let c = re.captures(v)?;
-    let n = |i: usize| c[i].parse::<u64>().ok();
+    let n = |i: usize| c.get(i).map_or(Some(0), |m| m.as_str().parse::<u64>().ok());
     Some((n(1)?, n(2)?, n(3)?))
 }
 
@@ -142,7 +142,8 @@ mod tests {
         assert_eq!(parse_version("21.0.5+11"), Some((21, 0, 5)));
         assert_eq!(parse_version("1.8.0_452"), Some((8, 0, 452)));
         assert_eq!(parse_version("1.8.0_452-b09"), Some((8, 0, 452)));
-        assert_eq!(parse_version("25"), None);
+        assert_eq!(parse_version("25"), Some((25, 0, 0)));
+        assert_eq!(parse_version("25+36"), Some((25, 0, 0)));
         assert_eq!(parse_version("abc"), None);
     }
 
@@ -160,7 +161,7 @@ mod tests {
             c("r/jdk-25", jvm("25")),
         ];
         let roots: Vec<PathBuf> = applicable(list.clone(), ">=25.x", false).into_iter().map(|j| j.root).collect();
-        assert_eq!(roots, ["r/jdk-25.0.5", "r/zulu-25.0.4-jre", "r/jdk-25.0.4"].map(PathBuf::from));
+        assert_eq!(roots, ["r/jdk-25.0.5", "r/zulu-25.0.4-jre", "r/jdk-25.0.4", "r/jdk-25"].map(PathBuf::from));
         assert!(applicable(list.clone(), ">=25.x", true).is_empty(), "num ARM só aarch64");
         let mut arm = jvm("25.0.4");
         arm.insert("os.arch".into(), "aarch64".into());

@@ -121,13 +121,14 @@ export function DiscoverPage() {
   const [q, setQ] = useState('')
   const [sort, setSort] = useState('relevance')
   const [cats, setCats] = useState<string[]>([])
-  const [offset, setOffset] = useState(0)
+  const [paging, setPaging] = useState({ key: '', offset: 0 })
   const query = useDebounced(q, 350)
   const loaderless = server?.loader === 'Vanilla'
 
-  useEffect(() => {
-    setOffset(0)
-  }, [type, source, query, sort, cats])
+  // Outro filtro volta à página 1 já neste render, sem um pedido com o deslocamento velho.
+  const filterKey = [type, source, query, sort, cats.join(',')].join('|')
+  const offset = paging.key === filterKey ? paging.offset : 0
+  const setOffset = (f: (o: number) => number) => setPaging({ key: filterKey, offset: f(offset) })
 
   const categories = useAsync(() => backend().categories(type, source), [type, source])
   const results = useAsync(

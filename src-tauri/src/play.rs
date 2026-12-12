@@ -437,25 +437,29 @@ fn add_play_time(data: &Path, id: &str, started_at: SystemTime) {
     }
 }
 
-/// O Jogar de um modpack dos jogadores (`launchInstance` da 5.x), sem ticket e sem Discord do jogo.
 /// O `sink` de um servidor oficial, somando o tempo de jogo na config antes de avisar a tela (que relê a lista).
 fn official_sink(app: &AppHandle, ev: &Channel<PlayEvent>, info: ExitInfo, server_id: &str, started_at: SystemTime) -> game::Sink {
     let inner = sink(app.clone(), ev.clone(), info);
     let (app, id) = (app.clone(), server_id.to_string());
     Arc::new(move |e| {
-        if let game::Event::Exit(x) = &e {
-            if x.started {
-                let ms = started_at.elapsed().unwrap_or_default().as_millis() as f64;
-                if let Err(err) = commands::update(&app.state::<AppState>(), |c| {
-                    c.add_play_time(&id, ms);
-                    Ok(())
-                }) {
-                    eprintln!("[jogo] tempo de jogo não gravado: {err}");
-                }
+        if let Some(ms) = official_play_time_ms(&e, started_at) {
+            if let Err(err) = commands::update(&app.state::<AppState>(), |c| {
+                c.add_play_time(&id, ms);
+                Ok(())
+            }) {
+                eprintln!("[jogo] tempo de jogo não gravado: {err}");
             }
         }
         inner(e)
     })
+}
+
+/// Tempo a somar quando o jogo fecha: só se ele chegou a abrir (queda na partida não conta).
+fn official_play_time_ms(e: &game::Event, started_at: SystemTime) -> Option<f64> {
+    match e {
+        game::Event::Exit(x) if x.started => Some(started_at.elapsed().unwrap_or_default().as_millis() as f64),
+        _ => None,
+    }
 }
 
 /// O que a instalação de um modpack do jogador deixa pronto para abrir o jogo.
@@ -537,6 +541,7 @@ async fn install_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEv
     Ok(Some(Installed { data, common, game_dir, inst, version, java, launcher, platform, index }))
 }
 
+/// O Jogar de um modpack dos jogadores (`launchInstance` da 5.x), sem ticket e sem Discord do jogo.
 async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel: &AtomicBool, id: &str) -> Result<bool, UserErr> {
     let failure = |e: String| UserErr::new(FAILURE, e);
     if commands::lock(state).selected_account().is_none() {
@@ -906,6 +911,15 @@ pub async fn vulkan_problem(server_id: String) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn official_play_time_counts_only_a_game_that_started() {
+        let exit = |started| game::Event::Exit(game::Exit { code: Some(0), started, stopped_by_player: false, crash_report: None });
+        let long_ago = SystemTime::now() - std::time::Duration::from_secs(60);
+        assert!(official_play_time_ms(&exit(true), long_ago).is_some_and(|ms| ms >= 60_000.0));
+        assert_eq!(official_play_time_ms(&exit(false), long_ago), None);
+        assert_eq!(official_play_time_ms(&game::Event::Started, long_ago), None);
+    }
 
     #[test]
     fn data_folder_of_the_5x_is_refused() {

@@ -157,8 +157,8 @@ impl Config {
                 self.write("game", "performancePreset", super::preset::CUSTOM.into());
             }
             "width" | "height" => {
-                // as_u64 recusa negativo e fração, como o validateGameWidth/Height da 5.x.
-                let px = value.as_u64().ok_or_else(|| invalid(key))?;
+                // as_u64 recusa negativo e fração (e 0 não abre janela), como o validateGameWidth/Height da 5.x.
+                let px = value.as_u64().filter(|p| *p > 0).ok_or_else(|| invalid(key))?;
                 self.write("game", if key == "width" { "resWidth" } else { "resHeight" }, px.into());
             }
             "fullscreen" => {
@@ -265,6 +265,7 @@ mod tests {
         c.set_game_setting("width", &json!(1920)).unwrap();
         assert!(c.set_game_setting("height", &json!(-1)).is_err());
         assert!(c.set_game_setting("height", &json!(10.5)).is_err());
+        assert!(c.set_game_setting("height", &json!(0)).is_err());
         let g = c.game_settings(&[], 16 * ram::GB);
         assert_eq!((g.width, g.height), (1920, 720));
     }

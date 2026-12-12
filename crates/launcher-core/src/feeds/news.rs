@@ -124,6 +124,27 @@ pub async fn fetch_news(client: &reqwest::Client, url: Option<&str>) -> Option<V
     Some(parse_feed(&body))
 }
 
+/// Uma leitura serve por 10 min (voltar à Home não baixa o feed de novo). Falha não fica guardada.
+#[derive(Default)]
+pub struct Cache {
+    slot: tokio::sync::Mutex<Option<(std::time::Instant, String, Vec<Article>)>>,
+}
+
+impl Cache {
+    pub async fn get(&self, client: &reqwest::Client, url: Option<&str>) -> Option<Vec<Article>> {
+        let url = url?;
+        let mut slot = self.slot.lock().await;
+        if let Some((at, from, articles)) = slot.as_ref() {
+            if from == url && at.elapsed() < Duration::from_secs(600) {
+                return Some(articles.clone());
+            }
+        }
+        let articles = fetch_news(client, Some(url)).await?;
+        *slot = Some((std::time::Instant::now(), url.to_string(), articles.clone()));
+        Some(articles)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,5 +234,16 @@ mod tests {
         let s = serve(&[("/feed.xml", 200, FEED)]);
         let c = crate::feeds::client("test").unwrap();
         assert_eq!(fetch_news(&c, Some(&format!("{}/feed.xml", s.base))).await.map(|a| a.len()), Some(2));
+    }
+
+    #[tokio::test]
+    async fn cache_reads_the_feed_once() {
+        let s = serve(&[("/feed.xml", 200, FEED)]);
+        let c = crate::feeds::client("test").unwrap();
+        let url = format!("{}/feed.xml", s.base);
+        let cache = Cache::default();
+        assert_eq!(cache.get(&c, Some(&url)).await.map(|a| a.len()), Some(2));
+        assert_eq!(cache.get(&c, Some(&url)).await.map(|a| a.len()), Some(2));
+        assert_eq!(s.requests().len(), 1);
     }
 }

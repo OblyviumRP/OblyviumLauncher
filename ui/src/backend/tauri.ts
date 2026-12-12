@@ -564,23 +564,25 @@ export async function createTauriBackend(): Promise<Backend> {
 
     launcherSettings: () => ({ ...snap.launcherSettings }),
     setLauncherSetting(key, value) {
-      const prev = snap.launcherSettings
+      const was = snap.launcherSettings[key]
       snap.launcherSettings = { ...snap.launcherSettings, [key]: value }
       enqueue(() => invoke<LauncherSettings>('set_launcher_setting', { key, value }))
         .then((s) => { snap.launcherSettings = s })
         .catch((e) => {
-          snap.launcherSettings = prev
+          // Só a própria chave volta: outra troca ainda em voo não perde o valor mostrado.
+          snap.launcherSettings = { ...snap.launcherSettings, [key]: was }
           fail('set_launcher_setting')(e)
         })
     },
     gameSettings: () => ({ ...snap.gameSettings }),
     setGameSetting(key, value) {
-      const prev = snap.gameSettings
+      const was = snap.gameSettings[key]
       snap.gameSettings = { ...snap.gameSettings, [key]: value }
       enqueue(() => invoke<GameSettings>('set_game_setting', { key, value }))
         .then((s) => { snap.gameSettings = s })
         .catch((e) => {
-          snap.gameSettings = prev
+          // Só a própria chave volta: outra troca ainda em voo não perde o valor mostrado.
+          snap.gameSettings = { ...snap.gameSettings, [key]: was }
           fail('set_game_setting')(e)
         })
     },
