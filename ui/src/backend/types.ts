@@ -318,6 +318,8 @@ export interface Backend {
   takeDownloads(id: string): Promise<MissingFile[]>
   /** Desiste do modpack que esperava downloads. */
   cancelModpack(id: string): Promise<void>
+  /** Modpacks do CurseForge que ficaram esperando downloads quando o launcher fechou. */
+  pendingModpacks(): Promise<{ id: string; title: string }[]>
   exportMrpack(id: string, versionId: string): Promise<string | null>
   instanceSettings(id: string): InstanceSettings
   updateInstance(id: string, patch: InstancePatch): Promise<void>

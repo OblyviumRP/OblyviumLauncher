@@ -1154,6 +1154,7 @@ export function createElectronBackend(): Backend {
     modpackMissing: async () => [],
     takeDownloads: async () => [],
     cancelModpack: async () => undefined,
+    pendingModpacks: async () => [],
     async exportMrpack(id, versionId) {
       const i = inst(id)
       const res = await remote.dialog.showSaveDialog(remote.getCurrentWindow(), {

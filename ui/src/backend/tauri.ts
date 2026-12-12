@@ -471,6 +471,10 @@ export async function createTauriBackend(): Promise<Backend> {
     },
     modpackMissing: (id) => invoke<MissingFile[]>('modpack_missing', { id }).catch(() => []),
     takeDownloads: (id) => invoke<MissingFile[]>('take_downloads', { id }).catch(rethrow('Não foi possível conferir os downloads')),
+    async pendingModpacks() {
+      const list = await invoke<[string, string][]>('pending_modpacks').catch(() => [])
+      return list.map(([id, title]) => ({ id, title }))
+    },
     async cancelModpack(id) {
       await invoke('cancel_modpack', { id }).catch(rethrow('Não foi possível cancelar'))
     },

@@ -160,6 +160,7 @@ pub struct CfFile {
     pub game_versions: Vec<String>,
     pub hashes: Vec<CfHash>,
     pub file_fingerprint: u64,
+    pub file_length: u64,
     pub dependencies: Vec<CfDependency>,
     #[serde(deserialize_with = "string_or_none")]
     pub download_url: Option<String>,

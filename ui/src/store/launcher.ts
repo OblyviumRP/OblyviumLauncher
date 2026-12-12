@@ -78,6 +78,7 @@ type State = {
   /** Modpack do CurseForge esperando os arquivos que o jogador baixa no navegador. */
   missing: { id: string; title: string; files: MissingFile[] } | null
   closeMissing: () => void
+  openMissing: (m: { id: string; title: string; files: MissingFile[] }) => void
   /** `onTask` recebe o id da tarefa quando ela aparece, para quem quer mostrar o andamento. */
   importMrpack: (file?: string, onTask?: (taskId: string) => void) => Promise<string | null>
   reportLog: (serverId: string, profileId: string) => Promise<void>
@@ -146,6 +147,7 @@ export const useLauncher = create<State>()(
       ask: null,
       missing: null,
       closeMissing: () => set({ missing: null }),
+      openMissing: (m) => set({ missing: m }),
       crash: null,
       windowMaximized: false,
 

@@ -294,6 +294,11 @@ pub fn take_downloads(state: State<'_, AppState>, id: String) -> Result<Vec<cfpa
 }
 
 #[tauri::command(async)]
+pub fn pending_modpacks(state: State<'_, AppState>) -> Result<Vec<(String, String)>, UserErr> {
+    Ok(cfpack::pending_installs(&play::data_dir(&state)?))
+}
+
+#[tauri::command(async)]
 pub fn cancel_modpack(state: State<'_, AppState>, id: String) -> Result<(), UserErr> {
     cfpack::cancel_pending(&play::data_dir(&state)?, &id).map_err(|e| instance_err("Não foi possível cancelar", e))
 }
@@ -321,7 +326,9 @@ pub async fn export_mrpack(app: AppHandle, state: State<'_, AppState>, id: Strin
 
 #[tauri::command]
 pub async fn update_instance(app: AppHandle, state: State<'_, AppState>, id: String, patch: Value) -> Result<DistroView, UserErr> {
-    let _hold = if changes_version(&patch) && is_selected(&state, &id) { Some(play::hold(&state, "Feche o jogo antes de trocar a versão.")?) } else { None };
+    // A predefinição grava no `options.txt`, que o jogo reescreve ao fechar.
+    let busy = changes_version(&patch) || patch.get("preset").is_some();
+    let _hold = if busy && is_selected(&state, &id) { Some(play::hold(&state, "Feche o jogo antes de trocar a versão ou a predefinição.")?) } else { None };
     let data = play::data_dir(&state)?;
     let current = store::get(&data, &id).ok_or_else(|| UserErr::new("Não foi possível salvar", "Este modpack foi apagado."))?;
     let patch = store::with_preset(&patch, &current, launcher_core::config::ram::total_memory());

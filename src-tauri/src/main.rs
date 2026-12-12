@@ -165,6 +165,7 @@ fn main() {
             instances::modpack_missing,
             instances::take_downloads,
             instances::cancel_modpack,
+            instances::pending_modpacks,
             instances::export_mrpack,
             instances::update_instance,
             instances::set_instance_icon,

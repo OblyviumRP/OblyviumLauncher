@@ -523,6 +523,7 @@ export function createMockBackend(): Backend {
     modpackMissing: async () => [],
     takeDownloads: async () => [],
     cancelModpack: async () => undefined,
+    pendingModpacks: async () => [],
     exportMrpack: async () => null,
     instanceSettings: (id) => instSettings[id],
     async updateInstance(id, patch) {

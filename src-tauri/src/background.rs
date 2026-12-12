@@ -46,13 +46,14 @@ async fn tick(app: &AppHandle, state: &AppState, seen: Option<&HashMap<String, V
     if !commands::lock(state).launcher_settings().background_updates {
         return None;
     }
+    let Ok(_running) = state.play.bg.try_lock() else { return None };
+    let cancel = Arc::new(AtomicBool::new(false));
+    *play::lock(&state.play.bg_cancel) = cancel.clone();
+    // Só depois de guardar o flag: o `begin` marca ocupado antes de cancelar, então um Jogar no meio não se perde.
     let (busy, game) = play::busy_and_game(state);
     if busy || game {
         return None;
     }
-    let Ok(_running) = state.play.bg.try_lock() else { return None };
-    let cancel = Arc::new(AtomicBool::new(false));
-    *play::lock(&state.play.bg_cancel) = cancel.clone();
     let before = seen.cloned().or_else(|| commands::distro(state).as_deref().map(servers_of));
     let (d, _) = commands::refresh_distribution(state).await.ok()?;
     let now = servers_of(&d);
@@ -86,6 +87,10 @@ async fn tick(app: &AppHandle, state: &AppState, seen: Option<&HashMap<String, V
                 return before;
             }
         }
+    }
+    // Cancelado no último servidor: o `prefetch` volta `Ok(0)`, mas ele ainda não está completo.
+    if cancel.load(SeqCst) {
+        return before;
     }
     Some(now)
 }

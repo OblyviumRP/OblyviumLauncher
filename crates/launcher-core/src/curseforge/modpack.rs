@@ -46,6 +46,9 @@ pub struct Missing {
     /// `mods`, `resourcepacks` ou `shaderpacks`.
     pub folder: String,
     pub fingerprint: u64,
+    /// Tamanho anunciado (0 se não veio): filtra a pasta Downloads antes de ler cada arquivo.
+    #[serde(default)]
+    pub size: u64,
     /// O hash anunciado (`algo:hex`): o fingerprint é só um filtro rápido de 32 bits, fácil de forjar.
     pub hash: String,
 }
@@ -253,7 +256,9 @@ async fn fill(
 fn plan(cf: &CurseForge, manifest: &Manifest, files: &HashMap<u64, CfFile>, projects: &HashMap<u64, Value>, game_dir: &Path) -> Result<(Vec<Asset>, Vec<Missing>), MrpackError> {
     let mut items = Vec::new();
     let mut missing = Vec::new();
-    for (project_id, file_id) in &manifest.files {
+    let mut seen = std::collections::HashSet::new();
+    // Arquivo repetido no manifesto entra uma vez só.
+    for (project_id, file_id) in manifest.files.iter().filter(|(_, f)| seen.insert(*f)) {
         let file = files.get(file_id).ok_or_else(|| MrpackError::Download(format!("O arquivo {file_id} sumiu do CurseForge.")))?;
         let project = projects.get(project_id);
         let (kind, folder) = folder_of(project);
@@ -273,6 +278,7 @@ fn plan(cf: &CurseForge, manifest: &Manifest, files: &HashMap<u64, CfFile>, proj
                 page_url: format!("https://www.curseforge.com/minecraft/{class}/{slug}/download/{file_id}"),
                 folder: folder.to_string(),
                 fingerprint: file.file_fingerprint,
+                size: file.file_length,
                 hash: format!("{}:{}", algo_name(algo), hex.to_ascii_lowercase()),
             });
             continue;
@@ -304,15 +310,21 @@ pub fn take_downloads(data: &Path, id: &str, downloads: &Path) -> Result<Vec<Mis
         let path = entry.path();
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
         // `symlink_metadata`: atalho não conta como arquivo (não segue para fora da pasta Downloads).
-        let small = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file() && m.len() <= MAX_DOWNLOAD);
-        if !small || !matches!(ext.as_deref(), Some("jar" | "zip")) {
+        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+        let len = meta.len();
+        let sized = left.iter().any(|m| m.size == 0 || m.size == len);
+        if !meta.file_type().is_file() || len > MAX_DOWNLOAD || !sized || !matches!(ext.as_deref(), Some("jar" | "zip")) {
             continue;
         }
+        // Arquivo ainda preso (antivírus, download acabando): tenta de novo na próxima conferência.
         let Ok(bytes) = fs::read(&path) else { continue };
         let print = u64::from(fingerprint(&bytes));
         let Some(i) = left.iter().position(|m| m.fingerprint == print && hash_matches(&m.hash, &bytes)) else { continue };
         let dest = join(&game_dir, &format!("{}/{}", left[i].folder, left[i].file_name))?;
-        move_file(&path, &dest)?;
+        if let Err(e) = move_file(&path, &dest) {
+            eprintln!("[curseforge] não moveu {}: {e}", path.display());
+            continue;
+        }
         left.remove(i);
     }
     if left.is_empty() {
@@ -351,6 +363,16 @@ fn move_file(from: &Path, to: &PathBuf) -> Result<(), MrpackError> {
     }
     fs::copy(from, to).map_err(io_err)?;
     fs::remove_file(from).map_err(io_err)
+}
+
+/// Modpacks que ficaram esperando downloads (launcher fechado com a tela aberta): `(id, nome)`.
+pub fn pending_installs(data: &Path) -> Vec<(String, String)> {
+    let Ok(rd) = fs::read_dir(store::root(data)) else { return Vec::new() };
+    rd.flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|id| store::is_id(id) && store::root(data).join(id).join(PENDING).exists())
+        .filter_map(|id| Some((id.clone(), store::get(data, &id)?.name)))
+        .collect()
 }
 
 /// "Cancelar" na tela dos que faltam: o modpack não é criado.
@@ -457,6 +479,7 @@ mod tests {
         assert_eq!(fs::read(game.join("mods/lib.jar")).unwrap(), LIB);
         assert_eq!(fs::read(game.join("options.txt")).unwrap(), OPTIONS);
         assert!(store::list(data.path()).is_empty(), "escondido enquanto falta arquivo");
+        assert_eq!(pending_installs(data.path()), [(id.clone(), "Pack Teste".to_string())], "volta a aparecer na abertura");
         assert_eq!(done.instance.source.as_ref().unwrap()["projectId"], "cf:900");
 
         let downloads = tempfile::tempdir().unwrap();
@@ -468,6 +491,7 @@ mod tests {
         assert!(take_downloads(data.path(), &id, downloads.path()).unwrap().is_empty());
         assert_eq!(fs::read(game.join("mods/fechado.jar")).unwrap(), CLOSED, "nome do CurseForge, não o do navegador");
         assert!(!downloads.path().join("fechado (1).jar").exists());
+        assert!(pending_installs(data.path()).is_empty());
         assert_eq!(store::list(data.path()).len(), 1, "apareceu");
         assert!(pending(data.path(), &id).is_empty());
     }

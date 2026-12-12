@@ -16,32 +16,51 @@ export function MissingFilesDialog() {
   const showError = useLauncher((s) => s.showError)
   const [files, setFiles] = useState<MissingFile[]>([])
 
+  const open = useLauncher((s) => s.openMissing)
+
   useEffect(() => setFiles(missing?.files ?? []), [missing])
+
+  // Launcher fechado com a tela aberta: o modpack ficou escondido esperando os downloads; retoma na abertura.
+  useEffect(() => {
+    void backend()
+      .pendingModpacks()
+      .then(async (list) => {
+        const first = list[0]
+        if (!first) return
+        const files = await backend().modpackMissing(first.id)
+        if (files.length > 0) open({ id: first.id, title: first.title, files })
+      })
+  }, [open])
 
   useEffect(() => {
     if (!missing) return
     let stop = false
-    // Polling simples a cada 2 s enquanto a tela está aberta.
+    let timer = 0
+    let warned = false
+    // Uma conferência por vez: a próxima só começa 2 s depois de a anterior terminar.
     const tick = async () => {
       try {
         const left = await backend().takeDownloads(missing.id)
         if (stop) return
         setFiles(left)
         if (left.length === 0) {
-          stop = true
           close()
           refreshServers()
           toast.success(t('{title} instalado', { title: missing.title }), { description: t('O modpack apareceu na barra lateral.') })
+          return
         }
       } catch (err) {
-        stop = true
-        showError(err)
+        if (stop) return
+        // Mostra uma vez e continua tentando: a pasta pode voltar a ficar acessível.
+        if (!warned) showError(err)
+        warned = true
       }
+      timer = window.setTimeout(() => void tick(), 2000)
     }
-    const timer = window.setInterval(() => void tick(), 2000)
+    timer = window.setTimeout(() => void tick(), 2000)
     return () => {
       stop = true
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
     }
   }, [missing, close, refreshServers, showError])
 
@@ -50,8 +69,9 @@ export function MissingFilesDialog() {
     close()
   }
 
+  // Esc e o X só fecham: o modpack continua pendente e a tela volta na próxima abertura. Apagar é só no Cancelar.
   return (
-    <DialogPrimitive.Root open={missing != null} onOpenChange={(open) => !open && void cancel()}>
+    <DialogPrimitive.Root open={missing != null} onOpenChange={(o) => !o && close()}>
       {missing && (
         <DialogContent
           title={t('Faltam {n} arquivos', { n: files.length })}
