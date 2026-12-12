@@ -594,6 +594,13 @@ async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>
     *slot = Some(g);
     drop(slot);
     let _ = store::update(&data, id, &serde_json::json!({ "lastPlayed": config::profiles::now_iso() }));
+    if commands::lock(state).launcher_settings().discord_presence {
+        let playing = commands::distro(state)
+            .and_then(|d| discord::instance_activity(&d.raw["discord"], &inst.mc_version, &inst.loader, &format!("Jogando {}", inst.name)));
+        if let Some((client_id, a)) = playing {
+            state.discord.set(client_id, a, true);
+        }
+    }
     Ok(true)
 }
 
@@ -639,7 +646,8 @@ fn sink(app: AppHandle, ev: Channel<PlayEvent>, info: ExitInfo) -> game::Sink {
                     instance: info.instance,
                 });
                 tray::show_launcher(&app);
-                if state.play.game_rpc.swap(false, SeqCst) {
+                // O modpack do jogador também põe status ("Jogando …"): no fim, volta ao "No launcher".
+                if state.play.game_rpc.swap(false, SeqCst) || info.instance {
                     launcher_presence(&state, true);
                 }
                 send(
@@ -667,8 +675,17 @@ pub fn launcher_presence(state: &AppState, reset_timer: bool) {
         return;
     }
     let Some(d) = commands::distro(state) else { return };
-    let server = c.selected_server().and_then(|id| d.server(id)).map_or(&Value::Null, |s| &s.raw["discord"]);
-    match discord::activity(&d.raw["discord"], server, "No launcher") {
+    let chosen = match c.selected_instance() {
+        Some(id) => data_dir_of(&c)
+            .ok()
+            .and_then(|data| store::get(&data, id))
+            .and_then(|i| discord::instance_activity(&d.raw["discord"], &i.mc_version, &i.loader, "No launcher")),
+        None => {
+            let server = c.selected_server().and_then(|id| d.server(id)).map_or(&Value::Null, |s| &s.raw["discord"]);
+            discord::activity(&d.raw["discord"], server, "No launcher")
+        }
+    };
+    match chosen {
         Some((id, a)) => state.discord.set(id, a, reset_timer),
         None => state.discord.clear(),
     }

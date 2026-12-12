@@ -28,10 +28,7 @@ fn js_text(v: &Value) -> String {
 /// `setPresence`: o `clientId` e a atividade a partir do `discord` da distribuição e do servidor. `None` sem
 /// `clientId` ou sem o `discord` do servidor (a 5.x desliga o status nesses casos).
 pub fn activity(distro: &Value, server: &Value, details: &str) -> Option<(String, Value)> {
-    let id = match &distro["clientId"] {
-        Value::Null => return None,
-        v => js_text(v),
-    };
+    let id = client_id(distro)?;
     if server.is_null() {
         return None;
     }
@@ -48,7 +45,42 @@ pub fn activity(distro: &Value, server: &Value, details: &str) -> Option<(String
         }
     }
     let state = format!("Servidor: {}", js_text(&server["shortId"]));
-    Some((id, json!({ "details": details, "state": state, "assets": assets, "instance": false })))
+    Some((id, with_buttons(json!({ "details": details, "state": state, "assets": assets, "instance": false }), distro)))
+}
+
+fn client_id(distro: &Value) -> Option<String> {
+    match &distro["clientId"] {
+        Value::Null => None,
+        v => Some(js_text(v)),
+    }
+}
+
+/// Os botões do status (o Discord aceita até dois): baixar o launcher sempre; o convite do `inviteUrl` da
+/// distribuição quando é https.
+pub fn buttons(distro: &Value) -> Vec<Value> {
+    let mut out = vec![json!({ "label": "Baixar o Oblyvium Launcher", "url": "https://oblyvium.com.br/launcher" })];
+    if let Some(url) = distro["inviteUrl"].as_str().filter(|u| u.starts_with("https://")) {
+        out.push(json!({ "label": "Entrar no Discord", "url": url }));
+    }
+    out
+}
+
+fn with_buttons(mut activity: Value, distro: &Value) -> Value {
+    activity["buttons"] = Value::Array(buttons(distro));
+    activity
+}
+
+/// O status num modpack do jogador: sem imagem grande nem servidor, com o nome, a versão e o loader.
+pub fn instance_activity(distro: &Value, mc_version: &str, loader: &str, details: &str) -> Option<(String, Value)> {
+    let id = client_id(distro)?;
+    let mut assets = Map::new();
+    for (to, from) in [("small_image", &distro["smallImageKey"]), ("small_text", &distro["smallImageText"])] {
+        if !from.is_null() {
+            assets.insert(to.into(), from.clone());
+        }
+    }
+    let state = format!("Minecraft {mc_version} · {loader}");
+    Some((id, with_buttons(json!({ "details": details, "state": state, "assets": assets, "instance": false }), distro)))
 }
 
 /// O que a thread do Discord recebe.
@@ -260,13 +292,44 @@ mod tests {
                 "details": "No launcher",
                 "state": "Servidor: RP",
                 "assets": { "large_image": "grande", "large_text": "Reino", "small_image": "pequena", "small_text": "Oblyvium" },
-                "instance": false
+                "instance": false,
+                "buttons": [{ "label": "Baixar o Oblyvium Launcher", "url": "https://oblyvium.com.br/launcher" }]
             })
         );
         let (_, a) = activity(&json!({ "clientId": "123" }), &json!({ "shortId": "RP" }), "x").unwrap();
         assert_eq!(a["assets"], json!({}));
         assert!(activity(&json!({}), &server(), "x").is_none(), "sem clientId a 5.x desliga o status");
         assert!(activity(&distro(), &Value::Null, "x").is_none(), "sem o discord do servidor também");
+    }
+
+    #[test]
+    fn buttons_always_have_the_download_and_the_invite_when_present() {
+        let d = json!({ "clientId": "1", "inviteUrl": "https://discord.gg/oblyvium" });
+        assert_eq!(
+            buttons(&d),
+            vec![
+                json!({ "label": "Baixar o Oblyvium Launcher", "url": "https://oblyvium.com.br/launcher" }),
+                json!({ "label": "Entrar no Discord", "url": "https://discord.gg/oblyvium" }),
+            ]
+        );
+        assert_eq!(buttons(&json!({ "clientId": "1" })).len(), 1);
+        assert_eq!(buttons(&json!({ "clientId": "1", "inviteUrl": "http://x" })).len(), 1, "só https");
+    }
+
+    #[test]
+    fn instance_activity_shows_the_modpack() {
+        let (id, a) = instance_activity(&json!({ "clientId": "9", "smallImageKey": "logo" }), "26.4", "fabric", "Jogando Meu pack").unwrap();
+        assert_eq!(id, "9");
+        assert_eq!(a["details"], "Jogando Meu pack");
+        assert_eq!(a["state"], "Minecraft 26.4 · fabric");
+        assert_eq!(a["assets"]["small_image"], "logo");
+        assert_eq!(a["buttons"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn instance_activity_without_client_id_is_none() {
+        assert!(instance_activity(&Value::Null, "1", "vanilla", "No launcher").is_none());
+        assert!(instance_activity(&json!({}), "1", "vanilla", "No launcher").is_none());
     }
 
     #[test]
