@@ -419,10 +419,11 @@ mod tests {
         touch(&saves.join("novo/icon.png"), 10);
         let set = |dir: &str, at: u64| {
             let mut o = fs::File::options();
-            o.write(true);
-            // No Windows uma pasta só abre com FILE_FLAG_BACKUP_SEMANTICS.
+            // No Windows uma pasta só abre com FILE_FLAG_BACKUP_SEMANTICS e escrita; no Unix só para leitura.
             #[cfg(windows)]
-            std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, 0x0200_0000);
+            std::os::windows::fs::OpenOptionsExt::custom_flags(o.write(true), 0x0200_0000);
+            #[cfg(not(windows))]
+            o.read(true);
             o.open(saves.join(dir)).unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(at)).unwrap();
         };
         set("velho", 1_000);
