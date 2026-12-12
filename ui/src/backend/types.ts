@@ -63,7 +63,7 @@ export type AccountInfo = { id: string; name: string; kind: 'microsoft' | 'offli
 
 export type ContentType = 'mod' | 'resourcepack' | 'shader'
 
-export type MissingFile = { project: string; fileName: string; pageUrl: string; folder: string; fingerprint: number }
+export type MissingFile = { project: string; fileName: string; pageUrl: string; folder: string; fingerprint: number; hash: string }
 
 export type DiscoverType = ContentType | 'modpack'
 

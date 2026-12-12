@@ -3,6 +3,7 @@
 
 use super::{expected_hash, fingerprint, kind_of, mod_id_of, to_id, CfFile, CurseForge, RELEASE};
 use crate::download::engine::{self, DlError, Options};
+use crate::download::hash::{hex_of, Algo};
 use crate::download::{Asset, Events};
 use crate::instances::mrpack::{self, copy_limited, fetch_icon, io_err, join, MrpackError, MAX_ENTRY, MAX_INDEX};
 use crate::instances::store::{self, Instance, NewInstance, IMPORTING};
@@ -45,6 +46,8 @@ pub struct Missing {
     /// `mods`, `resourcepacks` ou `shaderpacks`.
     pub folder: String,
     pub fingerprint: u64,
+    /// O hash anunciado (`algo:hex`): o fingerprint é só um filtro rápido de 32 bits, fácil de forjar.
+    pub hash: String,
 }
 
 pub struct Installed {
@@ -257,6 +260,7 @@ fn plan(cf: &CurseForge, manifest: &Manifest, files: &HashMap<u64, CfFile>, proj
         let name = safe_file_name(file.file_name.as_deref(), kind).map_err(MrpackError::Content)?;
         let path = join(game_dir, &format!("{folder}/{name}"))?;
         if file.download_url.is_none() {
+            let (algo, hex) = expected_hash(file).map_err(MrpackError::Content)?;
             let slug = project.and_then(|p| p["slug"].as_str()).unwrap_or_default();
             let class = match folder {
                 "resourcepacks" => "texture-packs",
@@ -269,6 +273,7 @@ fn plan(cf: &CurseForge, manifest: &Manifest, files: &HashMap<u64, CfFile>, proj
                 page_url: format!("https://www.curseforge.com/minecraft/{class}/{slug}/download/{file_id}"),
                 folder: folder.to_string(),
                 fingerprint: file.file_fingerprint,
+                hash: format!("{}:{}", algo_name(algo), hex.to_ascii_lowercase()),
             });
             continue;
         }
@@ -298,13 +303,14 @@ pub fn take_downloads(data: &Path, id: &str, downloads: &Path) -> Result<Vec<Mis
     for entry in fs::read_dir(downloads).map_err(io_err)?.flatten() {
         let path = entry.path();
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-        let small = entry.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_DOWNLOAD);
+        // `symlink_metadata`: atalho não conta como arquivo (não segue para fora da pasta Downloads).
+        let small = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file() && m.len() <= MAX_DOWNLOAD);
         if !small || !matches!(ext.as_deref(), Some("jar" | "zip")) {
             continue;
         }
         let Ok(bytes) = fs::read(&path) else { continue };
         let print = u64::from(fingerprint(&bytes));
-        let Some(i) = left.iter().position(|m| m.fingerprint == print) else { continue };
+        let Some(i) = left.iter().position(|m| m.fingerprint == print && hash_matches(&m.hash, &bytes)) else { continue };
         let dest = join(&game_dir, &format!("{}/{}", left[i].folder, left[i].file_name))?;
         move_file(&path, &dest)?;
         left.remove(i);
@@ -316,6 +322,23 @@ pub fn take_downloads(data: &Path, id: &str, downloads: &Path) -> Result<Vec<Mis
         fs::write(dir.join(PENDING), serde_json::to_vec(&left).map_err(io_err)?).map_err(io_err)?;
     }
     Ok(left)
+}
+
+fn algo_name(a: Algo) -> &'static str {
+    match a {
+        Algo::Sha1 => "sha1",
+        Algo::Md5 => "md5",
+        _ => "?",
+    }
+}
+
+fn hash_matches(expected: &str, bytes: &[u8]) -> bool {
+    let algo = match expected.split_once(':') {
+        Some(("sha1", _)) => Algo::Sha1,
+        Some(("md5", _)) => Algo::Md5,
+        _ => return false,
+    };
+    expected.split_once(':').is_some_and(|(_, hex)| hex_of(algo, bytes) == hex)
 }
 
 /// Renomeia; entre discos diferentes, copia e apaga.
@@ -342,7 +365,6 @@ pub fn cancel_pending(data: &Path, id: &str) -> Result<(), MrpackError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::download::hash::{hex_of, Algo};
     use crate::testserver::{serve_fn, Reply};
     use std::io::Write;
     use std::sync::Mutex;
@@ -439,6 +461,8 @@ mod tests {
 
         let downloads = tempfile::tempdir().unwrap();
         fs::write(downloads.path().join("outro.jar"), b"nada a ver").unwrap();
+        assert!(!hash_matches(&done.missing[0].hash, b"outro conteudo"), "mesmo fingerprint não basta: o hash também confere");
+        assert!(hash_matches(&done.missing[0].hash, CLOSED));
         assert_eq!(take_downloads(data.path(), &id, downloads.path()).unwrap().len(), 1, "arquivo errado não conta");
         fs::write(downloads.path().join("fechado (1).jar"), CLOSED).unwrap();
         assert!(take_downloads(data.path(), &id, downloads.path()).unwrap().is_empty());
