@@ -504,6 +504,7 @@ export async function createTauriBackend(): Promise<Backend> {
     },
     removeWorld: (id, folder) => invoke<void>('remove_world', { id, folder }).catch(rethrow('Não foi possível excluir o mundo')),
     listFiles: (id, rel) => invoke<FileEntry[]>('list_files', { id, rel }).catch(() => []),
+    instanceSize: (id) => invoke<number>('instance_size', { id }).catch(() => 0),
     openInstancePath(id, rel) {
       invoke('open_instance_path', { id, rel }).catch(fail('open_instance_path'))
     },

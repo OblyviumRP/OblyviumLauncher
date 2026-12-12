@@ -1,5 +1,6 @@
-import { ArrowRight, CheckCircle2, Download, ExternalLink, Newspaper, Plus, Settings2 } from 'lucide-react'
+import { ArrowRight, BarChart3, CheckCircle2, Download, ExternalLink, Newspaper, Plus, Settings2 } from 'lucide-react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { backend, type ServerInfo } from '@/backend'
@@ -13,7 +14,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
 import { playTimeLabel } from '@/lib/play-time'
-import { cn, formatDate } from '@/lib/utils'
+import { cn, formatDate, formatSize } from '@/lib/utils'
 import { isBusy, useLauncher, useProfile, useServer } from '@/store/launcher'
 
 // Início: a arte do servidor (sem ela, o cenário em camadas do site, com parallax)
@@ -215,6 +216,91 @@ function NewsPanel({ className }: { className?: string }) {
   )
 }
 
+/** Só os modpacks do jogador, lado a lado: tempo jogado, tamanho da pasta e última vez. Clicar seleciona. */
+function ModpackCompare({ className }: { className?: string }) {
+  const instances = useLauncher(useShallow((s) => s.servers.filter((x) => x.kind === 'instance')))
+  const serverId = useLauncher((s) => s.serverId)
+  const selectServer = useLauncher((s) => s.selectServer)
+  const locked = useLauncher((s) => isBusy(s.launch.state))
+  const [sizes, setSizes] = useState<Record<string, number>>({})
+  const ids = instances.map((s) => s.id).join(',')
+
+  useEffect(() => {
+    let stop = false
+    void Promise.all(ids.split(',').filter(Boolean).map(async (id) => [id, await backend().instanceSize(id)] as const)).then((list) => {
+      if (!stop) setSizes(Object.fromEntries(list))
+    })
+    return () => {
+      stop = true
+    }
+  }, [ids])
+
+  if (instances.length === 0) return null
+  const rows = instances.map((s) => ({ server: s, info: backend().instanceSettings(s.id) })).sort((a, b) => b.info.playTimeMs - a.info.playTimeMs)
+  const maxPlay = Math.max(1, ...rows.map((r) => r.info.playTimeMs))
+  const maxSize = Math.max(1, ...Object.values(sizes))
+  const bar = (value: number, max: number) => (
+    <span className="h-1 w-20 overflow-hidden rounded-full bg-surface-2" aria-hidden>
+      <span className="block h-full rounded-full bg-primary" style={{ width: `${(value / max) * 100}%` }} />
+    </span>
+  )
+
+  return (
+    <Panel title={t('Comparar meus modpacks')} icon={<BarChart3 />} className={className}>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left font-mono text-2xs uppercase tracking-wider text-muted-2">
+            <th className="pb-1 font-normal">{t('Modpack')}</th>
+            <th className="pb-1 font-normal">{t('Tempo jogado')}</th>
+            <th className="pb-1 font-normal">{t('Tamanho')}</th>
+            <th className="pb-1 font-normal">{t('Última vez')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ server, info }) => {
+            const on = server.id === serverId
+            const size = sizes[server.id]
+            return (
+              <tr key={server.id} className={cn('border-t border-border', on && 'bg-accent/60')}>
+                <td className="py-1.5 pr-3">
+                  <button
+                    type="button"
+                    disabled={locked && !on}
+                    aria-current={on ? 'true' : undefined}
+                    onClick={() => selectServer(server.id)}
+                    className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-sm text-left hover:text-primary-light disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <ServerIcon server={server} className="size-7" />
+                    <span className="flex min-w-0 flex-col leading-tight">
+                      <span className="truncate">{server.name}</span>
+                      <span className="truncate font-mono text-2xs text-muted-2">
+                        {server.loader} {server.mcVersion}
+                      </span>
+                    </span>
+                  </button>
+                </td>
+                <td className="py-1.5 pr-3">
+                  <span className="flex items-center gap-2">
+                    {bar(info.playTimeMs, maxPlay)}
+                    <span className="whitespace-nowrap font-mono text-xs">{info.playTimeMs > 0 ? formatPlayTime(info.playTimeMs) : '—'}</span>
+                  </span>
+                </td>
+                <td className="py-1.5 pr-3">
+                  <span className="flex items-center gap-2">
+                    {size != null && bar(size, maxSize)}
+                    <span className="whitespace-nowrap font-mono text-xs">{size != null ? formatSize(size) : '…'}</span>
+                  </span>
+                </td>
+                <td className="whitespace-nowrap py-1.5 font-mono text-xs text-muted-foreground">{info.lastPlayed ? formatDate(info.lastPlayed) : t('nunca')}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </Panel>
+  )
+}
+
 export function HomePage() {
   const server = useServer()
   const profile = useProfile()
@@ -340,6 +426,7 @@ export function HomePage() {
             )}
           </Panel>
           <NewsPanel className="md:col-span-2" />
+          <ModpackCompare className="md:col-span-2 xl:col-span-4" />
         </div>
       </div>
     </motion.div>

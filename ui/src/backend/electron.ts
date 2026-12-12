@@ -1236,6 +1236,7 @@ export function createElectronBackend(): Backend {
       const res = await ipcRenderer.invoke(SHELL_OPCODE.TRASH_ITEM, p)
       if (!res.result) throw new UserError('Não foi possível excluir o mundo', 'Feche o jogo e tente de novo.')
     },
+    instanceSize: async () => 0,
     async listFiles(id, rel) {
       const root = Instancias.gameDir(dataDir(), id)
       const dir = path.resolve(root, ...rel.split('/').filter(Boolean))

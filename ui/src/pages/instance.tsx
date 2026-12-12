@@ -21,7 +21,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
 import { lastPlayedLabel, playTimeLabel } from '@/lib/play-time'
-import { cn, formatDate } from '@/lib/utils'
+import { cn, formatDate, formatSize } from '@/lib/utils'
 import { isBusy, useLauncher } from '@/store/launcher'
 import { ContentTable, kinds, Logs, Screenshots } from './profile'
 
@@ -33,12 +33,6 @@ const loaders: { id: LoaderId; label: string }[] = [
   { id: 'forge', label: 'Forge' },
   { id: 'neoforge', label: 'NeoForge' },
 ]
-
-function formatSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
 
 function Worlds({ id }: { id: string }) {
   const { data, loading, reload } = useAsync(() => backend().worlds(id), [id])

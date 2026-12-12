@@ -74,7 +74,6 @@ function OfficialNav({ collapsed, query = '' }: { collapsed: boolean; query?: st
   const launch = useLauncher((s) => s.launch)
   const locked = isBusy(launch.state)
   const navigate = useNavigate()
-  const { pathname } = useLocation()
   if (officials.length === 0) return null
 
   return (
@@ -91,11 +90,11 @@ function OfficialNav({ collapsed, query = '' }: { collapsed: boolean; query?: st
           <button
             type="button"
             disabled={locked && !on}
-            aria-current={on && pathname.startsWith('/perfil') ? 'page' : undefined}
+            aria-current={on ? 'true' : undefined}
             aria-label={collapsed ? s.name : undefined}
             onClick={() => {
               selectServer(s.id)
-              navigate('/perfil')
+              navigate('/')
             }}
             className={cn(
               'flex h-12 shrink-0 cursor-pointer items-center gap-3 rounded-md text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
@@ -148,7 +147,6 @@ function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: s
   const launch = useLauncher((s) => s.launch)
   const locked = isBusy(launch.state)
   const navigate = useNavigate()
-  const { pathname } = useLocation()
   const [creating, setCreating] = useState(false)
   // Modpacks do CurseForge esperando arquivos baixados à mão: ficam fora da lista até terminar, mas aparecem aqui
   // para reabrir a tela "Faltam N arquivos". Relê sempre que essa tela abre ou fecha.
@@ -193,11 +191,11 @@ function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: s
               key={s.id}
               type="button"
               disabled={locked && !on}
-              aria-current={on && pathname.startsWith('/perfil') ? 'page' : undefined}
+              aria-current={on ? 'true' : undefined}
               aria-label={collapsed ? s.name : undefined}
               onClick={() => {
                 selectServer(s.id)
-                navigate('/perfil')
+                navigate('/')
               }}
               className={cn(
                 'flex h-12 shrink-0 cursor-pointer items-center gap-3 rounded-md text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',

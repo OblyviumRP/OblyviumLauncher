@@ -175,6 +175,7 @@ fn main() {
             instances::worlds,
             instances::remove_world,
             instances::list_files,
+            instances::instance_size,
             instances::open_instance_path,
             update::check_update,
             update::check_update_now,
