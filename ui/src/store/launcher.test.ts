@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { verifyFiles, toastSuccess } = vi.hoisted(() => ({ verifyFiles: vi.fn(), toastSuccess: vi.fn() }))
+const { verifyFiles, toastSuccess, launch } = vi.hoisted(() => ({ verifyFiles: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn() }))
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: toastSuccess, error: vi.fn(), warning: vi.fn() }) }))
 vi.mock('@/backend', () => ({
   UserError: class extends Error {},
-  backend: () => ({ verifyFiles }),
+  backend: () => ({ verifyFiles, launch, checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null }),
 }))
 
 const { useLauncher } = await import('./launcher')
@@ -51,5 +51,18 @@ describe('verifyFiles', () => {
     await first
     expect(verifyFiles).toHaveBeenCalledTimes(1)
     expect(toastSuccess).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('launchGame', () => {
+  it('starts one launch when Play is clicked twice', async () => {
+    let finish: (v: boolean) => void = () => {}
+    launch.mockReturnValue(new Promise<boolean>((r) => (finish = r)))
+    useLauncher.setState({ tasks: [], servers: [], serverId: 's', accountId: 'a' })
+    const first = useLauncher.getState().launchGame()
+    await useLauncher.getState().launchGame()
+    finish(true)
+    await first
+    expect(launch).toHaveBeenCalledTimes(1)
   })
 })

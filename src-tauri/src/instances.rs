@@ -380,8 +380,9 @@ pub async fn remove_instance(app: AppHandle, state: State<'_, AppState>, id: Str
     let _hold = if chosen { Some(play::hold(&state, "Feche o jogo antes de excluir o modpack.")?) } else { None };
     let data = play::data_dir(&state)?;
     let dir = store::dir(&data, &id).map_err(|e| store_err("Não foi possível excluir o modpack", e))?;
-    if instance::move_to_trash(&dir).is_err() && dir.exists() {
-        fs::remove_dir_all(&dir).map_err(|e| UserErr::new("Não foi possível excluir o modpack", e.to_string()))?;
+    // Sem apagar de vez: a confirmação promete a lixeira.
+    if dir.exists() {
+        instance::move_to_trash(&dir).map_err(|_| UserErr::new("Não foi possível excluir o modpack", "Feche o jogo e outros programas que usam a pasta e tente de novo."))?;
     }
     if chosen {
         commands::update(&state, |c| {

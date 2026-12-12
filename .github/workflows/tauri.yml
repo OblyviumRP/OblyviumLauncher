@@ -69,6 +69,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PUBLISH: ${{ inputs.publish }}
+          REF: ${{ github.ref }}
         run: |
           if [ "$EVENT" = "push" ]; then
             version="${REF_NAME#tauri-v}"
@@ -83,6 +84,16 @@ jobs:
           if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$'; then
             echo "::error::Version '$version' is not X.Y.Z-beta.N (no leading v)."
             exit 1
+          fi
+          # A run on an unreviewed branch never reaches players.
+          if [ "$publish" = "true" ]; then
+            case "$REF" in
+              refs/heads/main|refs/tags/tauri-v*) ;;
+              *)
+                echo "::error::Publishing is only allowed from main or a tauri-v* tag, not $REF."
+                exit 1
+                ;;
+            esac
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
@@ -106,14 +117,17 @@ jobs:
           npm ci
           npx vitest run
           npm run build
+      # Publish and VAC-artifact scripts: built-in modules only, no npm install needed.
+      - run: node --test test/publishtauri.test.js test/vacartifact.test.js
       - name: Tauri system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # build.rs reads crates/launcher-core/vac-native/, which only exists in a
       # build with the VAC; check runs without it, so build.rs must tolerate that.
       - run: cargo test --workspace
@@ -144,6 +158,8 @@ jobs:
           repository: OblyviumRP/VacOblyvium
           ref: ${{ vars.VAC_REF }}
           ssh-key: ${{ secrets.VAC_DEPLOY_KEY }}
+          # The Gradle builds below run third-party code: the key must not stay on disk.
+          persist-credentials: false
           path: vac
       - uses: actions/setup-node@v4
         with:
@@ -221,11 +237,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
       - name: Rust targets for the universal macOS build
         if: matrix.system == 'macos'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/download-artifact@v4
         with:
           name: vac-native
@@ -260,12 +278,40 @@ jobs:
               exit 1
             fi
           done
+      # The compile step runs npm and cargo build-time code, so it never gets the
+      # signing key: updater artifacts are off here (tauri build refuses to make
+      # them without the key) and the next step makes and signs the update file.
       - name: Build installer
+        shell: bash
+        run: npx tauri build --config "{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":false}}" ${{ matrix.args }}
+      # Same files tauri build makes with createUpdaterArtifacts: the NSIS .exe,
+      # the .AppImage, or the .app in <name>.app.tar.gz, each with a .sig beside it.
+      - name: Sign the update file
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri build --config "{\"version\":\"$VERSION\"}" ${{ matrix.args }}
+          BUNDLE: ${{ matrix.bundle }}
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          shopt -s nullglob
+          case "$SYSTEM" in
+            windows) files=("$BUNDLE"/nsis/*.exe) ;;
+            linux) files=("$BUNDLE"/appimage/*.AppImage) ;;
+            macos)
+              for app in "$BUNDLE"/macos/*.app; do
+                COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$app.tar.gz" -C "$BUNDLE/macos" "$(basename "$app")"
+              done
+              files=("$BUNDLE"/macos/*.app.tar.gz)
+              ;;
+          esac
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "::error::Expected one update file in $BUNDLE, found ${#files[@]}."
+            exit 1
+          fi
+          # --app-version: the updater (requireSignedVersion) rejects a signature without it.
+          npx tauri signer sign --app-version "$VERSION" "${files[0]}"
       - name: List build output
         shell: bash
         run: ls -lR "${{ matrix.bundle }}"

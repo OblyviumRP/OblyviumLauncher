@@ -15,7 +15,6 @@ pub fn show_launcher(app: &AppHandle) {
 }
 
 /// Esconde a janela e põe o ícone na bandeja (a 5.x faz isso quando o jogo abre com "esconder na bandeja").
-#[tauri::command]
 pub fn hide_to_tray(app: AppHandle) -> Result<(), String> {
     if app.tray_by_id(TRAY_ID).is_none() {
         let open = MenuItem::with_id(&app, "open", "Abrir o launcher", true, None::<&str>).map_err(|e| e.to_string())?;
@@ -61,8 +60,3 @@ fn low_memory(w: &tauri::WebviewWindow, low: bool) {
 
 #[cfg(not(windows))]
 fn low_memory(_: &tauri::WebviewWindow, _: bool) {}
-
-#[tauri::command]
-pub fn show_launcher_window(app: AppHandle) {
-    show_launcher(&app);
-}

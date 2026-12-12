@@ -736,13 +736,13 @@ fn begin(state: &AppState) -> Option<Arc<AtomicBool>> {
 #[tauri::command]
 pub async fn play(app: AppHandle, state: State<'_, AppState>, events: Channel<PlayEvent>) -> Result<bool, UserErr> {
     let Some(cancel) = begin(&state) else { return Ok(false) };
+    let _busy = Hold(&state); // solta o ocupado mesmo num panic
     drop(state.play.bg.lock().await);
     let chosen = commands::lock(&state).selected_instance().map(str::to_string);
     let result = match &chosen {
         Some(id) => run_instance(&app, &state, &events, &cancel, id).await,
         None => run(&app, &state, &events, &cancel).await,
     };
-    state.play.busy.store(false, SeqCst);
     match result {
         Ok(done) => Ok(done),
         // Cancelado pelo Parar: a 5.x não mostra erro.
@@ -758,6 +758,7 @@ pub async fn play(app: AppHandle, state: State<'_, AppState>, events: Channel<Pl
 #[tauri::command]
 pub async fn verify_files(app: AppHandle, state: State<'_, AppState>, events: Channel<PlayEvent>) -> Result<bool, UserErr> {
     let Some(cancel) = begin(&state) else { return Ok(false) };
+    let _busy = Hold(&state); // solta o ocupado mesmo num panic
     drop(state.play.bg.lock().await);
     let instance = commands::lock(&state).selected_instance().map(str::to_string);
     let result = match (&instance, data_dir(&state)) {
@@ -766,7 +767,6 @@ pub async fn verify_files(app: AppHandle, state: State<'_, AppState>, events: Ch
         (None, Ok(data)) => prepare_files(&app, &state, &events, &cancel, &data, false).await.map(|_| true),
         (_, Err(e)) => Err(e),
     };
-    state.play.busy.store(false, SeqCst);
     match result {
         Ok(done) => Ok(done),
         _ if cancel.load(SeqCst) => Ok(false),

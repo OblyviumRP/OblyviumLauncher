@@ -180,8 +180,6 @@ fn main() {
             update::check_update_now,
             update::download_update,
             update::install_update,
-            tray::hide_to_tray,
-            tray::show_launcher_window,
         ])
         .build(tauri::generate_context!())
         .expect("erro ao abrir o launcher")

@@ -158,6 +158,8 @@ export const en: Record<string, string> = {
   "Jogar offline": "Play offline",
   "Jogar {name}": "Play {name}",
   "Jogo": "Game",
+  "Aguarde": "Wait",
+  "Outra tarefa está em andamento.": "Another task is running.",
   "Jogo aberto": "Game is running",
   "Largura": "Width",
   "Limpar": "Clear",

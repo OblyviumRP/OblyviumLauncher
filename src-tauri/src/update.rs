@@ -1,9 +1,10 @@
 //! Atualização do launcher (initAutoUpdater/autoUpdateAction do index.js e checkForUpdateNow do electron.ts da 5.x).
 use crate::commands::{self, AppState, UserErr};
+use crate::play::lock;
 use launcher_core::update as core;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -51,10 +52,6 @@ impl UpdateState {
     fn finish_download(&self) {
         self.downloading.store(false, SeqCst);
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A 5.x recusa instalar com abertura em andamento ou jogo rodando.
@@ -192,8 +189,7 @@ pub fn install_update(app: AppHandle, state: tauri::State<'_, UpdateState>) -> R
     let Some((update, bytes)) = ready.as_ref() else { return Ok(()) };
     let dir = &app_state.launcher_dir;
     core::log(dir, "INFO", "Jogador clicou em atualizar; fechando para instalar");
-    let at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-    let marker = core::Pending { from: update.current_version.clone(), to: update.version.clone(), at_ms };
+    let marker = core::Pending { from: update.current_version.clone(), to: update.version.clone(), at_ms: commands::now_ms() };
     if let Err(e) = core::write_pending(dir, &marker) {
         core::log(dir, "ERRO", &format!("Não foi possível gravar a marca de atualização: {e}"));
     }

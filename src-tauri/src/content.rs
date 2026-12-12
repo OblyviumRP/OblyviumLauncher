@@ -2,7 +2,7 @@
 //! ficam mais abaixo (Task 8).
 
 use crate::commands::{self, AppState, UserErr};
-use crate::play;
+use crate::play::{self, lock};
 use launcher_core::modrinth::{self, Target, Version};
 use launcher_core::profile_content::{self as pc, describe, ContentError, Kind};
 use launcher_core::instances::store;
@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use std::time::SystemTime;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -75,10 +75,6 @@ pub struct Screenshot {
 pub(crate) fn err(title: &str, e: ContentError) -> UserErr {
     let (text, var) = e.user_template();
     UserErr::new(title, text).with_title_var(var)
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// O modpack dos jogadores, ou "Modpack não encontrado" (o `inst` da 5.x).

@@ -191,11 +191,26 @@ pub(crate) async fn refresh_distribution(state: &AppState) -> Result<(Arc<Distri
     };
     let total = ram::total_memory();
     let c = update(state, |c| {
+        migrate_server_ids(c, &d);
         sync::sync(c, &d, total, &profiles::now_iso());
         Ok(())
     })?;
     let v = full_view(state, c, &d);
     Ok((d, v))
+}
+
+/// Leva o `<id>-<versão>` da 5.x para o id fixo antes do `sync` largar os ids que saíram da distribuição
+/// (configmanager.js: migrateServerIds). Uma falha fica no log e tenta de novo no próximo carregamento.
+fn migrate_server_ids(c: &mut Config, d: &Distribution) {
+    let Ok(data) = crate::play::data_dir_of(c) else { return };
+    let ids: Vec<&str> = d.servers.iter().map(|s| s.id()).collect();
+    let m = c.migrate_versioned_ids(&ids, &data, &profiles::now_iso());
+    for x in &m.moved {
+        eprintln!("[migração] {} passou para {}", x.from, x.to);
+    }
+    if let Some(e) = m.error {
+        eprintln!("[migração] não foi possível mudar o id de um servidor, tenta de novo no próximo carregamento: {e}");
+    }
 }
 
 #[tauri::command]
@@ -254,7 +269,19 @@ pub fn update_profile(
 
 #[tauri::command(async)]
 pub fn remove_profile(state: State<'_, AppState>, server_id: String, profile_id: String) -> Result<DistroView, String> {
-    change_view(&state, |c, _| c.remove_profile(&server_id, &profile_id, &profiles::now_iso()))
+    // O jogo não diz qual perfil abriu: com qualquer jogo aberto, recusa.
+    let _hold = crate::play::hold(&state, "Feche o jogo antes de excluir o perfil.").map_err(|e| e.message().to_string())?;
+    // A pasta vai para a lixeira; se não der, recusa (nunca apaga de vez).
+    let trash = |p: &std::path::Path| {
+        launcher_core::instance::move_to_trash(p).map_err(|e| {
+            eprintln!("[perfis] {e}");
+            "Feche o jogo e outros programas que usam a pasta e tente de novo.".to_string()
+        })
+    };
+    change_view(&state, |c, _| {
+        let data = crate::play::data_dir_of(c).map_err(|e| e.message().to_string())?;
+        launcher_core::instance::remove_profile(c, &data, &server_id, &profile_id, &profiles::now_iso(), &trash)
+    })
 }
 
 #[tauri::command(async)]
@@ -577,7 +604,21 @@ pub fn open_external(app: AppHandle, url: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_offline_name;
+    use super::{migrate_server_ids, valid_offline_name};
+    use launcher_core::distro::Distribution;
+
+    #[test]
+    fn distribution_load_moves_a_5x_versioned_server_to_its_fixed_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = launcher_core::config::load(&tmp.path().join("launcher"), &tmp.path().join("sys"), false).unwrap().config;
+        c.ensure_profiles("oblyvium-26.3", "2026-12-10T12:00:00.000Z");
+        let data = crate::play::data_dir_of(&c).unwrap();
+        std::fs::create_dir_all(data.join("instances/oblyvium-26.3/saves/Mundo")).unwrap();
+        let d = Distribution::parse(serde_json::json!({ "servers": [{ "id": "oblyvium" }] })).unwrap();
+        migrate_server_ids(&mut c, &d);
+        assert!(data.join("instances/oblyvium/saves/Mundo").is_dir());
+        assert!(!data.join("instances/oblyvium-26.3").exists());
+    }
 
     #[test]
     fn offline_name_follows_the_5x_rule() {

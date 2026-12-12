@@ -423,12 +423,20 @@ export async function createTauriBackend(): Promise<Backend> {
     },
 
     categories: (type, source) => invoke<string[]>('content_categories', { kind: type, source }).catch(() => []),
-    search: (o) => invoke<{ hits: SearchHit[]; total: number; pageSize: number }>('content_search', { o }).catch(rethrow('Busca indisponível')),
+    search: async (o) => {
+      // Depois da fila: uma troca de servidor pendente chega ao Rust antes.
+      await queue.catch(() => {})
+      return invoke<{ hits: SearchHit[]; total: number; pageSize: number }>('content_search', { o }).catch(rethrow('Busca indisponível'))
+    },
     async project(idOrSlug) {
+      await queue.catch(() => {})
       const { body, ...rest } = await invoke<ProjectRaw>('content_project', { idOrSlug }).catch(rethrow('Projeto indisponível'))
       return { ...rest, bodyHtml: render(body) }
     },
-    install: (projectId) => invoke<void>('content_install', { projectId }).catch(rethrow('Não foi possível instalar')),
+    install: async (projectId) => {
+      await queue.catch(() => {})
+      return invoke<void>('content_install', { projectId }).catch(rethrow('Não foi possível instalar'))
+    },
 
     exportAdditions: (serverId, profileId, include) =>
       invoke<{ file: string; counts: AdditionCounts } | null>('export_additions', { serverId, profileId, include, title: t('Compartilhar adições') }).catch(
@@ -553,17 +561,25 @@ export async function createTauriBackend(): Promise<Backend> {
 
     launcherSettings: () => ({ ...snap.launcherSettings }),
     setLauncherSetting(key, value) {
+      const prev = snap.launcherSettings
       snap.launcherSettings = { ...snap.launcherSettings, [key]: value }
       enqueue(() => invoke<LauncherSettings>('set_launcher_setting', { key, value }))
         .then((s) => { snap.launcherSettings = s })
-        .catch(fail('set_launcher_setting'))
+        .catch((e) => {
+          snap.launcherSettings = prev
+          fail('set_launcher_setting')(e)
+        })
     },
     gameSettings: () => ({ ...snap.gameSettings }),
     setGameSetting(key, value) {
+      const prev = snap.gameSettings
       snap.gameSettings = { ...snap.gameSettings, [key]: value }
       enqueue(() => invoke<GameSettings>('set_game_setting', { key, value }))
         .then((s) => { snap.gameSettings = s })
-        .catch(fail('set_game_setting'))
+        .catch((e) => {
+          snap.gameSettings = prev
+          fail('set_game_setting')(e)
+        })
     },
     async setPerformancePreset(id) {
       const s = await enqueue(() => invoke<GameSettings>('set_game_setting', { key: 'performancePreset', value: id }))
