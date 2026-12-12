@@ -5,6 +5,8 @@
 # - tauri-v<version> tags: build and publish. Example: tauri-v6.0.0-beta.2
 # - Actions tab -> Tauri -> Run workflow: pick the version, build, and publish
 #   only if "publish" is ticked.
+# - Pull requests into main: tests, VAC and the three builds, never published
+#   (version 6.0.0-beta.0). PRs from forks fail at the VAC: they get no secrets.
 # - Only beta versions (X.Y.Z-beta.N) are accepted. Never use v* tags: those
 #   belong to the 5.x Electron workflow (build.yml).
 #
@@ -38,6 +40,8 @@ on:
   push:
     tags:
       - 'tauri-v*'
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
@@ -69,6 +73,9 @@ jobs:
           if [ "$EVENT" = "push" ]; then
             version="${REF_NAME#tauri-v}"
             publish=true
+          elif [ "$EVENT" = "pull_request" ]; then
+            version=6.0.0-beta.0
+            publish=false
           else
             version="$INPUT_VERSION"
             publish="$INPUT_PUBLISH"
