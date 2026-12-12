@@ -1,9 +1,12 @@
-import { ArrowLeft, ArrowUp, Copy, File, Folder, FolderOpen, Globe, Loader2, Share2, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowUp, Copy, File, Folder, FolderOpen, Globe, Loader2, Share2, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { backend, type ContentType, type LoaderId, type ServerInfo } from '@/backend'
 import { ImagePick } from '@/components/shared/create-instance-dialog'
+import { useInstanceActions } from '@/components/shared/instance-actions'
+import { useMemoryField } from '@/components/shared/memory-field'
+import { PresetPicker } from '@/components/shared/preset-picker'
 import { Card, EmptyState } from '@/components/shared/page'
 import { PlayButton } from '@/components/shared/play-button'
 import { ServerArt, ServerIcon } from '@/components/shared/server-art'
@@ -12,13 +15,13 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
-import { cn, formatDate } from '@/lib/utils'
+import { lastPlayedLabel, playTimeLabel } from '@/lib/play-time'
+import { cn, formatDate, formatSize } from '@/lib/utils'
 import { isBusy, useLauncher } from '@/store/launcher'
 import { ContentTable, kinds, Logs, Screenshots } from './profile'
 
@@ -28,13 +31,8 @@ const loaders: { id: LoaderId; label: string }[] = [
   { id: 'vanilla', label: 'Vanilla' },
   { id: 'fabric', label: 'Fabric' },
   { id: 'forge', label: 'Forge' },
+  { id: 'neoforge', label: 'NeoForge' },
 ]
-
-function formatSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
 
 function Worlds({ id }: { id: string }) {
   const { data, loading, reload } = useAsync(() => backend().worlds(id), [id])
@@ -188,11 +186,8 @@ function Share({ server }: { server: ServerInfo }) {
 
 function General({ server, onChanged }: { server: ServerInfo; onChanged: () => void }) {
   const [name, setName] = useState(server.name)
-  const navigate = useNavigate()
-  const confirm = useLauncher((s) => s.confirm)
   const showError = useLauncher((s) => s.showError)
-  const selectServer = useLauncher((s) => s.selectServer)
-  const refreshServers = useLauncher((s) => s.refreshServers)
+  const actions = useInstanceActions()
   const locked = useLauncher((s) => isBusy(s.launch.state))
   const valid = name.trim().length >= 1 && name.trim().length <= 40
 
@@ -219,34 +214,6 @@ function General({ server, onChanged }: { server: ServerInfo; onChanged: () => v
     await backend().clearInstanceIcon(server.id)
     onChanged()
   }
-  const duplicate = async () => {
-    try {
-      const id = await backend().duplicateInstance(server.id)
-      refreshServers()
-      selectServer(id)
-      toast.success(t('Modpack duplicado'))
-    } catch (err) {
-      showError(err)
-    }
-  }
-  const remove = async () => {
-    const ok = await confirm({
-      title: t('Excluir o modpack {name}?', { name: server.name }),
-      body: t('A pasta do modpack (mundos, mods, capturas e configs) vai para a lixeira do sistema.'),
-      confirm: t('Excluir'),
-      tone: 'danger',
-    })
-    if (!ok) return
-    try {
-      await backend().removeInstance(server.id)
-      refreshServers()
-      navigate('/')
-      toast(t('{name} excluído', { name: server.name }))
-    } catch (err) {
-      showError(err)
-    }
-  }
-
   return (
     <Card className="flex flex-col gap-4 p-4">
       <h3 className="text-sm font-semibold">{t('Geral')}</h3>
@@ -264,10 +231,15 @@ function General({ server, onChanged }: { server: ServerInfo; onChanged: () => v
         </div>
       </div>
       <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-        <Button variant="secondary" onClick={duplicate} disabled={locked}>
+        <Tooltip content={t('Confere e baixa de novo os arquivos do Minecraft, do loader e das bibliotecas. Mundos, mods e configs não mudam.')}>
+          <Button variant="secondary" onClick={() => void actions.repair(server.id)} disabled={locked}>
+            <Wrench /> {t('Reparar')}
+          </Button>
+        </Tooltip>
+        <Button variant="secondary" onClick={() => void actions.duplicate(server.id)} disabled={locked}>
           <Copy /> {t('Duplicar')}
         </Button>
-        <Button variant="destructive" onClick={remove} disabled={locked}>
+        <Button variant="destructive" onClick={() => void actions.remove(server.id, server.name)} disabled={locked}>
           <Trash2 /> {t('Excluir')}
         </Button>
       </div>
@@ -349,20 +321,18 @@ function JavaMemory({ server, onChanged }: { server: ServerInfo; onChanged: () =
   const s = backend().instanceSettings(server.id)
   const g = backend().gameSettings()
   const showError = useLauncher((st) => st.showError)
-  const [customRam, setCustomRam] = useState(s.ramMb != null)
-  const [ramGb, setRamGb] = useState((s.ramMb ?? g.maxRamGB * 1024) / 1024)
+  const memory = useMemoryField(s.ramMb)
   const [jvm, setJvm] = useState(s.jvmArgs)
   const [java, setJava] = useState(s.javaPath ?? '')
   const [customWindow, setCustomWindow] = useState(s.width != null)
   const [width, setWidth] = useState(String(s.width ?? g.width))
   const [height, setHeight] = useState(String(s.height ?? g.height))
   const [fullscreen, setFullscreen] = useState(s.fullscreen)
-  const maxGb = Math.max(1, Math.floor(g.systemRamGB))
 
   const save = async () => {
     try {
       await backend().updateInstance(server.id, {
-        ramMb: customRam ? Math.round(ramGb * 1024) : null,
+        ramMb: memory.ramMb,
         jvmArgs: jvm,
         javaPath: java.trim() || null,
         width: customWindow ? Number(width) || null : null,
@@ -382,16 +352,21 @@ function JavaMemory({ server, onChanged }: { server: ServerInfo; onChanged: () =
         <h3 className="text-sm font-semibold">{t('Java e memória')}</h3>
         <p className="text-xs text-muted-foreground">{t('No seu modpack tudo é livre. O launcher baixa sozinho o Java certo para a versão do Minecraft.')}</p>
       </div>
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox checked={customRam} onCheckedChange={(v) => setCustomRam(v === true)} />
-        {t('Memória própria (senão usa a das configurações do jogo)')}
-      </label>
-      {customRam && (
-        <div className="flex items-center gap-3">
-          <Slider aria-label={t('Memória')} min={1} max={maxGb} step={0.5} value={[ramGb]} onValueChange={(v) => setRamGb(v[0])} />
-          <span className="w-16 shrink-0 text-right font-mono text-sm">{ramGb.toString().replace('.', ',')} GB</span>
-        </div>
-      )}
+      <PresetPicker
+        value={s.preset ?? 'custom'}
+        suggested={g.suggestedPreset}
+        systemGb={g.systemRamGB}
+        onPick={async (id) => {
+          try {
+            await backend().updateInstance(server.id, { preset: id })
+            onChanged()
+            toast.success(t('Predefinição aplicada'))
+          } catch (err) {
+            showError(err)
+          }
+        }}
+      />
+      {memory.field}
       <label className="flex flex-col gap-1.5 text-sm">
         {t('Argumentos da JVM')}
         <Input value={jvm} onChange={(e) => setJvm(e.target.value)} placeholder="-XX:+UseG1GC" className="font-mono" />
@@ -462,6 +437,9 @@ export function InstancePage({ server }: { server: ServerInfo }) {
               <Badge>Minecraft {server.mcVersion}</Badge>
               {s.loaderVersion && <Badge tone="primary">{server.loader} {s.loaderVersion}</Badge>}
             </div>
+            <p className="font-mono text-2xs text-muted-2">
+              {[playTimeLabel(s.playTimeMs), lastPlayedLabel(s.lastPlayed, new Date())].filter(Boolean).join(' · ')}
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Tooltip content={t('Abrir pasta do modpack')} side="top">

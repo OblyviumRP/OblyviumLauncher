@@ -1,0 +1,10 @@
+{
+ "instancia": { "mcVersion": "1.7.10", "loader": "forge", "loaderVersion": null, "ramMb": 2048, "jvmArgs": "", "width": 854, "height": 480, "fullscreen": false },
+ "conta": { "type": "offline", "displayName": "Pirata", "username": "Pirata", "uuid": "00000000-0000-0000-0000-000000000001", "accessToken": "anything_here" },
+ "launcherVersion": "6.0.0",
+ "clientToken": "cliente-4",
+ "indice": { "virtual": true, "objects": {
+  "sounds/random/click.ogg": { "hash": "ee00000000000000000000000000000000000005", "size": 7 },
+  "lang/pt_BR.lang": { "hash": "ff00000000000000000000000000000000000006", "size": 8 }
+ } }
+}

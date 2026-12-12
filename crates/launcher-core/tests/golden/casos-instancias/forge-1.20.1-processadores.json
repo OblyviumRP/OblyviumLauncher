@@ -1,0 +1,9 @@
+{
+ "instancia": { "mcVersion": "1.20.1", "loader": "forge", "loaderVersion": "47.4.29", "ramMb": 4096, "jvmArgs": "-Dfml.ignorePatchDiscrepancies=true", "width": 1920, "height": 1080, "fullscreen": false },
+ "conta": { "type": "microsoft", "displayName": "Jogador", "uuid": "0123456789abcdef0123456789abcdef", "accessToken": "TOKEN-DE-TESTE", "xuid": "2535400000000000" },
+ "launcherVersion": "6.0.0",
+ "clientToken": "cliente-3",
+ "indice": { "objects": {
+  "minecraft/sounds/b.ogg": { "hash": "dd00000000000000000000000000000000000004", "size": 6 }
+ } }
+}

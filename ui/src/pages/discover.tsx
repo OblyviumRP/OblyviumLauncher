@@ -116,7 +116,7 @@ export function DiscoverPage() {
   const [params, setParams] = useSearchParams()
   const type = ((params.get('tipo') as DiscoverType) || 'mod') as DiscoverType
   const modpacks = type === 'modpack'
-  const source: ContentSource = !modpacks && params.get('fonte') === 'curseforge' ? 'curseforge' : 'modrinth'
+  const source: ContentSource = params.get('fonte') === 'curseforge' ? 'curseforge' : 'modrinth'
   const sourceLabel = sources.find((s) => s.id === source)!.label
   const [q, setQ] = useState('')
   const [sort, setSort] = useState('relevance')
@@ -144,7 +144,7 @@ export function DiscoverPage() {
         title={t('Descobrir')}
         description={
           modpacks ? (
-            <span>{t('Modpacks do Modrinth. Instalar cria um modpack seu, que entra em qualquer servidor, menos no Oblyvium.')}</span>
+            <span>{t('Modpacks do {source}. Instalar cria um modpack seu, que entra em qualquer servidor, menos no Oblyvium.', { source: sourceLabel })}</span>
           ) : server && profile ? (
             <span className="flex flex-wrap items-center gap-2">
               {t('Do {source}, só o que é compatível com o modpack escolhido. Instalar em', { source: sourceLabel })}
@@ -170,7 +170,7 @@ export function DiscoverPage() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-          {!modpacks && (
+          {(
           <Tabs
             value={source}
             onValueChange={(v) => {
@@ -216,11 +216,9 @@ export function DiscoverPage() {
         <Select aria-label={t('Ordenar')} value={sort} onValueChange={setSort} className="h-10" options={sorts.map((o) => ({ value: o.value, label: t(o.label) }))} />
       </div>
 
-      <div className="flex flex-wrap items-start gap-5">
-        <aside aria-label={t('Filtros')} className="flex w-52 shrink-0 flex-col gap-5">
-          <fieldset>
-            <legend className="mb-2 font-mono text-2xs uppercase tracking-wider text-muted-2">{t('Categorias')}</legend>
-            <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-col gap-4">
+        <fieldset aria-label={t('Categorias')}>
+            <div className="flex flex-wrap gap-2">
               {(categories.data ?? []).map((c) => {
                 const on = cats.includes(c)
                 return (
@@ -230,8 +228,8 @@ export function DiscoverPage() {
                     aria-pressed={on}
                     onClick={() => setCats((s) => (on ? s.filter((x) => x !== c) : [...s, c]))}
                     className={cn(
-                      'h-7 cursor-pointer rounded-sm border px-2 text-xs transition-colors',
-                      on ? 'border-primary bg-primary-soft text-foreground' : 'border-border-2 bg-card text-muted-foreground hover:text-foreground',
+                      'h-9 cursor-pointer rounded-full border px-3.5 text-sm transition-colors',
+                      on ? 'border-primary-line bg-primary-soft text-foreground' : 'border-border-2 text-muted-foreground hover:text-foreground',
                     )}
                   >
                     {categoryLabel(c)}
@@ -240,10 +238,9 @@ export function DiscoverPage() {
               })}
               {categories.loading && <span className="text-xs text-muted-2">{t('Carregando…')}</span>}
             </div>
-          </fieldset>
-        </aside>
+        </fieldset>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex min-w-0 flex-col gap-3">
           <span className="text-xs text-muted-foreground" aria-live="polite">
             {results.loading ? t('Buscando…') : data ? tn(data.total, '{n} resultado', '{n} resultados') : ''}
           </span>
@@ -274,6 +271,7 @@ export function DiscoverPage() {
               {t('Tente outra busca ou menos filtros.')}
             </EmptyState>
           ) : (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
             <AnimatePresence mode="popLayout" initial={false}>
               {(data?.hits ?? []).map((r, i) => (
                 <motion.article
@@ -282,18 +280,20 @@ export function DiscoverPage() {
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: results.loading ? 0.5 : 1, y: 0, transition: { delay: i * 0.02 } }}
                   exit={{ opacity: 0, scale: 0.98 }}
-                  className="flex items-center gap-4 rounded-lg border border-border bg-card p-3 transition-colors hover:border-border-2"
+                  className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-border-2"
                 >
-                  <Link to={`/descobrir/${r.id}`} aria-label={t('Ver {name}', { name: r.title })} className="shrink-0">
-                    <ProjectIcon url={r.iconUrl} className="size-16" />
-                  </Link>
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <div className="flex flex-wrap items-baseline gap-2">
-                      <Link to={`/descobrir/${r.id}`} className="text-base font-semibold hover:underline">
+                  <div className="flex items-center gap-3">
+                    <Link to={`/descobrir/${r.id}`} aria-label={t('Ver {name}', { name: r.title })} className="shrink-0">
+                      <ProjectIcon url={r.iconUrl} className="size-12" />
+                    </Link>
+                    <div className="flex min-w-0 flex-col">
+                      <Link to={`/descobrir/${r.id}`} className="truncate text-base font-semibold hover:underline">
                         {r.title}
                       </Link>
-                      <span className="text-xs text-muted-foreground">{t('por {author}', { author: r.author })}</span>
+                      <span className="truncate text-xs text-muted-foreground">{t('por {author}', { author: r.author })}</span>
                     </div>
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col gap-2">
                     <p className="line-clamp-2 text-sm text-muted-foreground">{r.description}</p>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {r.categories.slice(0, 4).map((c) => (
@@ -307,14 +307,19 @@ export function DiscoverPage() {
                       </span>
                     </div>
                   </div>
-                  <div className="shrink-0">
+                  <div className="self-start">
                     {modpacks ? <ModpackInstallButton id={r.id} title={r.title} installed={r.installed} /> : <InstallButton id={r.id} title={r.title} installed={r.installed} />}
                   </div>
                 </motion.article>
               ))}
             </AnimatePresence>
+            </div>
           )}
-          {results.loading && !data && [0, 1, 2, 3].map((i) => <div key={i} className="h-24 animate-pulse rounded-lg bg-card" />)}
+          {results.loading && !data && (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+              {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-48 animate-pulse rounded-xl bg-card" />)}
+            </div>
+          )}
           {pages > 1 && (
             <nav aria-label={t('Páginas')} className="flex items-center justify-center gap-2 pt-2">
               <Button variant="secondary" size="icon" aria-label={t('Página anterior')} disabled={offset === 0 || results.loading} onClick={() => setOffset((o) => Math.max(0, o - data!.pageSize))}>

@@ -6,6 +6,7 @@ import { backend, type LogLine } from '@/backend'
 import { EmptyState, Page } from '@/components/shared/page'
 import { ProfileIcon, profileLabel } from '@/components/shared/profile-icon'
 import { ServerIcon } from '@/components/shared/server-art'
+import { ShareLogButton } from '@/components/shared/share-log-button'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -165,6 +166,7 @@ export function ConsolePage() {
         >
           <Copy /> {t('Copiar')}
         </Button>
+        {logs.length > 0 && <ShareLogButton text={() => logs.map((l) => l.msg).join('\n')} />}
       </div>
 
       <div ref={box} role="log" aria-label={t('Saída do jogo')} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto

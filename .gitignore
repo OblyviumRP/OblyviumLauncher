@@ -10,3 +10,9 @@
 /app/.forja-qa.html
 /.release-key.json
 /app/assets/native/
+
+# Rust (Tauri)
+/target/
+/src-tauri/gen/
+# fontes e chave do VAC geradas pelo build-c.cjs do VacOblyvium
+/crates/launcher-core/vac-native/

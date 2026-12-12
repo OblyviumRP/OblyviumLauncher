@@ -1,0 +1,221 @@
+{
+ "descricao": "Forge 1.7.10 antigo (version.json dentro do jar), LiteLoader com LiteMods, mods com submódulos, opcionais ligados e desligados, conta Microsoft, conectar ao entrar, Java 8.",
+ "servidor": {
+  "id": "antigo-1.7.10",
+  "name": "Antigo",
+  "description": "teste",
+  "icon": "",
+  "version": "1.0.0",
+  "address": "antigo.exemplo.invalid:25570",
+  "minecraftVersion": "1.7.10",
+  "mainServer": false,
+  "autoconnect": true,
+  "modules": [
+   {
+    "id": "net.minecraftforge:forge:1.7.10-10.13.4.1614-1.7.10:universal",
+    "name": "forge",
+    "type": "ForgeHosted",
+    "artifact": {
+     "url": "https://exemplo.invalid/x",
+     "size": 1,
+     "MD5": ""
+    },
+    "subModules": [
+     {
+      "id": "net.minecraft:launchwrapper:1.12",
+      "name": "launchwrapper",
+      "type": "Library",
+      "artifact": {
+       "url": "https://exemplo.invalid/x",
+       "size": 1,
+       "MD5": ""
+      }
+     },
+     {
+      "id": "org.ow2.asm:asm-all:5.0.3",
+      "name": "asm-all",
+      "type": "Library",
+      "artifact": {
+       "url": "https://exemplo.invalid/x",
+       "size": 1,
+       "MD5": ""
+      },
+      "classpath": false
+     },
+     {
+      "id": "com.google.guava:guava:17.0",
+      "name": "guava",
+      "type": "Library",
+      "artifact": {
+       "url": "https://exemplo.invalid/x",
+       "size": 1,
+       "MD5": ""
+      }
+     }
+    ]
+   },
+   {
+    "id": "com.mumfrey:liteloader:1.7.10",
+    "name": "liteloader",
+    "type": "LiteLoader",
+    "artifact": {
+     "url": "https://exemplo.invalid/x",
+     "size": 1,
+     "MD5": ""
+    },
+    "subModules": [
+     {
+      "id": "com.exemplo:minimapa:1.0@litemod",
+      "name": "minimapa",
+      "type": "LiteMod",
+      "artifact": {
+       "url": "https://exemplo.invalid/x",
+       "size": 1,
+       "MD5": ""
+      },
+      "required": {
+       "value": false
+      }
+     },
+     {
+      "id": "com.exemplo:desligado:1.0@litemod",
+      "name": "desligado",
+      "type": "LiteMod",
+      "artifact": {
+       "url": "https://exemplo.invalid/x",
+       "size": 1,
+       "MD5": ""
+      },
+      "required": {
+       "value": false,
+       "def": false
+      }
+     }
+    ]
+   },
+   {
+    "id": "com.exemplo:obrigatorio:1.0",
+    "name": "obrigatorio",
+    "type": "ForgeMod",
+    "artifact": {
+     "url": "https://exemplo.invalid/x",
+     "size": 1,
+     "MD5": ""
+    },
+    "subModules": [
+     {
+      "id": "com.exemplo:sub:2.0:client",
+      "name": "sub",
+      "type": "ForgeMod",
+      "artifact": {
+       "url": "https://exemplo.invalid/x",
+       "size": 1,
+       "MD5": ""
+      }
+     },
+     {
+      "id": "com.exemplo:lib-do-mod:3.0",
+      "name": "lib-do-mod",
+      "type": "Library",
+      "artifact": {
+       "url": "https://exemplo.invalid/x",
+       "size": 1,
+       "MD5": ""
+      }
+     }
+    ]
+   },
+   {
+    "id": "com.exemplo:opcional:1.0",
+    "name": "opcional",
+    "type": "ForgeMod",
+    "artifact": {
+     "url": "https://exemplo.invalid/x",
+     "size": 1,
+     "MD5": ""
+    },
+    "required": {
+     "value": false,
+     "def": false
+    }
+   },
+   {
+    "id": "com.exemplo:ligado:1.0",
+    "name": "ligado",
+    "type": "ForgeMod",
+    "artifact": {
+     "url": "https://exemplo.invalid/x",
+     "size": 1,
+     "MD5": ""
+    },
+    "required": {
+     "value": false,
+     "def": false
+    }
+   },
+   {
+    "id": "config-exemplo",
+    "name": "config",
+    "type": "File",
+    "artifact": {
+     "url": "https://exemplo.invalid/c",
+     "size": 1,
+     "MD5": "",
+     "path": "config/exemplo.cfg"
+    }
+   }
+  ]
+ },
+ "manifestos": {
+  "common/versions/1.7.10/1.7.10.json": "1.7.10.json"
+ },
+ "modelos": {
+  "nativos": {
+   "META-INF/MANIFEST.MF": "m",
+   "{jar}.dll": "d {jar}",
+   "sub/{jar}.dll": "s",
+   "{jar}.txt": "t"
+  },
+  "forge": {
+   "version.json": "{\n  \"id\": \"1.7.10-Forge10.13.4.1614-1.7.10\",\n  \"time\": \"2015-06-27T23:43:10+0000\",\n  \"releaseTime\": \"1960-01-01T00:00:00-0700\",\n  \"type\": \"release\",\n  \"minecraftArguments\": \"--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir ${assets_root} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userProperties ${user_properties} --userType ${user_type} --tweakClass cpw.mods.fml.common.launcher.FMLTweaker\",\n  \"mainClass\": \"net.minecraft.launchwrapper.Launch\",\n  \"inheritsFrom\": \"1.7.10\",\n  \"jar\": \"1.7.10\",\n  \"minimumLauncherVersion\": 13,\n  \"libraries\": [\n    {\n      \"name\": \"net.minecraftforge:forge:1.7.10-10.13.4.1614-1.7.10\",\n      \"url\": \"http://files.minecraftforge.net/maven/\"\n    },\n    {\n      \"name\": \"net.minecraft:launchwrapper:1.12\",\n      \"serverreq\": true\n    }\n  ]\n}",
+   "cpw/mods/fml/Loader.class": "c"
+  }
+ },
+ "zips": {
+  "common/libraries/org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-natives-windows.jar": "nativos",
+  "common/libraries/tv/twitch/twitch-platform/5.16/twitch-platform-5.16-natives-windows-64.jar": "nativos",
+  "common/libraries/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-universal.jar": "forge"
+ },
+ "arquivos": {
+  "common/libraries/com/mumfrey/liteloader/1.7.10/liteloader-1.7.10.jar": "ll"
+ },
+ "conta": {
+  "type": "microsoft",
+  "displayName": "Antigo",
+  "uuid": "fedcba9876543210fedcba9876543210",
+  "accessToken": "TOKEN-ANTIGO"
+ },
+ "perfil": null,
+ "config": {
+  "maxRAM": "3G",
+  "autoConnect": true,
+  "game": {
+   "resWidth": 854,
+   "resHeight": 480,
+   "fullscreen": false
+  },
+  "mods": {
+   "com.mumfrey:liteloader": {
+    "value": true,
+    "mods": {}
+   },
+   "com.exemplo:obrigatorio": {
+    "value": true,
+    "mods": {}
+   },
+   "com.exemplo:ligado": true
+  }
+ },
+ "vac": true,
+ "launcherVersion": "6.0.0"
+}

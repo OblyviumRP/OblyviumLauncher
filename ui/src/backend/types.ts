@@ -23,7 +23,7 @@ export type ServerInfo = {
   kind: 'official' | 'instance'
 }
 
-export type LoaderId = 'vanilla' | 'fabric' | 'forge'
+export type LoaderId = 'vanilla' | 'fabric' | 'forge' | 'neoforge'
 
 export type InstanceSettings = {
   mcVersion: string
@@ -39,9 +39,11 @@ export type InstanceSettings = {
   lastPlayed: string | null
   created: string
   source: { name: string | null; version: string | null; projectId: string | null } | null
+  /** Predefinição de desempenho; sem ela (ou `null`), Personalizado. */
+  preset?: PerformancePreset | null
 }
 
-export type InstancePatch = Partial<Pick<InstanceSettings, 'mcVersion' | 'loader' | 'loaderVersion' | 'ramMb' | 'jvmArgs' | 'javaPath' | 'width' | 'height' | 'fullscreen'>> & { name?: string }
+export type InstancePatch = Partial<Pick<InstanceSettings, 'mcVersion' | 'loader' | 'loaderVersion' | 'ramMb' | 'jvmArgs' | 'javaPath' | 'width' | 'height' | 'fullscreen' | 'preset'>> & { name?: string }
 
 export type WorldInfo = { folder: string; lastPlayed: number; iconUrl: string | null }
 
@@ -60,6 +62,8 @@ export type ProfileInfo = { id: string; name: string; icon: string; created: str
 export type AccountInfo = { id: string; name: string; kind: 'microsoft' | 'offline' | 'mojang' }
 
 export type ContentType = 'mod' | 'resourcepack' | 'shader'
+
+export type MissingFile = { project: string; fileName: string; pageUrl: string; folder: string; fingerprint: number; hash: string }
 
 export type DiscoverType = ContentType | 'modpack'
 
@@ -101,7 +105,11 @@ export type GameSettings = {
   width: number
   height: number
   fullscreen: boolean
+  performancePreset: PerformancePreset
+  suggestedPreset: PerformancePreset
 }
+
+export type PerformancePreset = 'light' | 'balanced' | 'high' | 'custom'
 
 export type LauncherSettings = {
   discordPresence: boolean
@@ -110,6 +118,10 @@ export type LauncherSettings = {
   /** O que o launcher faz quando o jogo abre. */
   launcherOnPlay: 'tray' | 'minimize' | 'keep'
   dataDirectory: string
+  /** Baixa a atualização dos servidores oficiais com o launcher parado. */
+  backgroundUpdates: boolean
+  /** "Não perguntar de novo" no aviso antes de mandar o log ao mclo.gs. */
+  shareLogWarned: boolean
 }
 
 export type Article = { title: string; link: string | null; date: string | null; author: string; summary: string }
@@ -166,7 +178,8 @@ export type CrashDraft = {
   failure?: { title: string; message: string }
 }
 
-export type LaunchProgress = { phase: 'verify' | 'download' | 'java'; percent: number }
+/** `files`: arquivos baixados numa leva, só no aviso final dela (o Reparar soma). */
+export type LaunchProgress = { phase: 'verify' | 'download' | 'java'; percent: number; files?: number }
 
 export type LaunchHandlers = {
   onStatus: (text: string) => void
@@ -222,7 +235,7 @@ export type BootResult =
   | { ok: false; message: string }
 
 export interface Backend {
-  kind: 'electron' | 'mock'
+  kind: 'electron' | 'mock' | 'tauri'
   appVersion: string
   isDev: boolean
 
@@ -232,7 +245,8 @@ export interface Backend {
   // Servidores e perfis
   servers(): ServerInfo[]
   selectedServerId(): string | null
-  selectServer(id: string): void
+  /** A promessa termina quando a troca chegou ao Rust (o Jogar e o Verificar esperam por ela). */
+  selectServer(id: string): void | Promise<void>
   profiles(serverId: string): ProfileInfo[]
   selectedProfileId(serverId: string): string
   selectProfile(serverId: string, profileId: string): void
@@ -262,6 +276,8 @@ export interface Backend {
   sendCrashReport(draft: CrashDraft, description: string): Promise<void>
   prepareLogReport(serverId: string, profileId: string): Promise<CrashDraft>
   pathForFile(file: File): string
+  /** Só no Tauri: o drop do HTML não traz o caminho, então a janela avisa. Devolve como parar de ouvir. */
+  watchFileDrops?(h: { over: (on: boolean) => void; drop: (paths: string[]) => void }): () => void
   verifyFiles(h: Pick<LaunchHandlers, 'onStatus' | 'onProgress' | 'onModsDisabled'>): Promise<boolean>
 
   // Conteúdo do perfil
@@ -284,7 +300,7 @@ export interface Backend {
 
   exportAdditions(serverId: string, profileId: string, include: AdditionsInclude): Promise<{ file: string; counts: AdditionCounts } | null>
   pickAdditions(): Promise<string | null>
-  describeAdditions(file: string): AdditionsInfo
+  describeAdditions(file: string): Promise<AdditionsInfo>
   importAdditions(file: string, h: TaskHandlers): Promise<string>
 
   // Modpacks dos jogadores (não entram no Oblyvium)
@@ -296,8 +312,18 @@ export interface Backend {
   pickImage(): Promise<{ path: string; url: string } | null>
   importMrpack(h: TaskHandlers, file?: string): Promise<string | null>
   installModpack(projectId: string, h: TaskHandlers): Promise<string>
+  /** Arquivos do CurseForge bloqueados para launchers, que o jogador baixa no navegador (vazio: nada pendente). */
+  modpackMissing(id: string): Promise<MissingFile[]>
+  /** Procura os que faltam na pasta Downloads e devolve o que ainda falta; vazio = modpack pronto. */
+  takeDownloads(id: string): Promise<MissingFile[]>
+  /** Desiste do modpack que esperava downloads. */
+  cancelModpack(id: string): Promise<void>
+  /** Modpacks do CurseForge que ficaram esperando downloads quando o launcher fechou. */
+  pendingModpacks(): Promise<{ id: string; title: string }[]>
   exportMrpack(id: string, versionId: string): Promise<string | null>
   instanceSettings(id: string): InstanceSettings
+  /** Tempo jogado em ms de um servidor oficial ou modpack (0 se nunca jogou). */
+  playTimeMs(id: string): number
   updateInstance(id: string, patch: InstancePatch): Promise<void>
   setInstanceIcon(id: string, file: string): Promise<void>
   clearInstanceIcon(id: string): Promise<void>
@@ -315,6 +341,8 @@ export interface Backend {
   profileSettings(serverId: string, profileId: string): ProfileSettings
   gameSettings(): GameSettings
   setGameSetting(key: 'maxRamGB' | 'width' | 'height' | 'fullscreen', value: number | boolean): void
+  /** Grava a memória do preset em todos os servidores oficiais; devolve as configurações já com ela. */
+  setPerformancePreset(id: PerformancePreset): Promise<GameSettings>
   language(): string | null
   setLanguage(lang: string): void
   openDataFolder(): void
@@ -343,9 +371,11 @@ export interface Backend {
   checkForUpdate(): void
   checkForUpdateNow(): Promise<'none' | 'update' | 'error'>
   downloadUpdate(): void
-  installUpdate(): void
+  installUpdate(): void | Promise<void>
   changelog(): Promise<ChangelogRelease | null>
   openExternal(url: string): void
+  /** Manda o log (já sem tokens e sem a pasta do usuário) ao mclo.gs e devolve o link. */
+  shareLog(text: string): Promise<string>
   showFile(path: string): void
   /** Maximiza ou restaura a janela, como o botão do Windows. */
   toggleMaximize(): void

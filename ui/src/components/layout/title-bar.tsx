@@ -40,7 +40,7 @@ export function TitleBar() {
   }
 
   return (
-    <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-sidebar pl-3 [-webkit-app-region:drag]">
+    <header data-tauri-drag-region className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-sidebar pl-3 [-webkit-app-region:drag]">
       <div className="flex-1" />
       <div className="flex items-center gap-1 [-webkit-app-region:no-drag]">
         {launch.state !== 'idle' && server && (

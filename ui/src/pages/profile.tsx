@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { backend, type AdditionsInclude, type ContentFile, type ContentType, type PackMod, type ProfileInfo } from '@/backend'
+import { ShareLogButton } from '@/components/shared/share-log-button'
 import { Card, EmptyState } from '@/components/shared/page'
 import { PlayButton } from '@/components/shared/play-button'
 import { ProfileIcon, profileIcons, profileLabel } from '@/components/shared/profile-icon'
@@ -17,6 +18,7 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
 import { t, tn } from '@/i18n'
+import { forgetInstalls } from '@/lib/install'
 import { useAsync } from '@/lib/use-async'
 import { cn } from '@/lib/utils'
 import { countsText, isBusy, useLauncher, useProfile, useServer } from '@/store/launcher'
@@ -75,7 +77,7 @@ export function ContentTable({ serverId, profileId, type, loaderless, instance =
 
   const remove = async (f: ContentFile) => {
     const ok = await confirm({ title: t('Remover {name}?', { name: f.title }), body: t('O arquivo vai para a lixeira do sistema.'), confirm: t('Remover'), tone: 'danger' })
-    if (ok) run(f.fileName, () => backend().removeContent(serverId, profileId, type, f.fileName), t('{name} removido', { name: f.title }))
+    if (ok) run(f.fileName, () => backend().removeContent(serverId, profileId, type, f.fileName).then(forgetInstalls), t('{name} removido', { name: f.title }))
   }
 
   const upload = () =>
@@ -344,6 +346,7 @@ export function Logs({ serverId, profileId, report = false }: { serverId: string
         >
           <Copy /> {t('Copiar')}
         </Button>
+        {data && <ShareLogButton text={() => data} />}
         <Button variant="secondary" onClick={() => backend().openGameFolder(serverId, profileId, 'logs')}>
           <FolderOpen /> {t('Abrir pasta')}
         </Button>

@@ -1,0 +1,141 @@
+{
+ "descricao": "Forge 1.20.1 (manifesto de versão na distribuição), conta offline, perfil, tela cheia, conectar ao entrar (quickPlay), regra de versão do Windows, VAC sem as flags do Java 25.",
+ "servidor": {
+  "id": "moderno-1.20.1",
+  "name": "Moderno",
+  "description": "teste",
+  "icon": "",
+  "version": "1.0.0",
+  "address": "moderno.exemplo.invalid",
+  "minecraftVersion": "1.20.1",
+  "mainServer": false,
+  "autoconnect": true,
+  "javaOptions": {
+   "suggestedMajor": 17,
+   "supported": ">=17.x"
+  },
+  "modules": [
+   {
+    "id": "net.minecraftforge:forge:1.20.1-47.2.0:universal",
+    "name": "forge",
+    "type": "ForgeHosted",
+    "artifact": {
+     "url": "https://exemplo.invalid/x",
+     "size": 1,
+     "MD5": ""
+    },
+    "subModules": [
+     {
+      "id": "1.20.1-forge-47.2.0",
+      "name": "Manifesto",
+      "type": "VersionManifest",
+      "artifact": {
+       "url": "https://exemplo.invalid/x",
+       "size": 1,
+       "MD5": ""
+      }
+     },
+     {
+      "id": "cpw.mods:securejarhandler:2.1.10",
+      "name": "securejarhandler",
+      "type": "Library",
+      "artifact": {
+       "url": "https://exemplo.invalid/x",
+       "size": 1,
+       "MD5": ""
+      }
+     }
+    ]
+   },
+   {
+    "id": "com.exemplo:moderno:1.0",
+    "name": "moderno",
+    "type": "ForgeMod",
+    "artifact": {
+     "url": "https://exemplo.invalid/x",
+     "size": 1,
+     "MD5": ""
+    }
+   },
+   {
+    "id": "com.exemplo:padrao-ligado:1.0",
+    "name": "padrao-ligado",
+    "type": "ForgeMod",
+    "artifact": {
+     "url": "https://exemplo.invalid/x",
+     "size": 1,
+     "MD5": ""
+    },
+    "required": {
+     "value": false
+    }
+   },
+   {
+    "id": "com.exemplo:desligado-na-config:1.0",
+    "name": "desligado-na-config",
+    "type": "ForgeMod",
+    "artifact": {
+     "url": "https://exemplo.invalid/x",
+     "size": 1,
+     "MD5": ""
+    },
+    "required": {
+     "value": false
+    }
+   },
+   {
+    "id": "com.exemplo:com-classificador:1.0:client@zip",
+    "name": "com-classificador",
+    "type": "ForgeMod",
+    "artifact": {
+     "url": "https://exemplo.invalid/x",
+     "size": 1,
+     "MD5": ""
+    }
+   }
+  ]
+ },
+ "manifestos": {
+  "common/versions/1.20.1/1.20.1.json": "1.20.1.json",
+  "common/versions/1.20.1-forge-47.2.0/1.20.1-forge-47.2.0.json": "1.20.1-forge-47.2.0.json"
+ },
+ "modelos": {
+  "nativos": {
+   "META-INF/MANIFEST.MF": "m",
+   "{jar}.dll": "d {jar}",
+   "windows/x64/{jar}-sub.dll": "s",
+   "{jar}.dll.sha1": "h",
+   "pasta/": ""
+  }
+ },
+ "zips": {
+  "common/libraries/org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows.jar": "nativos"
+ },
+ "arquivos": {
+  "instances/.perfis/a1b2c3d4/moderno-1.20.1/sentinel": "x"
+ },
+ "conta": {
+  "type": "offline",
+  "displayName": " Offline ",
+  "username": "Offline",
+  "uuid": " 00000000-0000-0000-0000-000000000002 ",
+  "accessToken": "anything_here"
+ },
+ "perfil": "a1b2c3d4",
+ "config": {
+  "maxRAM": "8G",
+  "autoConnect": true,
+  "game": {
+   "resWidth": 1280,
+   "resHeight": 720,
+   "fullscreen": true
+  },
+  "mods": {
+   "com.exemplo:desligado-na-config": {
+    "value": false
+   }
+  }
+ },
+ "vac": true,
+ "launcherVersion": "6.0.0"
+}

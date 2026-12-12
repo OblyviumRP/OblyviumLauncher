@@ -2,7 +2,7 @@ import { toast } from 'sonner'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { t, tn } from '@/i18n'
-import { backend, UserError, type AdditionCounts, type AccountInfo, type CrashDraft, type FeedItem, type LogLine, type ProfileInfo, type ServerInfo } from '@/backend'
+import { backend, UserError, type AdditionCounts, type AccountInfo, type CrashDraft, type FeedItem, type LogLine, type MissingFile, type ProfileInfo, type ServerInfo } from '@/backend'
 
 // Estado da interface. Tudo que é do launcher (servidores, perfis, contas, config)
 // mora no backend; aqui fica o espelho para a tela e o que só a UI precisa.
@@ -75,7 +75,12 @@ type State = {
   refreshAccounts: () => void
   refreshInstances: () => Promise<void>
   installModpack: (projectId: string, title: string) => Promise<string | null>
-  importMrpack: (file?: string) => Promise<string | null>
+  /** Modpack do CurseForge esperando os arquivos que o jogador baixa no navegador. */
+  missing: { id: string; title: string; files: MissingFile[] } | null
+  closeMissing: () => void
+  openMissing: (m: { id: string; title: string; files: MissingFile[] }) => void
+  /** `onTask` recebe o id da tarefa quando ela aparece, para quem quer mostrar o andamento. */
+  importMrpack: (file?: string, onTask?: (taskId: string) => void) => Promise<string | null>
   reportLog: (serverId: string, profileId: string) => Promise<void>
   importAdditions: (file?: string) => Promise<string | null>
   selectServer: (id: string) => void
@@ -100,6 +105,11 @@ type State = {
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10)
+/** A última troca de servidor a caminho do Rust: Jogar e Verificar logo depois de trocar esperam por ela. */
+let lastSelect: Promise<unknown> = Promise.resolve()
+let verifying = false
+/** Um Jogar por vez: os awaits antes do estado 'preparing' deixam o botão clicável. */
+let launching = false
 const MAX_LOGS = 5000
 
 function clock() {
@@ -137,6 +147,9 @@ export const useLauncher = create<State>()(
       update: { state: 'idle' },
       contentRev: 0,
       ask: null,
+      missing: null,
+      closeMissing: () => set({ missing: null }),
+      openMissing: (m) => set({ missing: m }),
       crash: null,
       windowMaximized: false,
 
@@ -182,11 +195,7 @@ export const useLauncher = create<State>()(
           } else if (e.kind === 'ready') {
             set({ update: { state: 'ready', version: e.version } })
             get().patchTask('launcher-update', { status: 'done', progress: 100, detail: t('Pronta para instalar'), finishedAt: Date.now() })
-            try {
-              b.installUpdate()
-            } catch (err) {
-              get().showError(err)
-            }
+            Promise.resolve(b.installUpdate()).catch((err) => get().showError(err))
           } else if (e.kind === 'error') {
             if (cur.state === 'downloading') get().patchTask('launcher-update', { status: 'error', detail: t('Falha no download'), finishedAt: Date.now() })
             set({ update: { state: 'error', message: e.message } })
@@ -236,6 +245,12 @@ export const useLauncher = create<State>()(
             onStatus: (text) => get().patchTask(taskId, { detail: text }),
             onProgress: (percent) => get().patchTask(taskId, { progress: percent }),
           })
+          const files = await backend().modpackMissing(id)
+          if (files.length > 0) {
+            get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Faltam {n} arquivos', { n: files.length }), finishedAt: Date.now() })
+            set({ missing: { id, title, files } })
+            return null
+          }
           get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Modpack criado'), finishedAt: Date.now() })
           get().refreshServers()
           toast.success(t('{title} instalado', { title }), { description: t('O modpack apareceu na barra lateral.') })
@@ -252,7 +267,7 @@ export const useLauncher = create<State>()(
         if (!chosen) return null
         let info
         try {
-          info = b.describeAdditions(chosen)
+          info = await b.describeAdditions(chosen)
         } catch (err) {
           get().showError(err, 'Pacote inválido')
           return null
@@ -294,12 +309,17 @@ export const useLauncher = create<State>()(
           get().showError(err, 'Relatório não enviado')
         }
       },
-      importMrpack: async (file) => {
-        let taskId: string | null = null
+      importMrpack: async (file, onTask) => {
+        // Arquivo solto na janela: a tarefa aparece na hora. Pelo seletor, só depois de escolher (cancelar não cria nada).
+        let taskId: string | null = file ? get().addTask({ title: t('Importando modpack'), detail: t('Preparando'), progress: null, kind: 'content' }) : null
+        if (taskId) onTask?.(taskId)
         try {
           const id = await backend().importMrpack({
             onStatus: (text) => {
-              if (taskId == null) taskId = get().addTask({ title: t('Importando modpack'), detail: text, progress: null, kind: 'content' })
+              if (taskId == null) {
+                taskId = get().addTask({ title: t('Importando modpack'), detail: text, progress: null, kind: 'content' })
+                onTask?.(taskId)
+              }
               else get().patchTask(taskId, { detail: text })
             },
             onProgress: (percent) => taskId && get().patchTask(taskId, { progress: percent }),
@@ -321,7 +341,7 @@ export const useLauncher = create<State>()(
           return
         }
         try {
-          backend().selectServer(id)
+          lastSelect = Promise.resolve(backend().selectServer(id)).catch(() => undefined)
           set({ serverId: id })
           get().refreshProfiles()
         } catch (err) {
@@ -353,11 +373,7 @@ export const useLauncher = create<State>()(
       updateLauncher: () => {
         const u = get().update
         if (u.state === 'ready') {
-          try {
-            backend().installUpdate()
-          } catch (err) {
-            get().showError(err)
-          }
+          Promise.resolve(backend().installUpdate()).catch((err) => get().showError(err))
           return
         }
         if (u.state !== 'available') return
@@ -367,150 +383,161 @@ export const useLauncher = create<State>()(
       },
 
       launchGame: async () => {
-        const s = get()
-        if (isBusy(s.launch.state)) return
-        const askUpdate = async () => {
-          const u = get().update
-          if (u.state !== 'available' && u.state !== 'ready') return
-          const ok = await get().confirm({
-            title: t('Atualize o launcher para jogar'),
-            body: t('A versão {v} do launcher é obrigatória para entrar no servidor. Ao atualizar, o launcher baixa a versão nova e reabre.', { v: u.version }),
-            confirm: t('Atualizar'),
-            cancel: t('Agora não'),
-          })
-          if (ok) get().updateLauncher()
-        }
-        if (s.update.state === 'downloading') {
-          toast(t('Atualizando o launcher'), { description: t('Aguarde o download terminar para jogar.') })
-          return
-        }
-        if (s.update.state === 'available' || s.update.state === 'ready') return askUpdate()
-        if (!s.accountId) {
-          toast.warning(t('Entre em uma conta'), { description: t('Adicione uma conta para jogar.') })
-          return
-        }
-        if (s.serverId && (await backend().vulkanProblem(s.serverId).catch(() => null))) {
-          const leve = s.servers.find((x) => x.group === 'OpenGL' && x.id.toLowerCase().includes('leve'))
-          const go = await get().confirm({
-            title: t('Sua placa de vídeo não roda Vulkan'),
-            body: leve ? t('O Windows não tem o Vulkan instalado para a sua placa de vídeo, então este modpack não abre. Use o {leve}, que roda em OpenGL.', { leve: leve.name }) : t('O Windows não tem o Vulkan instalado para a sua placa de vídeo, então este modpack não abre. Escolha um modpack OpenGL.'),
-            confirm: leve ? t('Trocar para o {leve}', { leve: leve.name }) : t('Entendi'),
-          })
-          if (go && leve) get().selectServer(leve.id)
-          return
-        }
-        const low = s.serverId ? await backend().memoryWarning(s.serverId, s.profileId).catch(() => null) : null
-        if (low) {
-          const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
-          const go = await get().confirm({
-            title: t('Memória do PC quase cheia'),
-            body: t('O Windows tem {free} livres e o jogo precisa de {need}. Feche programas pesados ou diminua a RAM do jogo nas configurações do modpack, senão o jogo e o launcher podem fechar sozinhos.', { free: gb(low.freeMb), need: gb(low.needMb) }),
-            confirm: t('Jogar mesmo assim'),
-            cancel: t('Cancelar'),
-            tone: 'danger',
-          })
-          if (!go) return
-        }
-        cancelPending = false
-        set((st) => ({ launch: { ...st.launch, state: 'preparing', status: t('Procurando atualização do launcher…'), progress: null } }))
-        const check = await backend().checkForUpdateNow()
-        if (cancelPending) {
-          set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
-          return
-        }
-        if (check === 'update') {
-          set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
-          return askUpdate()
-        }
-        const serv = s.servers.find((x) => x.id === s.serverId)
-        const gameTitle = t('{name} · arquivos do jogo', { name: serv?.name ?? '' })
-        const taskId = get().addTask({ title: gameTitle, detail: t('Preparando'), progress: null, kind: 'game' })
-        set({
-          launch: { state: 'preparing', status: t('Preparando…'), progress: null, serverId: s.serverId, profileId: s.profileId, startedAt: null, crashReport: null, code: null },
-          logs: [],
-        })
-        let started = false
-        let filesDone = false
+        if (launching) return
+        launching = true
         try {
-          const ok = await backend().launch({
-            onStatus: (text) => {
-              set((st) => ({ launch: { ...st.launch, status: text } }))
-              if (!filesDone) get().patchTask(taskId, { detail: text })
-            },
-            onProgress: ({ phase, percent }) => {
-              set((st) => ({ launch: { ...st.launch, progress: percent } }))
-              if (phase === 'java') get().patchTask(taskId, { title: 'Java', detail: t('Baixando Java'), progress: percent })
-              else if (!filesDone) get().patchTask(taskId, { title: gameTitle, progress: percent })
-            },
-            onBlocked: (items) => {
-              const names = items.map((i) => i.title).join(', ')
-              toast.warning(t('Conteúdo bloqueado foi desativado'), { description: names })
-              get().notify({ title: t('Conteúdo bloqueado pela staff'), body: t('Desativado neste perfil: {names}', { names }), tone: 'warning', href: '/perfil?aba=conteudo' })
-            },
-            onModsDisabled: (fileNames) => warnModsDisabled(get().notify, fileNames),
-            onLog: ({ stream, line }) => {
-              if (!filesDone) {
-                filesDone = true
-                get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Arquivos verificados'), finishedAt: Date.now() })
-              }
-              pendingLogs.push(toLogLine(stream, line))
-              if (logFlush == null) {
-                logFlush = window.setTimeout(() => {
-                  const add = pendingLogs
-                  pendingLogs = []
-                  logFlush = null
-                  set((st) => ({ logs: [...st.logs, ...add].slice(-MAX_LOGS) }))
-                }, 120)
-              }
-            },
-            onStarted: () => {
-              started = true
-              set((st) => ({ launch: { ...st.launch, state: 'running', status: t('Jogando'), progress: null, startedAt: Date.now() } }))
-              toast.success(t('{name} aberto', { name: serv?.name ?? 'Minecraft' }))
-            },
-            onExit: ({ code, started: wasStarted, crashReport, stoppedByPlayer }) => {
-              const crashed = code !== 0 && code != null && !stoppedByPlayer
-              if (serv?.kind === 'instance') get().refreshServers()
-              set((st) => ({
-                launch: { ...st.launch, state: crashed ? 'crashed' : 'idle', status: '', progress: null, code, crashReport },
-                logs: [...st.logs, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: `Processo encerrado com código ${code ?? '?'}` }],
-              }))
-              if (crashed) {
-                toast.error(wasStarted ? t('O jogo fechou inesperadamente') : t('O jogo não abriu'), { description: t('Veja os detalhes no console.') })
-                get().notify({ title: t('O jogo fechou (código {code})', { code: code ?? '?' }), body: crashReport ? t('Um relatório de erro foi gerado.') : t('Veja o console para a causa.'), tone: 'danger', href: '/console' })
-                if (!stoppedByPlayer) {
+          await lastSelect
+          const s = get()
+          if (isBusy(s.launch.state)) return
+          if (verifying) {
+            toast(t('Aguarde'), { description: t('Outra tarefa está em andamento.') })
+            return
+          }
+          const askUpdate = async () => {
+            const u = get().update
+            if (u.state !== 'available' && u.state !== 'ready') return
+            const ok = await get().confirm({
+              title: t('Atualize o launcher para jogar'),
+              body: t('A versão {v} do launcher é obrigatória para entrar no servidor. Ao atualizar, o launcher baixa a versão nova e reabre.', { v: u.version }),
+              confirm: t('Atualizar'),
+              cancel: t('Agora não'),
+            })
+            if (ok) get().updateLauncher()
+          }
+          if (s.update.state === 'downloading') {
+            toast(t('Atualizando o launcher'), { description: t('Aguarde o download terminar para jogar.') })
+            return
+          }
+          if (s.update.state === 'available' || s.update.state === 'ready') return askUpdate()
+          if (!s.accountId) {
+            toast.warning(t('Entre em uma conta'), { description: t('Adicione uma conta para jogar.') })
+            return
+          }
+          if (s.serverId && (await backend().vulkanProblem(s.serverId).catch(() => null))) {
+            const leve = s.servers.find((x) => x.group === 'OpenGL' && x.id.toLowerCase().includes('leve'))
+            const go = await get().confirm({
+              title: t('Sua placa de vídeo não roda Vulkan'),
+              body: leve ? t('O Windows não tem o Vulkan instalado para a sua placa de vídeo, então este modpack não abre. Use o {leve}, que roda em OpenGL.', { leve: leve.name }) : t('O Windows não tem o Vulkan instalado para a sua placa de vídeo, então este modpack não abre. Escolha um modpack OpenGL.'),
+              confirm: leve ? t('Trocar para o {leve}', { leve: leve.name }) : t('Entendi'),
+            })
+            if (go && leve) get().selectServer(leve.id)
+            return
+          }
+          const low = s.serverId ? await backend().memoryWarning(s.serverId, s.profileId).catch(() => null) : null
+          if (low) {
+            const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
+            const go = await get().confirm({
+              title: t('Memória do PC quase cheia'),
+              body: t('O Windows tem {free} livres e o jogo precisa de {need}. Feche programas pesados ou diminua a RAM do jogo nas configurações do modpack, senão o jogo e o launcher podem fechar sozinhos.', { free: gb(low.freeMb), need: gb(low.needMb) }),
+              confirm: t('Jogar mesmo assim'),
+              cancel: t('Cancelar'),
+              tone: 'danger',
+            })
+            if (!go) return
+          }
+          cancelPending = false
+          set((st) => ({ launch: { ...st.launch, state: 'preparing', status: t('Procurando atualização do launcher…'), progress: null } }))
+          const check = await backend().checkForUpdateNow()
+          if (cancelPending) {
+            set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
+            return
+          }
+          if (check === 'update') {
+            set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
+            return askUpdate()
+          }
+          const serv = s.servers.find((x) => x.id === s.serverId)
+          const gameTitle = t('{name} · arquivos do jogo', { name: serv?.name ?? '' })
+          const taskId = get().addTask({ title: gameTitle, detail: t('Preparando'), progress: null, kind: 'game' })
+          set({
+            launch: { state: 'preparing', status: t('Preparando…'), progress: null, serverId: s.serverId, profileId: s.profileId, startedAt: null, crashReport: null, code: null },
+            logs: [],
+          })
+          let started = false
+          let filesDone = false
+          try {
+            const ok = await backend().launch({
+              onStatus: (text) => {
+                set((st) => ({ launch: { ...st.launch, status: text } }))
+                if (!filesDone) get().patchTask(taskId, { detail: text })
+              },
+              onProgress: ({ phase, percent }) => {
+                set((st) => ({ launch: { ...st.launch, progress: percent } }))
+                if (phase === 'java') get().patchTask(taskId, { title: 'Java', detail: t('Baixando Java'), progress: percent })
+                else if (!filesDone) get().patchTask(taskId, { title: gameTitle, progress: percent })
+              },
+              onBlocked: (items) => {
+                const names = items.map((i) => i.title).join(', ')
+                toast.warning(t('Conteúdo bloqueado foi desativado'), { description: names })
+                get().notify({ title: t('Conteúdo bloqueado pela staff'), body: t('Desativado neste perfil: {names}', { names }), tone: 'warning', href: '/perfil?aba=conteudo' })
+              },
+              onModsDisabled: (fileNames) => warnModsDisabled(get().notify, fileNames),
+              onLog: ({ stream, line }) => {
+                if (!filesDone) {
+                  filesDone = true
+                  get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Arquivos verificados'), finishedAt: Date.now() })
+                }
+                pendingLogs.push(toLogLine(stream, line))
+                if (logFlush == null) {
+                  logFlush = window.setTimeout(() => {
+                    const add = pendingLogs
+                    pendingLogs = []
+                    logFlush = null
+                    set((st) => ({ logs: [...st.logs, ...add].slice(-MAX_LOGS) }))
+                  }, 120)
+                }
+              },
+              onStarted: () => {
+                started = true
+                set((st) => ({ launch: { ...st.launch, state: 'running', status: t('Jogando'), progress: null, startedAt: Date.now() } }))
+                toast.success(t('{name} aberto', { name: serv?.name ?? 'Minecraft' }))
+              },
+              onExit: ({ code, started: wasStarted, crashReport, stoppedByPlayer }) => {
+                const crashed = code !== 0 && code != null && !stoppedByPlayer
+                void get().refreshInstances() // relê o tempo de jogo gravado (modpack ou servidor oficial)
+                set((st) => ({
+                  launch: { ...st.launch, state: crashed ? 'crashed' : 'idle', status: '', progress: null, code, crashReport },
+                  logs: [...st.logs, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: `Processo encerrado com código ${code ?? '?'}` }],
+                }))
+                if (crashed) {
+                  toast.error(wasStarted ? t('O jogo fechou inesperadamente') : t('O jogo não abriu'), { description: t('Veja os detalhes no console.') })
+                  get().notify({ title: t('O jogo fechou (código {code})', { code: code ?? '?' }), body: crashReport ? t('Um relatório de erro foi gerado.') : t('Veja o console para a causa.'), tone: 'danger', href: '/console' })
+                  if (!stoppedByPlayer) {
+                    void backend()
+                      .prepareCrashReport()
+                      .then((crash) => crash && set({ crash }))
+                      .catch(() => undefined)
+                  }
+                } else if (wasStarted) {
                   void backend()
                     .prepareCrashReport()
                     .then((crash) => crash && set({ crash }))
                     .catch(() => undefined)
                 }
-              } else if (wasStarted) {
-                void backend()
-                  .prepareCrashReport()
-                  .then((crash) => crash && set({ crash }))
-                  .catch(() => undefined)
-              }
-            },
-            askDownloadJava: ({ major }) =>
-              get().confirm({
-                title: t('Instalar Java {n}?', { n: major }),
-                body: t('Este servidor precisa do Java {n}, que não foi encontrado no computador. O launcher pode baixar uma versão compatível (Temurin) agora.', { n: major }),
-                confirm: t('Baixar Java'),
-                cancel: t('Agora não'),
-              }),
-          })
-          if (!ok) {
-            get().patchTask(taskId, { status: 'error', detail: t('Cancelado'), finishedAt: Date.now() })
-            get().refreshServers()
+              },
+              askDownloadJava: ({ major }) =>
+                get().confirm({
+                  title: t('Instalar Java {n}?', { n: major }),
+                  body: t('Este servidor precisa do Java {n}, que não foi encontrado no computador. O launcher pode baixar uma versão compatível (Temurin) agora.', { n: major }),
+                  confirm: t('Baixar Java'),
+                  cancel: t('Agora não'),
+                }),
+            })
+            if (!ok) {
+              get().patchTask(taskId, { status: 'error', detail: t('Cancelado'), finishedAt: Date.now() })
+              get().refreshServers()
+              set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
+            } else if (!started && get().launch.state === 'preparing') {
+              set((st) => ({ launch: { ...st.launch, status: t('Abrindo o jogo…'), progress: null } }))
+            }
+          } catch (err) {
+            get().patchTask(taskId, { status: 'error', detail: err instanceof UserError ? err.message : t('Falhou'), finishedAt: Date.now() })
             set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
-          } else if (!started && get().launch.state === 'preparing') {
-            set((st) => ({ launch: { ...st.launch, status: t('Abrindo o jogo…'), progress: null } }))
+            get().showError(err, 'Não foi possível abrir o jogo')
+            offerFailureReport(set)
           }
-        } catch (err) {
-          get().patchTask(taskId, { status: 'error', detail: err instanceof UserError ? err.message : t('Falhou'), finishedAt: Date.now() })
-          set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
-          get().showError(err, 'Não foi possível abrir o jogo')
-          offerFailureReport(set)
+        } finally {
+          launching = false
         }
       },
       stopGame: () => {
@@ -522,21 +549,36 @@ export const useLauncher = create<State>()(
       },
 
       verifyFiles: async () => {
-        if (isBusy(get().launch.state)) return
+        // Um Verificar/Reparar por vez: o segundo clique (de outro item da barra, por exemplo) é ignorado.
+        if (verifying || launching || isBusy(get().launch.state)) return
+        verifying = true
+        await lastSelect
         const serv = get().servers.find((x) => x.id === get().serverId)
         const taskId = get().addTask({ title: t('{name} · verificação', { name: serv?.name ?? '' }), detail: t('Verificando arquivos'), progress: null, kind: 'game' })
+        let fixed = 0
         try {
-          await backend().verifyFiles({
+          const ran = await backend().verifyFiles({
             onStatus: (text) => get().patchTask(taskId, { detail: text }),
-            onProgress: ({ percent }) => get().patchTask(taskId, { progress: percent }),
+            onProgress: ({ percent, files }) => {
+              fixed += files ?? 0
+              get().patchTask(taskId, { progress: percent })
+            },
             onModsDisabled: (fileNames) => warnModsDisabled(get().notify, fileNames),
           })
-          get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Arquivos verificados'), finishedAt: Date.now() })
-          toast.success(t('Arquivos verificados'), { description: t('Tudo pronto para jogar.') })
+          if (!ran) {
+            // O Rust recusou (outra tarefa em andamento) ou o jogador cancelou.
+            get().patchTask(taskId, { status: 'error', detail: t('Cancelado'), finishedAt: Date.now() })
+            return
+          }
+          const done = fixed > 0 ? tn(fixed, '{n} arquivo corrigido', '{n} arquivos corrigidos') : t('Tudo certo')
+          get().patchTask(taskId, { status: 'done', progress: 100, detail: done, finishedAt: Date.now() })
+          toast.success(done, { description: t('Tudo pronto para jogar.') })
         } catch (err) {
           get().patchTask(taskId, { status: 'error', detail: t('Falhou'), finishedAt: Date.now() })
           get().showError(err, 'Não foi possível verificar os arquivos')
           offerFailureReport(set)
+        } finally {
+          verifying = false
         }
       },
 

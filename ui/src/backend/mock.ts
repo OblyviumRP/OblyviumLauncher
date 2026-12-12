@@ -88,7 +88,7 @@ const instSettings: Record<string, InstanceSettings> = {}
 
 function addMockInstance(name: string, mcVersion: string, loader: InstanceSettings['loader'], loaderVersion: string | null, icon: string | null = null) {
   const id = `inst-${uid()}`
-  servers.push({ id, name, description: '', mcVersion, version: loaderVersion ?? '', loader: loader === 'vanilla' ? 'Vanilla' : loader === 'fabric' ? 'Fabric' : 'Forge', icon, background: null, address: null, main: false, scene: 'grove', packModCount: 0, group: 'OpenGL', kind: 'instance' })
+  servers.push({ id, name, description: '', mcVersion, version: loaderVersion ?? '', loader: loader === 'vanilla' ? 'Vanilla' : loader === 'fabric' ? 'Fabric' : loader === 'neoforge' ? 'NeoForge' : 'Forge', icon, background: null, address: null, main: false, scene: 'grove', packModCount: 0, group: 'OpenGL', kind: 'instance' })
   profiles[id] = [{ id: 'padrao', name, icon: 'espada', created: null, isDefault: true }]
   selectedProfile[id] = 'padrao'
   instSettings[id] = { mcVersion, loader, loaderVersion, ramMb: null, jvmArgs: '', javaPath: null, width: null, height: null, fullscreen: false, playTimeMs: 0, lastPlayed: null, created: new Date().toISOString(), source: null }
@@ -106,8 +106,11 @@ const settings: LauncherSettings = {
   autoConnect: true,
   launcherOnPlay: 'tray',
   dataDirectory: '~/.oblyviumlauncher',
+  backgroundUpdates: true,
+  shareLogWarned: false,
 }
-const game: GameSettings = { maxRamGB: 6, ramMinGB: 3, ramMaxGB: 12, ramRecommendedGB: 6, systemRamGB: 16, width: 1280, height: 720, fullscreen: false }
+const game: GameSettings = { maxRamGB: 6, ramMinGB: 3, ramMaxGB: 12, ramRecommendedGB: 6, systemRamGB: 16, width: 1280, height: 720, fullscreen: false, performancePreset: 'custom', suggestedPreset: 'balanced' }
+const PRESET_RAM_GB = { light: 3, balanced: 4, high: 6 } as const
 const profileSettings: Record<string, ProfileSettings> = {}
 function ps(key: string): ProfileSettings {
   profileSettings[key] ??= { javaPath: null, javaSupported: '>=17.x' }
@@ -401,7 +404,12 @@ export function createMockBackend(): Backend {
     profileSettings: (serverId, profileId) => ({ ...ps(key(serverId, profileId)) }),
     gameSettings: () => ({ ...game }),
     setGameSetting(k, v) {
-      Object.assign(game, { [k]: v })
+      Object.assign(game, { [k]: v }, k === 'maxRamGB' ? { performancePreset: 'custom' } : {})
+    },
+    async setPerformancePreset(id) {
+      game.performancePreset = id
+      if (id !== 'custom') game.maxRamGB = PRESET_RAM_GB[id]
+      return { ...game }
     },
     language: () => lang,
     setLanguage(l) {
@@ -468,6 +476,7 @@ export function createMockBackend(): Backend {
     openExternal(url) {
       window.open(url, '_blank', 'noopener')
     },
+    shareLog: async () => 'https://mclo.gs/exemplo',
     toggleMaximize() {
       maximized = !maximized
       maximizedListeners.forEach((cb) => cb(maximized))
@@ -479,7 +488,7 @@ export function createMockBackend(): Backend {
     reloadInstances: async () => undefined,
     exportAdditions: async () => null,
     pickAdditions: async () => null,
-    describeAdditions: () => ({ serverId: 'oblyvium-rp', serverName: 'Oblyvium RP', available: true, minecraft: '1.20.1', mcMismatch: false, counts: { mods: 2, resourcepacks: 1, shaders: 0, configs: 3, options: 0 } }),
+    describeAdditions: async () => ({ serverId: 'oblyvium-rp', serverName: 'Oblyvium RP', available: true, minecraft: '1.20.1', mcMismatch: false, counts: { mods: 2, resourcepacks: 1, shaders: 0, configs: 3, options: 0 } }),
     importAdditions: async (_file, h) => {
       h.onProgress(100)
       return 'oblyvium-rp'
@@ -495,8 +504,8 @@ export function createMockBackend(): Backend {
       { id: '1.20.1', type: 'release' },
       { id: '1.12.2', type: 'release' },
     ],
-    supportedVersions: async (loader) => (loader === 'vanilla' ? null : loader === 'forge' ? ['1.21.1', '1.20.1', '1.12.2'] : ['26.3', '26.4-rc-1', '1.21.1', '1.20.1']),
-    loaderVersions: async (loader) => (loader === 'fabric' ? [{ id: '0.20.1', stable: true }, { id: '0.20.0', stable: false }] : loader === 'forge' ? [{ id: '47.4.29', stable: false }] : []),
+    supportedVersions: async (loader) => (loader === 'vanilla' ? null : loader === 'forge' ? ['1.21.1', '1.20.1', '1.12.2'] : loader === 'neoforge' ? ['1.21.1', '1.20.1'] : ['26.3', '26.4-rc-1', '1.21.1', '1.20.1']),
+    loaderVersions: async (loader) => (loader === 'fabric' ? [{ id: '0.20.1', stable: true }, { id: '0.20.0', stable: false }] : loader === 'forge' ? [{ id: '47.4.29', stable: false }] : loader === 'neoforge' ? [{ id: '21.1.228', stable: false }] : []),
     async createInstance(o) {
       await wait(300)
       return addMockInstance(o.name, o.mcVersion, o.loader, o.loaderVersion, o.iconPath)
@@ -511,12 +520,18 @@ export function createMockBackend(): Backend {
       }
       return addMockInstance('Fabulously Optimized', '26.2', 'fabric', '0.20.1')
     },
+    modpackMissing: async () => [],
+    takeDownloads: async () => [],
+    cancelModpack: async () => undefined,
+    pendingModpacks: async () => [],
     exportMrpack: async () => null,
     instanceSettings: (id) => instSettings[id],
+    playTimeMs: (id) => instSettings[id]?.playTimeMs ?? (id.length % 3) * 2_700_000,
     async updateInstance(id, patch) {
       const s = servers.find((x) => x.id === id)
       if (s && patch.name) s.name = patch.name
-      instSettings[id] = { ...instSettings[id], ...patch }
+      const preset = patch.preset && patch.preset !== 'custom' ? { ramMb: PRESET_RAM_GB[patch.preset] * 1024, jvmArgs: '-XX:+UseG1GC' } : patch.ramMb !== undefined || patch.jvmArgs !== undefined ? { preset: null } : {}
+      instSettings[id] = { ...instSettings[id], ...patch, ...preset }
     },
     setInstanceIcon: async () => undefined,
     clearInstanceIcon: async () => undefined,

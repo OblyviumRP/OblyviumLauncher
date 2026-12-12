@@ -93,7 +93,7 @@ export function ProjectPage() {
             )}
 
             <Card className="p-5">
-              {/* bodyHtml já vem higienizado por app/assets/js/richtext.js */}
+              {/* bodyHtml já vem higienizado pelo render do backend (richtext.js na 5.x, richtext.ts no Tauri) */}
               <div className="prose-forja" onClick={onBodyClick} dangerouslySetInnerHTML={{ __html: p.bodyHtml }} />
             </Card>
           </div>

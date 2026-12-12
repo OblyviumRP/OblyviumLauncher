@@ -35,7 +35,8 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    target: 'chrome130',
+    // Chromium no Electron e no WebView2; Safari no WKWebView (macOS) e no WebKitGTK (Linux) do Tauri.
+    target: ['chrome130', 'safari16'],
     chunkSizeWarningLimit: 1200,
   },
 })

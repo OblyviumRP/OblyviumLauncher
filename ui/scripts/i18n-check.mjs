@@ -42,6 +42,7 @@ const external = [
   'Carregando a versão do Minecraft', 'Conferindo os arquivos do jogo', 'Instalando o Forge ({n}/{total})',
   'Baixando os arquivos do modpack', 'Copiando as configurações do modpack',
   'Modpacks de {loader} ainda não são suportados. Use Fabric, Forge ou vanilla.',
+  'Modpacks de {loader} ainda não são suportados. Use Fabric, Forge, NeoForge ou vanilla.',
 ]
 
 const keys = new Set(external)

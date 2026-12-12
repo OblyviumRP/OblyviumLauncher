@@ -1,0 +1,385 @@
+# Builds the Tauri launcher (6.x beta) for Windows, macOS and Linux and
+# publishes it to the Oblyvium website, which serves the auto-update feed at
+# launcher.oblyvium.com.br/updates/ (latest-tauri-beta.json).
+#
+# - tauri-v<version> tags: build and publish. Example: tauri-v6.0.0-beta.2
+# - Actions tab -> Tauri -> Run workflow: pick the version, build, and publish
+#   only if "publish" is ticked.
+# - Pull requests into main: tests, VAC and the three builds, never published
+#   (version 6.0.0-beta.0). PRs from forks fail at the VAC: they get no secrets.
+# - Only beta versions (X.Y.Z-beta.N) are accepted. Never use v* tags: those
+#   belong to the 5.x Electron workflow (build.yml).
+#
+# Secrets: VAC_DEPLOY_KEY (read-only deploy key of OblyviumRP/VacOblyvium),
+# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD (updater
+# signing key), LAUNCHER_PUBLISH_KEY (equal to the website's key),
+# VAC_ARTIFACT_PASSPHRASE (any long random text; encrypts the vac-native artifact).
+# Variables: VAC_REF (VacOblyvium commit to build), LAUNCHER_PUBLISH_URL
+# (optional, overrides the website address).
+#
+# Only the vac-native folder and the feed entries (a few KB) are stored as
+# artifacts. Installers never are (the organization's artifact quota fills up).
+# The repository is public, so anyone signed in to GitHub can download a run's
+# artifacts: vac-native holds the version's release key, so it is encrypted
+# (scripts/vac-artifact.cjs) and deleted when the run ends. To retry, re-run
+# all jobs, not only the failed ones: the failed jobs would miss vac-native.
+
+name: Tauri
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, e.g. 6.0.0-beta.2 (no leading v)'
+        type: string
+        required: true
+      publish:
+        description: 'Publish to the website (players receive this version)'
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'tauri-v*'
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-${{ github.ref }}
+  # Never cancel a run that may be publishing. A rerun of a partly sent version
+  # stops at upload (site files are immutable and builds are not reproducible):
+  # use the next beta number.
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      publish: ${{ steps.resolve.outputs.publish }}
+    steps:
+      - name: Resolve and validate
+        id: resolve
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT" = "push" ]; then
+            version="${REF_NAME#tauri-v}"
+            publish=true
+          elif [ "$EVENT" = "pull_request" ]; then
+            version=6.0.0-beta.0
+            publish=false
+          else
+            version="$INPUT_VERSION"
+            publish="$INPUT_PUBLISH"
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$'; then
+            echo "::error::Version '$version' is not X.Y.Z-beta.N (no leading v)."
+            exit 1
+          fi
+          # A run on an unreviewed branch never reaches players.
+          if [ "$publish" = "true" ]; then
+            case "$REF" in
+              refs/heads/main|refs/tags/tauri-v*) ;;
+              *)
+                echo "::error::Publishing is only allowed from main or a tauri-v* tag, not $REF."
+                exit 1
+                ;;
+            esac
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  check:
+    name: Lint and tests
+    needs: version
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      # The interface runs first: src-tauri needs ui/dist (frontendDist) to compile.
+      # `npm run build` is tsc + i18n:check + vite build.
+      - name: Interface tests and build
+        working-directory: ui
+        run: |
+          npm ci
+          npx vitest run
+          npm run build
+      # Publish and VAC-artifact scripts: built-in modules only, no npm install needed.
+      - run: node --test test/publishtauri.test.js test/vacartifact.test.js
+      - name: Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # build.rs reads crates/launcher-core/vac-native/, which only exists in a
+      # build with the VAC; check runs without it, so build.rs must tolerate that.
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace -- -D warnings
+
+  vac:
+    name: Build VAC
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check VAC settings
+        shell: bash
+        env:
+          VAC_DEPLOY_KEY: ${{ secrets.VAC_DEPLOY_KEY }}
+          VAC_REF: ${{ vars.VAC_REF }}
+        run: |
+          if [ -z "$VAC_DEPLOY_KEY" ]; then
+            echo "::error::Secret VAC_DEPLOY_KEY is empty or missing."
+            exit 1
+          fi
+          if [ -z "$VAC_REF" ]; then
+            echo "::error::Variable VAC_REF is empty or missing."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: OblyviumRP/VacOblyvium
+          ref: ${{ vars.VAC_REF }}
+          ssh-key: ${{ secrets.VAC_DEPLOY_KEY }}
+          # The Gradle builds below run third-party code: the key must not stay on disk.
+          persist-credentials: false
+          path: vac
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Build agent
+        working-directory: vac/agent
+        run: bash ./gradlew build
+      - name: Build mod
+        working-directory: vac/mod
+        run: bash ./gradlew build
+      - name: Generate native sources and key
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mod=$(ls vac/mod/build/libs/vac-mod-*.jar | grep -v -- '-sources\.jar$')
+          if [ "$(printf '%s\n' "$mod" | wc -l)" -ne 1 ]; then
+            echo "::error::Expected exactly one vac-mod jar, found: $mod"
+            exit 1
+          fi
+          node vac/launcher-native/build-c.cjs --version "$VERSION" --out vac-native \
+            --agent vac/agent/build/vac/vac-agent.jar --mod "$mod"
+          rm -f vac-native/bundle-key.check
+      - name: Encrypt the VAC files
+        env:
+          VAC_ARTIFACT_PASSPHRASE: ${{ secrets.VAC_ARTIFACT_PASSPHRASE }}
+        run: node scripts/vac-artifact.cjs seal vac-native vac-native.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vac-native
+          path: vac-native.enc
+          retention-days: 1
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: [version, check, vac]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            system: windows
+            args: --bundles nsis
+            bundle: target/release/bundle
+          - name: macOS
+            os: macos-latest
+            system: macos
+            args: --target universal-apple-darwin --bundles app,dmg
+            bundle: target/universal-apple-darwin/release/bundle
+          - name: Linux
+            os: ubuntu-22.04
+            system: linux
+            args: --bundles appimage
+            bundle: target/release/bundle
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PUBLISH: ${{ needs.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            ui/package-lock.json
+      - name: Tauri system dependencies
+        if: matrix.system == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - name: Rust targets for the universal macOS build
+        if: matrix.system == 'macos'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/download-artifact@v4
+        with:
+          name: vac-native
+          path: vac-artifact
+      - name: Decrypt the VAC files
+        env:
+          VAC_ARTIFACT_PASSPHRASE: ${{ secrets.VAC_ARTIFACT_PASSPHRASE }}
+        run: node scripts/vac-artifact.cjs open vac-artifact/vac-native.enc crates/launcher-core/vac-native
+      - name: Check signing key
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY is empty or missing."
+            exit 1
+          fi
+      - name: Install dependencies
+        shell: bash
+        env:
+          # Only @tauri-apps/cli is needed from the root package.
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci
+          npm --prefix ui ci
+      - name: Check the VAC files
+        shell: bash
+        run: |
+          for f in vac.bin release_key.h; do
+            if [ ! -f "crates/launcher-core/vac-native/$f" ]; then
+              echo "::error::crates/launcher-core/vac-native/$f is missing: a build without the VAC cannot join the server."
+              exit 1
+            fi
+          done
+      # The compile step runs npm and cargo build-time code, so it never gets the
+      # signing key: updater artifacts are off here (tauri build refuses to make
+      # them without the key) and the next step makes and signs the update file.
+      - name: Build installer
+        shell: bash
+        run: npx tauri build --config "{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":false}}" ${{ matrix.args }}
+      # Same files tauri build makes with createUpdaterArtifacts: the NSIS .exe,
+      # the .AppImage, or the .app in <name>.app.tar.gz, each with a .sig beside it.
+      - name: Sign the update file
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          BUNDLE: ${{ matrix.bundle }}
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          shopt -s nullglob
+          case "$SYSTEM" in
+            windows) files=("$BUNDLE"/nsis/*.exe) ;;
+            linux) files=("$BUNDLE"/appimage/*.AppImage) ;;
+            macos)
+              for app in "$BUNDLE"/macos/*.app; do
+                COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$app.tar.gz" -C "$BUNDLE/macos" "$(basename "$app")"
+              done
+              files=("$BUNDLE"/macos/*.app.tar.gz)
+              ;;
+          esac
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "::error::Expected one update file in $BUNDLE, found ${#files[@]}."
+            exit 1
+          fi
+          # --app-version: the updater (requireSignedVersion) rejects a signature without it.
+          npx tauri signer sign --app-version "$VERSION" "${files[0]}"
+      - name: List build output
+        shell: bash
+        run: ls -lR "${{ matrix.bundle }}"
+      - name: Upload to the website
+        if: env.PUBLISH == 'true'
+        shell: bash
+        env:
+          LAUNCHER_PUBLISH_KEY: ${{ secrets.LAUNCHER_PUBLISH_KEY }}
+          LAUNCHER_PUBLISH_URL: ${{ vars.LAUNCHER_PUBLISH_URL }}
+        run: node scripts/publish-tauri.cjs upload "${{ matrix.bundle }}" ${{ matrix.system }} "$VERSION" feed-entry/${{ matrix.system }}.json
+      - name: Keep the feed entry
+        if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: feed-${{ matrix.system }}
+          path: feed-entry
+          retention-days: 1
+
+  feed:
+    name: Publish feed
+    # Runs only when all three builds succeed, so a partial feed is never sent.
+    needs: [version, build]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          name: vac-native
+          path: vac-artifact
+      - name: Decrypt the VAC files
+        env:
+          VAC_ARTIFACT_PASSPHRASE: ${{ secrets.VAC_ARTIFACT_PASSPHRASE }}
+        run: node scripts/vac-artifact.cjs open vac-artifact/vac-native.enc vac-native
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: feed-*
+          path: feed-entry
+          merge-multiple: true
+      - name: Publish release key and feed
+        shell: bash
+        env:
+          LAUNCHER_PUBLISH_KEY: ${{ secrets.LAUNCHER_PUBLISH_KEY }}
+          LAUNCHER_PUBLISH_URL: ${{ vars.LAUNCHER_PUBLISH_URL }}
+        run: node scripts/publish-tauri.cjs feed feed-entry "$VERSION" vac-native/release-key.json
+
+  cleanup:
+    name: Delete the VAC artifact
+    # Runs after build and feed, whatever happened (feed may be skipped).
+    needs: [vac, build, feed]
+    if: always() && needs.vac.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete vac-native
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          ids=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | select(.name == "vac-native") | .id')
+          for id in $ids; do
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id"
+            echo "Deleted artifact $id"
+          done

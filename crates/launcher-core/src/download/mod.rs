@@ -1,0 +1,108 @@
+//! Motor de download da Fase 3: hash conferido enquanto o arquivo chega, `.part` + rename, retomada por `Range`,
+//! fila com limite fixo e verificação em paralelo com cache. Grava só nos caminhos que recebe.
+
+pub mod cache;
+pub mod engine;
+pub mod hash;
+pub mod verify;
+
+use hash::Algo;
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asset {
+    pub url: String,
+    pub path: PathBuf,
+    /// Só para o progresso: quem decide se o arquivo vale é o hash.
+    pub size: Option<u64>,
+    /// `None`: basta existir (como o `servers.dat` do pack na 5.x).
+    pub hash: Option<(Algo, String)>,
+}
+
+/// Avisos para a interface enquanto um servidor é preparado.
+pub struct Events<'a> {
+    /// Frase curta em pt-BR ("Baixando arquivos..").
+    pub status: &'a (dyn Fn(&str) + Sync),
+    pub progress: &'a (dyn Fn(engine::Progress) + Sync),
+}
+
+/// Grava inteiro num `.part` ao lado e troca pelo final (quem lê nunca vê o arquivo pela metade).
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("Não foi possível gravar {}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(fail)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".part");
+    // sync_all antes do rename: uma queda de energia não pode deixar o arquivo final vazio.
+    let mut f = std::fs::File::create(&tmp).map_err(fail)?;
+    std::io::Write::write_all(&mut f, bytes).map_err(fail)?;
+    f.sync_all().map_err(fail)?;
+    drop(f);
+    std::fs::rename(&tmp, path).map_err(fail)
+}
+
+/// Junta um caminho relativo vindo de JSON remoto. Recusa vazio, absoluto, `..` e letra de disco.
+pub fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
+    let mut out = base.to_path_buf();
+    let mut any = false;
+    for c in Path::new(rel).components() {
+        match c {
+            Component::Normal(p) if windows_safe(&p.to_string_lossy()) => {
+                out.push(p);
+                any = true;
+            }
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    any.then_some(out)
+}
+
+/// Nomes que o Windows trata de outro jeito (fluxo alternativo, dispositivo, ponto ou espaço no fim) e que fariam o
+/// download falhar ou cair em outro lugar: ficam de fora em todos os sistemas, para a lista ser a mesma.
+fn windows_safe(name: &str) -> bool {
+    const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let device = RESERVED.contains(&stem.as_str())
+        || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
+    !name.contains(':') && !name.chars().any(char::is_control) && !name.ends_with(['.', ' ']) && !device
+}
+
+/// Cliente dos downloads: sem prazo total (arquivos grandes), mas com prazo para conectar e entre pedaços.
+pub fn client(version: &str) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent(format!("OblyviumRP/OblyviumLauncher/{version}"))
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn safe_join_accepts_relative_paths() {
+        let base = Path::new("base");
+        assert_eq!(safe_join(base, "a/b.jar"), Some(base.join("a").join("b.jar")));
+        assert_eq!(safe_join(base, "./a"), Some(base.join("a")));
+    }
+
+    #[test]
+    fn safe_join_rejects_escapes() {
+        let base = Path::new("base");
+        for bad in ["", ".", "../x", "a/../../x", "/etc/passwd", "a/b.jar:ads", "CON", "a/nul.txt", "a/com1", "a/b.", "a/b ", "a/\u{1}b"] {
+            assert_eq!(safe_join(base, bad), None, "{bad}");
+        }
+        // No Linux/macOS estes são nomes normais de arquivo.
+        if cfg!(windows) {
+            for bad in ["C:/Windows/x", "C:x", "\\\\srv\\share\\x"] {
+                assert_eq!(safe_join(base, bad), None, "{bad}");
+            }
+        }
+    }
+}
