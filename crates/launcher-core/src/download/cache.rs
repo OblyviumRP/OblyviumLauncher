@@ -59,6 +59,13 @@ impl VerifyCache {
         }
     }
 
+    /// Esquece tudo dentro de `dir` (o Reparar): o próximo uso refaz esses hashes. Compara por componente de caminho.
+    pub fn forget_under(&mut self, dir: &Path) {
+        let before = self.entries.len();
+        self.entries.retain(|k, _| !Path::new(k).starts_with(dir));
+        self.dirty |= self.entries.len() != before;
+    }
+
     /// Grava só se mudou, por arquivo temporário + rename.
     pub fn save(&mut self, path: &Path) -> io::Result<()> {
         if !self.dirty {
@@ -124,6 +131,22 @@ mod tests {
         c.forget(&p);
         c.save(&store).unwrap();
         assert!(!VerifyCache::load(&store).hit(&p, &m, "h1"));
+    }
+
+    #[test]
+    fn forget_under_drops_only_entries_inside_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        for d in ["a/sub", "b", "ab"] {
+            fs::create_dir_all(dir.path().join(d)).unwrap();
+        }
+        let mut c = VerifyCache::default();
+        let files: Vec<_> = ["a/x.jar", "a/sub/y.jar", "b/z.jar", "ab/w.jar"].iter().map(|n| file(dir.path(), n, b"abc")).collect();
+        for (p, m) in &files {
+            c.record(p, m, "h");
+        }
+        c.forget_under(&dir.path().join("a"));
+        let hits: Vec<bool> = files.iter().map(|(p, m)| c.hit(p, m, "h")).collect();
+        assert_eq!(hits, [false, false, true, true], "ab/ não é a/");
     }
 
     #[test]

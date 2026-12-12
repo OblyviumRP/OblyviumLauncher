@@ -433,11 +433,23 @@ fn add_play_time(data: &Path, id: &str, started_at: SystemTime) {
 }
 
 /// O Jogar de um modpack dos jogadores (`launchInstance` da 5.x), sem ticket e sem Discord do jogo.
-async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel: &AtomicBool, id: &str) -> Result<bool, UserErr> {
+/// O que a instalação de um modpack do jogador deixa pronto para abrir o jogo.
+struct Installed {
+    data: PathBuf,
+    common: PathBuf,
+    game_dir: PathBuf,
+    inst: store::Instance,
+    version: Value,
+    java: String,
+    launcher: String,
+    platform: install::Platform,
+    index: Value,
+}
+
+/// Mojang, loader, bibliotecas e Java de um modpack do jogador. `repair`: esquece o cache de verificação das pastas
+/// dele antes, para refazer todos os hashes (o Reparar). `Ok(None)` = cancelado.
+async fn install_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel: &AtomicBool, id: &str, repair: bool) -> Result<Option<Installed>, UserErr> {
     let failure = |e: String| UserErr::new(FAILURE, e);
-    if commands::lock(state).selected_account().is_none() {
-        return Err(failure("Entre em uma conta antes de jogar.".into()));
-    }
     let data = data_dir(state)?;
     let common = data.join("common");
     let inst = crate::content::modpack(&data, id)?;
@@ -449,18 +461,23 @@ async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>
         UserErr::new("Versão indisponível", "Não foi possível baixar as informações desta versão. Verifique a conexão e tente de novo.")
     })?;
     if cancel.load(SeqCst) {
-        return Ok(false);
+        return Ok(None);
     }
     let java = instance_java(app, ev, cancel, &data, &inst, install::java_major(&version)).await?;
     if cancel.load(SeqCst) {
-        return Ok(false);
+        return Ok(None);
     }
 
     let launcher = launcher_version(app);
     let client = download::client(&launcher).map_err(failure)?;
     let platform = install::Platform::current();
     let cache_file = data.join("verify-cache.json");
-    let cache = Mutex::new(download::cache::VerifyCache::load(&cache_file));
+    let mut loaded = download::cache::VerifyCache::load(&cache_file);
+    if repair {
+        loaded.forget_under(&common);
+        loaded.forget_under(&game_dir);
+    }
+    let cache = Mutex::new(loaded);
     let status = |s: &str| send(ev, PlayEvent::Status { text: s.into() });
     let progress = |p: Progress| {
         let phase = if p.file.is_empty() { "verify" } else { "download" };
@@ -486,12 +503,23 @@ async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>
     }
     let index = match installed {
         Ok(i) => i,
-        Err(install::InstallError::Cancelled) => return Ok(false),
+        Err(install::InstallError::Cancelled) => return Ok(None),
         Err(e) => return Err(UserErr::new("Não foi possível instalar", e.to_string())),
     };
     if cancel.load(SeqCst) {
-        return Ok(false);
+        return Ok(None);
     }
+    Ok(Some(Installed { data, common, game_dir, inst, version, java, launcher, platform, index }))
+}
+
+async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel: &AtomicBool, id: &str) -> Result<bool, UserErr> {
+    let failure = |e: String| UserErr::new(FAILURE, e);
+    if commands::lock(state).selected_account().is_none() {
+        return Err(failure("Entre em uma conta antes de jogar.".into()));
+    }
+    let Some(Installed { data, common, game_dir, inst, version, java, launcher, platform, index }) = install_instance(app, state, ev, cancel, id, false).await? else {
+        return Ok(false);
+    };
 
     send(ev, PlayEvent::Status { text: "Preparando para iniciar..".into() });
     if !commands::validate_selected(state).await {
@@ -702,13 +730,16 @@ pub async fn play(app: AppHandle, state: State<'_, AppState>, events: Channel<Pl
 #[tauri::command]
 pub async fn verify_files(app: AppHandle, state: State<'_, AppState>, events: Channel<PlayEvent>) -> Result<bool, UserErr> {
     let Some(cancel) = begin(&state) else { return Ok(false) };
-    let result = match data_dir(&state) {
-        Ok(data) => prepare_files(&app, &state, &events, &cancel, &data, false).await.map(|_| true),
-        Err(e) => Err(e),
+    let instance = commands::lock(&state).selected_instance().map(str::to_string);
+    let result = match (&instance, data_dir(&state)) {
+        // O Reparar de um modpack do jogador: refaz os hashes de Mojang, loader, bibliotecas e Java.
+        (Some(id), Ok(_)) => install_instance(&app, &state, &events, &cancel, id, true).await.map(|r| r.is_some()),
+        (None, Ok(data)) => prepare_files(&app, &state, &events, &cancel, &data, false).await.map(|_| true),
+        (_, Err(e)) => Err(e),
     };
     state.play.busy.store(false, SeqCst);
     match result {
-        Ok(_) => Ok(true),
+        Ok(done) => Ok(done),
         _ if cancel.load(SeqCst) => Ok(false),
         Err(e) => {
             let server = {
