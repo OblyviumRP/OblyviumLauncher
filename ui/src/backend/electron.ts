@@ -1173,6 +1173,8 @@ export function createElectronBackend(): Backend {
     instanceSettings(id) {
       return mapInstanceSettings(inst(id))
     },
+    // A 5.x não conta o tempo dos servidores oficiais.
+    playTimeMs: (id) => (instCache.some((x) => x.id === id) ? mapInstanceSettings(inst(id)).playTimeMs : 0),
     async updateInstance(id, patch) {
       if ((patch.mcVersion !== undefined || patch.loader !== undefined || patch.loaderVersion !== undefined) && selectedInstance === id && (LaunchService.isBusy() || LaunchService.isRunning())) {
         throw new UserError('Jogo aberto', 'Feche o jogo antes de trocar a versão.')

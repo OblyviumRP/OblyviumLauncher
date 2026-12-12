@@ -71,6 +71,8 @@ type DistroView = {
   gameSettings: GameSettings
   /** Os modpacks dos jogadores, inteiros, por id (Instance do Rust). */
   instances: Record<string, InstanceRaw>
+  /** Tempo jogado nos servidores oficiais, em ms, por id. */
+  playTime: Record<string, number>
 }
 
 /** Instance do Rust: o `instance.json` do modpack. */
@@ -488,6 +490,7 @@ export async function createTauriBackend(): Promise<Backend> {
     },
     exportMrpack: (id, versionId) =>
       invoke<string | null>('export_mrpack', { id, versionId, title: t('Exportar modpack') }).catch(rethrow('Não foi possível exportar o modpack')),
+    playTimeMs: (id) => view?.instances[id]?.playTimeMs ?? view?.playTime[id] ?? 0,
     instanceSettings(id) {
       const i = view?.instances[id]
       if (!i) throw new UserError('Modpack não encontrado', 'Este modpack foi apagado.')

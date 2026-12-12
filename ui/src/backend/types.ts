@@ -322,6 +322,8 @@ export interface Backend {
   pendingModpacks(): Promise<{ id: string; title: string }[]>
   exportMrpack(id: string, versionId: string): Promise<string | null>
   instanceSettings(id: string): InstanceSettings
+  /** Tempo jogado em ms de um servidor oficial ou modpack (0 se nunca jogou). */
+  playTimeMs(id: string): number
   updateInstance(id: string, patch: InstancePatch): Promise<void>
   setInstanceIcon(id: string, file: string): Promise<void>
   clearInstanceIcon(id: string): Promise<void>

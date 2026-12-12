@@ -43,6 +43,8 @@ pub struct DistroView {
     pub game_settings: GameSettings,
     /// Os modpacks dos jogadores por id (a tela lê as configurações deles daqui); vazio até `instances::view::add`.
     pub instances: BTreeMap<String, crate::instances::store::Instance>,
+    /// Tempo jogado nos servidores oficiais (ms por id); o dos modpacks fica em `instances`.
+    pub play_time: BTreeMap<String, f64>,
 }
 
 const SCENES: [&str; 6] = ["arcane", "ember", "tide", "grove", "dusk", "frost"];
@@ -125,6 +127,7 @@ pub fn view(config: &Config, distro: &Distribution, total: u64) -> DistroView {
         profile_settings: BTreeMap::new(),
         game_settings: config.game_settings(&sync::rams(distro), total),
         instances: BTreeMap::new(),
+        play_time: config.play_times(),
     };
     for s in distro.servers.iter().filter(|s| s.listed()) {
         let profiles = config.profiles(s.id());
@@ -219,7 +222,7 @@ mod tests {
         let d = distro();
         sync(&mut c, &d, 16 * GB, "2026-10-14T19:00:00.000Z");
         let v = serde_json::to_value(view(&c, &d, 16 * GB)).unwrap();
-        assert_eq!(keys(v.clone()), ["servers", "selectedServerId", "profiles", "packMods", "profileSettings", "gameSettings", "instances"]);
+        assert_eq!(keys(v.clone()), ["servers", "selectedServerId", "profiles", "packMods", "profileSettings", "gameSettings", "instances", "playTime"]);
         assert_eq!(
             keys(v["servers"][0].clone()),
             ["id", "name", "description", "mcVersion", "version", "loader", "icon", "background", "address", "main", "scene", "packModCount", "kind", "group"]

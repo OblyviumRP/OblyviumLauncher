@@ -494,7 +494,7 @@ export const useLauncher = create<State>()(
               },
               onExit: ({ code, started: wasStarted, crashReport, stoppedByPlayer }) => {
                 const crashed = code !== 0 && code != null && !stoppedByPlayer
-                if (serv?.kind === 'instance') void get().refreshInstances() // relê o tempo de jogo gravado
+                void get().refreshInstances() // relê o tempo de jogo gravado (modpack ou servidor oficial)
                 set((st) => ({
                   launch: { ...st.launch, state: crashed ? 'crashed' : 'idle', status: '', progress: null, code, crashReport },
                   logs: [...st.logs, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: `Processo encerrado com código ${code ?? '?'}` }],

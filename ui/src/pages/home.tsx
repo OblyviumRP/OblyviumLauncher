@@ -139,7 +139,7 @@ function HeroChips({ server }: { server: ServerInfo }) {
       <span className={chip}>
         Minecraft {server.mcVersion} · {server.loader}
       </span>
-      {server.kind === 'instance' && <span className={chip}>{playTimeLabel(backend().instanceSettings(server.id).playTimeMs)}</span>}
+      <span className={chip}>{playTimeLabel(backend().playTimeMs(server.id))}</span>
     </div>
   )
 }
@@ -215,15 +215,14 @@ function NewsPanel({ className }: { className?: string }) {
   )
 }
 
-/** Tempo jogado: o modpack selecionado em destaque e os outros embaixo, do mais jogado ao menos. Clicar seleciona. */
+/** Tempo jogado: o servidor ou modpack selecionado em destaque e os outros embaixo, do mais jogado ao menos. Clicar seleciona. */
 function PlayTimePanel({ className }: { className?: string }) {
-  const instances = useLauncher(useShallow((s) => s.servers.filter((x) => x.kind === 'instance')))
+  const servers = useLauncher((s) => s.servers)
   const serverId = useLauncher((s) => s.serverId)
   const selectServer = useLauncher((s) => s.selectServer)
   const locked = useLauncher((s) => isBusy(s.launch.state))
-  if (instances.length === 0) return null
-  const rows = instances
-    .map((s) => ({ server: s, ms: backend().instanceSettings(s.id).playTimeMs }))
+  const rows = servers
+    .map((s) => ({ server: s, ms: backend().playTimeMs(s.id) }))
     .sort((a, b) => Number(b.server.id === serverId) - Number(a.server.id === serverId) || b.ms - a.ms)
     .slice(0, 5)
 
@@ -263,7 +262,6 @@ export function HomePage() {
   const selectProfile = useLauncher((s) => s.selectProfile)
   const locked = useLauncher((s) => isBusy(s.launch.state))
   const tasks = useLauncher(useShallow((s) => s.tasks.filter((x) => x.status === 'active')))
-  const hasInstances = useLauncher((s) => s.servers.some((x) => x.kind === 'instance'))
 
   if (!server || !profile) {
     return <p className="p-6 text-sm text-muted-foreground">{t('Nenhum servidor disponível na distribuição.')}</p>
@@ -381,7 +379,7 @@ export function HomePage() {
               </div>
             )}
           </Panel>
-          <NewsPanel className={hasInstances ? undefined : 'md:col-span-2'} />
+          <NewsPanel />
           <PlayTimePanel />
         </div>
       </div>

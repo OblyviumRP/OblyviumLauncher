@@ -174,6 +174,19 @@ impl Config {
         }
     }
 
+    /// Tempo jogado nos servidores oficiais, em ms, por id do servidor. Fora dos padrões: só existe depois de jogar.
+    pub fn play_times(&self) -> std::collections::BTreeMap<String, f64> {
+        self.value["playTime"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect()
+    }
+
+    pub fn add_play_time(&mut self, server: &str, ms: f64) {
+        let cur = self.value["playTime"][server].as_f64().unwrap_or(0.0);
+        if !self.value["playTime"].is_object() {
+            self.value["playTime"] = json!({});
+        }
+        self.value["playTime"][server] = json!(cur + ms);
+    }
+
     pub fn value(&self) -> &Value {
         &self.value
     }
@@ -214,6 +227,16 @@ pub(crate) fn test_config(mut value: Value) -> Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_time_adds_per_server() {
+        let mut c = test_config(serde_json::json!({}));
+        assert!(c.play_times().is_empty());
+        c.add_play_time("oblyvium", 1000.0);
+        c.add_play_time("oblyvium", 500.0);
+        c.add_play_time("vulkan", 10.0);
+        assert_eq!(c.play_times(), [("oblyvium".to_string(), 1500.0), ("vulkan".to_string(), 10.0)].into());
+    }
 
     #[test]
     fn selected_instance_round_trips() {

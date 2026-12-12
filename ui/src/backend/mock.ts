@@ -526,6 +526,7 @@ export function createMockBackend(): Backend {
     pendingModpacks: async () => [],
     exportMrpack: async () => null,
     instanceSettings: (id) => instSettings[id],
+    playTimeMs: (id) => instSettings[id]?.playTimeMs ?? (id.length % 3) * 2_700_000,
     async updateInstance(id, patch) {
       const s = servers.find((x) => x.id === id)
       if (s && patch.name) s.name = patch.name

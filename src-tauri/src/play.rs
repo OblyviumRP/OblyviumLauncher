@@ -375,7 +375,7 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
     }
     let spawned = game::spawn(
         &game::Spawn { command: &command, stdin: &ticket::stdin(saved.as_ref()), natives: Some(&natives), player, started_at, modpack: false },
-        sink(app.clone(), ev.clone(), exit_info),
+        official_sink(app, ev, exit_info, &server_id, started_at),
     );
     let g = match spawned {
         Ok(g) => g,
@@ -438,6 +438,26 @@ fn add_play_time(data: &Path, id: &str, started_at: SystemTime) {
 }
 
 /// O Jogar de um modpack dos jogadores (`launchInstance` da 5.x), sem ticket e sem Discord do jogo.
+/// O `sink` de um servidor oficial, somando o tempo de jogo na config antes de avisar a tela (que relê a lista).
+fn official_sink(app: &AppHandle, ev: &Channel<PlayEvent>, info: ExitInfo, server_id: &str, started_at: SystemTime) -> game::Sink {
+    let inner = sink(app.clone(), ev.clone(), info);
+    let (app, id) = (app.clone(), server_id.to_string());
+    Arc::new(move |e| {
+        if let game::Event::Exit(x) = &e {
+            if x.started {
+                let ms = started_at.elapsed().unwrap_or_default().as_millis() as f64;
+                if let Err(err) = commands::update(&app.state::<AppState>(), |c| {
+                    c.add_play_time(&id, ms);
+                    Ok(())
+                }) {
+                    eprintln!("[jogo] tempo de jogo não gravado: {err}");
+                }
+            }
+        }
+        inner(e)
+    })
+}
+
 /// O que a instalação de um modpack do jogador deixa pronto para abrir o jogo.
 struct Installed {
     data: PathBuf,
