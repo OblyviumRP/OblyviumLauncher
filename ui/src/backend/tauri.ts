@@ -111,6 +111,7 @@ function instanceSettingsOf(i: InstanceRaw): InstanceSettings {
     lastPlayed: i.lastPlayed as string | null,
     created: i.created as string,
     source: i.source ? { name: i.source.name ?? null, version: i.source.version ?? null, projectId: i.source.projectId ?? null } : null,
+    preset: i.preset ?? null,
   }
 }
 
@@ -553,6 +554,11 @@ export async function createTauriBackend(): Promise<Backend> {
       enqueue(() => invoke<GameSettings>('set_game_setting', { key, value }))
         .then((s) => { snap.gameSettings = s })
         .catch(fail('set_game_setting'))
+    },
+    async setPerformancePreset(id) {
+      const s = await enqueue(() => invoke<GameSettings>('set_game_setting', { key: 'performancePreset', value: id }))
+      snap.gameSettings = s
+      return { ...s }
     },
     language: () => snap.language,
     setLanguage(lang) {

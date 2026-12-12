@@ -1314,7 +1314,13 @@ export function createElectronBackend(): Backend {
         width: ConfigManager.getGameWidth(),
         height: ConfigManager.getGameHeight(),
         fullscreen: ConfigManager.getFullscreen(),
+        // A 5.x não tem predefinições: tudo é Personalizado.
+        performancePreset: 'custom',
+        suggestedPreset: 'custom',
       }
+    },
+    async setPerformancePreset() {
+      return this.gameSettings()
     },
     setGameSetting(key, value) {
       if (key === 'maxRamGB') ConfigManager.setGlobalMaxRAM(Number(value))

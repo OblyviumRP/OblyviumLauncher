@@ -6,6 +6,7 @@ import { backend, type ContentType, type LoaderId, type ServerInfo } from '@/bac
 import { ImagePick } from '@/components/shared/create-instance-dialog'
 import { useInstanceActions } from '@/components/shared/instance-actions'
 import { useMemoryField } from '@/components/shared/memory-field'
+import { PresetPicker } from '@/components/shared/preset-picker'
 import { Card, EmptyState } from '@/components/shared/page'
 import { PlayButton } from '@/components/shared/play-button'
 import { ServerArt, ServerIcon } from '@/components/shared/server-art'
@@ -356,6 +357,20 @@ function JavaMemory({ server, onChanged }: { server: ServerInfo; onChanged: () =
         <h3 className="text-sm font-semibold">{t('Java e memória')}</h3>
         <p className="text-xs text-muted-foreground">{t('No seu modpack tudo é livre. O launcher baixa sozinho o Java certo para a versão do Minecraft.')}</p>
       </div>
+      <PresetPicker
+        value={s.preset ?? 'custom'}
+        suggested={g.suggestedPreset}
+        systemGb={g.systemRamGB}
+        onPick={async (id) => {
+          try {
+            await backend().updateInstance(server.id, { preset: id })
+            onChanged()
+            toast.success(t('Predefinição aplicada'))
+          } catch (err) {
+            showError(err)
+          }
+        }}
+      />
       {memory.field}
       <label className="flex flex-col gap-1.5 text-sm">
         {t('Argumentos da JVM')}

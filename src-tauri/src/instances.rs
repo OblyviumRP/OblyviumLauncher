@@ -300,8 +300,27 @@ pub async fn export_mrpack(app: AppHandle, state: State<'_, AppState>, id: Strin
 pub async fn update_instance(app: AppHandle, state: State<'_, AppState>, id: String, patch: Value) -> Result<DistroView, UserErr> {
     let _hold = if changes_version(&patch) && is_selected(&state, &id) { Some(play::hold(&state, "Feche o jogo antes de trocar a versão.")?) } else { None };
     let data = play::data_dir(&state)?;
-    store::update(&data, &id, &patch).map_err(|e| store_err("Não foi possível salvar", e))?;
+    let current = store::get(&data, &id).ok_or_else(|| UserErr::new("Não foi possível salvar", "Este modpack foi apagado."))?;
+    let patch = store::with_preset(&patch, &current, launcher_core::config::ram::total_memory());
+    let saved = store::update(&data, &id, &patch).map_err(|e| store_err("Não foi possível salvar", e))?;
+    if let Some(spec) = saved.preset.as_deref().filter(|_| patch.get("preset").is_some()).and_then(launcher_core::config::preset::spec) {
+        if let Err(e) = apply_preset_options(&data, &id, &spec) {
+            eprintln!("[modpacks] options.txt do preset não gravado: {e}");
+        }
+    }
     view(&app, &state)
+}
+
+/// Distância de renderização e gráficos do preset, só com Sodium ou Embeddium (sem eles o preset mexe só na memória).
+fn apply_preset_options(data: &Path, id: &str, spec: &launcher_core::config::preset::Spec) -> Result<(), String> {
+    let game = store::game_dir(data, id).map_err(|e| e.to_string())?;
+    let mods: Vec<String> = fs::read_dir(game.join("mods")).map(|rd| rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()).unwrap_or_default();
+    if !launcher_core::config::preset::has_render_mod(&mods) {
+        return Ok(());
+    }
+    let file = game.join("options.txt");
+    let old = fs::read_to_string(&file).unwrap_or_default();
+    launcher_core::download::write_atomic(&file, launcher_core::config::preset::apply_options(&old, spec).as_bytes())
 }
 
 #[tauri::command]

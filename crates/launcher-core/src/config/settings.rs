@@ -35,6 +35,9 @@ pub struct GameSettings {
     pub width: u64,
     pub height: u64,
     pub fullscreen: bool,
+    /// `light`, `balanced`, `high` ou `custom`; quem já usava o launcher fica em `custom`.
+    pub performance_preset: String,
+    pub suggested_preset: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -118,7 +121,25 @@ impl Config {
             width: self.read("game", "resWidth").as_u64().unwrap_or(1280),
             height: self.read("game", "resHeight").as_u64().unwrap_or(720),
             fullscreen: self.read("game", "fullscreen").as_bool().unwrap_or(false),
+            performance_preset: self.performance_preset(),
+            suggested_preset: super::preset::suggested(total_mem).into(),
         }
+    }
+
+    pub fn performance_preset(&self) -> String {
+        self.read("game", "performancePreset").as_str().filter(|p| super::preset::is_valid(p)).unwrap_or(super::preset::CUSTOM).into()
+    }
+
+    /// Escolher um preset grava a memória dele (até o que o PC aguenta); `custom` só marca, sem mexer em nada.
+    pub fn set_performance_preset(&mut self, id: &str, total_mem: u64) -> Result<(), InvalidSetting> {
+        if !super::preset::is_valid(id) {
+            return Err(invalid("performancePreset"));
+        }
+        if let Some(gb) = super::preset::ram_gb(id, total_mem) {
+            self.write("game", "maxRAM", gb.into());
+        }
+        self.write("game", "performancePreset", id.into());
+        Ok(())
     }
 
     pub fn set_game_setting(&mut self, key: &str, value: &Value) -> Result<(), InvalidSetting> {
@@ -126,6 +147,8 @@ impl Config {
             "maxRamGB" => {
                 let gb = value.as_f64().filter(|gb| *gb > 0.0).ok_or_else(|| invalid(key))?;
                 self.write("game", "maxRAM", gb.into());
+                // Memória à mão: deixa de ser um preset.
+                self.write("game", "performancePreset", super::preset::CUSTOM.into());
             }
             "width" | "height" => {
                 // as_u64 recusa negativo e fração, como o validateGameWidth/Height da 5.x.
@@ -192,7 +215,7 @@ mod tests {
         );
         assert_eq!(
             keys(serde_json::to_value(c.game_settings(&[], 16 * ram::GB)).unwrap()),
-            ["maxRamGB", "ramMinGB", "ramMaxGB", "ramRecommendedGB", "systemRamGB", "width", "height", "fullscreen"]
+            ["maxRamGB", "ramMinGB", "ramMaxGB", "ramRecommendedGB", "systemRamGB", "width", "height", "fullscreen", "performancePreset", "suggestedPreset"]
         );
     }
 
@@ -238,6 +261,21 @@ mod tests {
         assert_eq!(g.max_ram_gb, g.ram_recommended_gb);
         c.set_game_setting("maxRamGB", &json!(64)).unwrap();
         assert_eq!(c.game_settings(&[], 16 * ram::GB).max_ram_gb, 12.0);
+    }
+
+    #[test]
+    fn preset_writes_its_memory_and_a_manual_change_makes_it_custom() {
+        let mut c = config(json!({ "settings": { "game": { "maxRAM": 5 } } }));
+        assert_eq!(c.game_settings(&[], 16 * ram::GB).performance_preset, "custom", "quem já usava fica em Personalizado");
+        assert_eq!(c.game_settings(&[], 16 * ram::GB).suggested_preset, "balanced");
+        c.set_performance_preset("high", 16 * ram::GB).unwrap();
+        let g = c.game_settings(&[], 16 * ram::GB);
+        assert_eq!((g.performance_preset.as_str(), g.max_ram_gb), ("high", 6.0));
+        c.set_game_setting("maxRamGB", &json!(7)).unwrap();
+        assert_eq!(c.game_settings(&[], 16 * ram::GB).performance_preset, "custom");
+        c.set_performance_preset("custom", 16 * ram::GB).unwrap();
+        assert_eq!(c.game_settings(&[], 16 * ram::GB).max_ram_gb, 7.0, "Personalizado não mexe na memória");
+        assert!(c.set_performance_preset("turbo", 16 * ram::GB).is_err());
     }
 
     #[test]

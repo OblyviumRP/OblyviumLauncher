@@ -138,7 +138,11 @@ pub fn set_game_setting(state: State<'_, AppState>, key: String, value: Value) -
     let d = distro(&state);
     let total = ram::total_memory();
     let c = update(&state, |c| {
-        c.set_game_setting(&key, &value).map_err(|e| e.to_string())?;
+        match key.as_str() {
+            "performancePreset" => c.set_performance_preset(value.as_str().unwrap_or_default(), total),
+            _ => c.set_game_setting(&key, &value),
+        }
+        .map_err(|e| e.to_string())?;
         // Como na 5.x: memória e janela globais valem para todos os perfis.
         if let Some(d) = &d {
             sync::apply_game_settings(c, d, total);

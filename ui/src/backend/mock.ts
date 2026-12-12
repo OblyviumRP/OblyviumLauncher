@@ -107,7 +107,8 @@ const settings: LauncherSettings = {
   launcherOnPlay: 'tray',
   dataDirectory: '~/.oblyviumlauncher',
 }
-const game: GameSettings = { maxRamGB: 6, ramMinGB: 3, ramMaxGB: 12, ramRecommendedGB: 6, systemRamGB: 16, width: 1280, height: 720, fullscreen: false }
+const game: GameSettings = { maxRamGB: 6, ramMinGB: 3, ramMaxGB: 12, ramRecommendedGB: 6, systemRamGB: 16, width: 1280, height: 720, fullscreen: false, performancePreset: 'custom', suggestedPreset: 'balanced' }
+const PRESET_RAM_GB = { light: 3, balanced: 4, high: 6 } as const
 const profileSettings: Record<string, ProfileSettings> = {}
 function ps(key: string): ProfileSettings {
   profileSettings[key] ??= { javaPath: null, javaSupported: '>=17.x' }
@@ -401,7 +402,12 @@ export function createMockBackend(): Backend {
     profileSettings: (serverId, profileId) => ({ ...ps(key(serverId, profileId)) }),
     gameSettings: () => ({ ...game }),
     setGameSetting(k, v) {
-      Object.assign(game, { [k]: v })
+      Object.assign(game, { [k]: v }, k === 'maxRamGB' ? { performancePreset: 'custom' } : {})
+    },
+    async setPerformancePreset(id) {
+      game.performancePreset = id
+      if (id !== 'custom') game.maxRamGB = PRESET_RAM_GB[id]
+      return { ...game }
     },
     language: () => lang,
     setLanguage(l) {
@@ -516,7 +522,8 @@ export function createMockBackend(): Backend {
     async updateInstance(id, patch) {
       const s = servers.find((x) => x.id === id)
       if (s && patch.name) s.name = patch.name
-      instSettings[id] = { ...instSettings[id], ...patch }
+      const preset = patch.preset && patch.preset !== 'custom' ? { ramMb: PRESET_RAM_GB[patch.preset] * 1024, jvmArgs: '-XX:+UseG1GC' } : patch.ramMb !== undefined || patch.jvmArgs !== undefined ? { preset: null } : {}
+      instSettings[id] = { ...instSettings[id], ...patch, ...preset }
     },
     setInstanceIcon: async () => undefined,
     clearInstanceIcon: async () => undefined,

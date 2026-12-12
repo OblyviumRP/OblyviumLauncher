@@ -2,9 +2,10 @@ import { Copy, FolderOpen, MoreHorizontal, Pencil, Play, SlidersHorizontal, Tras
 import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
-import { backend, type ServerInfo } from '@/backend'
+import { backend, type PerformancePreset, type ServerInfo } from '@/backend'
 import { useInstanceActions } from '@/components/shared/instance-actions'
 import { useMemoryField } from '@/components/shared/memory-field'
+import { PresetPicker } from '@/components/shared/preset-picker'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -32,8 +33,21 @@ function QuickSettings({ server, onClose }: { server: ServerInfo; onClose: () =>
     }
   }
 
+  const g = backend().gameSettings()
+  const pick = async (id: PerformancePreset) => {
+    try {
+      await backend().updateInstance(server.id, { preset: id })
+      refreshServers()
+      toast.success(t('Predefinição aplicada'))
+      onClose()
+    } catch (err) {
+      showError(err)
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
+      <PresetPicker value={s.preset ?? 'custom'} suggested={g.suggestedPreset} systemGb={g.systemRamGB} onPick={(id) => void pick(id)} />
       {memory.field}
       <label className="flex items-center justify-between gap-2 text-sm">
         {t('Tela cheia')}

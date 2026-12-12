@@ -40,7 +40,15 @@ fn main() {
             let dir = launcher_dir();
             // Até a Fase 7 o launcher em Tauri não leva a config nem a pasta de dados da 5.x.
             // Pasta de dados padrão dentro da pasta do launcher de teste: até a Fase 7 nada vai para a da 5.x.
-            let loaded = launcher_core::config::load(&dir, &dir, false)?;
+            let mut loaded = launcher_core::config::load(&dir, &dir, false)?;
+            // Instalação nova começa no preset sugerido para o PC; quem já tinha config fica em Personalizado.
+            if loaded.first_launch {
+                let total = launcher_core::config::ram::total_memory();
+                let suggested = launcher_core::config::preset::suggested(total);
+                if loaded.config.set_performance_preset(suggested, total).is_ok() {
+                    loaded.config.save()?;
+                }
+            }
             // O ouvinte do menu da bandeja é global e nunca sai: registrar uma vez só, não a cada hide_to_tray.
             app.on_menu_event(|app, e| match e.id().as_ref() {
                 "open" => tray::show_launcher(app),

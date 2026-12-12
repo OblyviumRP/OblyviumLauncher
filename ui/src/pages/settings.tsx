@@ -7,6 +7,7 @@ import { logoutAccount } from '@/components/layout/account-switcher'
 import { Avatar } from '@/components/shared/avatar'
 import { OblyviumMark } from '@/components/shared/oblyvium-mark'
 import { Card } from '@/components/shared/page'
+import { PresetPicker } from '@/components/shared/preset-picker'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -88,6 +89,19 @@ function GameSettingsSection() {
   return (
     <div className="flex flex-col">
       <p className="border-b border-border py-3.5 text-sm text-muted-foreground">{t('Estas opções valem para todos os servidores. O Java fica por servidor, em Gerenciar → Configurações.')}</p>
+      <div className="flex flex-col gap-3 border-b border-border py-4">
+        <span className="text-sm font-medium">{t('Desempenho')}</span>
+        <PresetPicker
+          value={g.performancePreset}
+          suggested={g.suggestedPreset}
+          systemGb={g.systemRamGB}
+          onPick={async (id) => {
+            const next = await backend().setPerformancePreset(id)
+            setRam(next.maxRamGB)
+            setRev((r) => r + 1)
+          }}
+        />
+      </div>
       <div className="flex flex-col gap-3 border-b border-border py-4">
         <div className="flex items-baseline justify-between">
           <span className="text-sm font-medium">{t('Memória máxima')}</span>

@@ -18,9 +18,9 @@ pub const ICON_MAX: u64 = 5 * 1024 * 1024;
 const META: &str = "instancia.json";
 /// Marca de modpack ainda sendo importado: fora da lista até ficar pronto (não dá para jogar nem apagar no meio).
 pub(crate) const IMPORTING: &str = ".importando";
-const EDITABLE: [&str; 13] = [
+const EDITABLE: [&str; 14] = [
     "name", "mcVersion", "loader", "loaderVersion", "ramMb", "jvmArgs", "javaPath", "width", "height", "fullscreen",
-    "lastPlayed", "playTimeMs", "source",
+    "lastPlayed", "playTimeMs", "source", "preset",
 ];
 
 /// Um modpack, na forma do `normalize` da 5.x (as chaves do arquivo são estas, em camelCase).
@@ -46,6 +46,9 @@ pub struct Instance {
     pub height: Option<u64>,
     pub fullscreen: bool,
     pub source: Option<Value>,
+    /// Predefinição de desempenho escolhida (`light`, `balanced`, `high`); sem ela, Personalizado.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
 }
 
 /// O JS grava `1500`, não `1500.0`.
@@ -169,7 +172,33 @@ pub fn normalize(raw: &Value, id: &str) -> Option<Instance> {
         height: positive_round(g("height")),
         fullscreen: g("fullscreen") == &Value::Bool(true),
         source: Some(g("source")).filter(|s| s.is_object() || s.is_array()).cloned(),
+        preset: g("preset").as_str().filter(|p| crate::config::preset::spec(p).is_some()).map(String::from),
     })
+}
+
+/// O que um patch do modpack grava de fato: um preset traz a memória e os argumentos dele; memória ou
+/// argumentos diferentes dos atuais (sem preset no mesmo patch) voltam para Personalizado.
+pub fn with_preset(patch: &Value, current: &Instance, total_mem: u64) -> Value {
+    let mut out = patch.clone();
+    let Some(obj) = out.as_object_mut() else { return out };
+    match patch.get("preset").and_then(Value::as_str) {
+        Some(id) => match (crate::config::preset::spec(id), crate::config::preset::ram_gb(id, total_mem)) {
+            (Some(spec), Some(gb)) => {
+                obj.insert("ramMb".into(), ((gb * 1024.0).round() as u64).into());
+                obj.insert("jvmArgs".into(), spec.jvm_args.into());
+            }
+            _ => {
+                obj.insert("preset".into(), Value::Null);
+            }
+        },
+        None if patch.get("ramMb").is_some_and(|v| v.as_u64() != current.ram_mb)
+            || patch.get("jvmArgs").is_some_and(|v| v.as_str().unwrap_or("") != current.jvm_args) =>
+        {
+            obj.insert("preset".into(), Value::Null);
+        }
+        None => {}
+    }
+    out
 }
 
 fn write_meta(data: &Path, inst: &Instance) -> Result<(), StoreError> {
@@ -385,6 +414,23 @@ mod tests {
         assert_eq!(validate_name(&"😀".repeat(20)), Some("😀".repeat(20)), "emoji conta 2, como no JS");
         assert_eq!(validate_name(&"😀".repeat(21)), None);
         assert_eq!(validate_name("\u{feff}x\u{feff}"), Some("x".into()), "trim do JS tira o BOM");
+    }
+
+    #[test]
+    fn preset_brings_its_memory_and_args_and_manual_edits_make_it_custom() {
+        let gb = crate::config::ram::GB;
+        let cur = normalize(&json!({ "preset": "high", "ramMb": 6144, "jvmArgs": "-Xss2m" }), "x").unwrap();
+        let with_preset = |p: &Value, total| with_preset(p, &cur, total);
+        let p = with_preset(&json!({ "preset": "balanced" }), 16 * gb);
+        assert_eq!(p["ramMb"], 4096);
+        assert_eq!(p["jvmArgs"], crate::config::preset::spec("balanced").unwrap().jvm_args);
+        assert_eq!(with_preset(&json!({ "preset": "custom" }), 16 * gb), json!({ "preset": null }));
+        assert_eq!(with_preset(&json!({ "ramMb": 5000 }), 16 * gb), json!({ "ramMb": 5000, "preset": null }));
+        assert_eq!(with_preset(&json!({ "fullscreen": true }), 16 * gb), json!({ "fullscreen": true }), "outra chave não mexe no preset");
+        let same = json!({ "ramMb": 6144, "jvmArgs": "-Xss2m", "width": 800 });
+        assert_eq!(with_preset(&same, 16 * gb), same, "Salvar com a mesma memória e argumentos não tira o preset");
+        assert_eq!(normalize(&json!({ "preset": "turbo" }), "x").unwrap().preset, None);
+        assert_eq!(normalize(&json!({ "preset": "high" }), "x").unwrap().preset.as_deref(), Some("high"));
     }
 
     #[test]

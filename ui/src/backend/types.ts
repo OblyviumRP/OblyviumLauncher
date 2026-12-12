@@ -39,9 +39,11 @@ export type InstanceSettings = {
   lastPlayed: string | null
   created: string
   source: { name: string | null; version: string | null; projectId: string | null } | null
+  /** Predefinição de desempenho; sem ela (ou `null`), Personalizado. */
+  preset?: PerformancePreset | null
 }
 
-export type InstancePatch = Partial<Pick<InstanceSettings, 'mcVersion' | 'loader' | 'loaderVersion' | 'ramMb' | 'jvmArgs' | 'javaPath' | 'width' | 'height' | 'fullscreen'>> & { name?: string }
+export type InstancePatch = Partial<Pick<InstanceSettings, 'mcVersion' | 'loader' | 'loaderVersion' | 'ramMb' | 'jvmArgs' | 'javaPath' | 'width' | 'height' | 'fullscreen' | 'preset'>> & { name?: string }
 
 export type WorldInfo = { folder: string; lastPlayed: number; iconUrl: string | null }
 
@@ -101,7 +103,11 @@ export type GameSettings = {
   width: number
   height: number
   fullscreen: boolean
+  performancePreset: PerformancePreset
+  suggestedPreset: PerformancePreset
 }
+
+export type PerformancePreset = 'light' | 'balanced' | 'high' | 'custom'
 
 export type LauncherSettings = {
   discordPresence: boolean
@@ -319,6 +325,8 @@ export interface Backend {
   profileSettings(serverId: string, profileId: string): ProfileSettings
   gameSettings(): GameSettings
   setGameSetting(key: 'maxRamGB' | 'width' | 'height' | 'fullscreen', value: number | boolean): void
+  /** Grava a memória do preset em todos os servidores oficiais; devolve as configurações já com ela. */
+  setPerformancePreset(id: PerformancePreset): Promise<GameSettings>
   language(): string | null
   setLanguage(lang: string): void
   openDataFolder(): void
