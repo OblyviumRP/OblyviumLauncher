@@ -18,6 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
+import { lastPlayedLabel, playTimeLabel } from '@/lib/play-time'
 import { cn, formatDate } from '@/lib/utils'
 import { isBusy, useLauncher } from '@/store/launcher'
 import { ContentTable, kinds, Logs, Screenshots } from './profile'
@@ -462,6 +463,9 @@ export function InstancePage({ server }: { server: ServerInfo }) {
               <Badge>Minecraft {server.mcVersion}</Badge>
               {s.loaderVersion && <Badge tone="primary">{server.loader} {s.loaderVersion}</Badge>}
             </div>
+            <p className="font-mono text-2xs text-muted-2">
+              {[playTimeLabel(s.playTimeMs), lastPlayedLabel(s.lastPlayed, new Date())].filter(Boolean).join(' · ')}
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Tooltip content={t('Abrir pasta do modpack')} side="top">
