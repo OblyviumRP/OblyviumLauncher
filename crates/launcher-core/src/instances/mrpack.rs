@@ -18,8 +18,8 @@ use std::sync::atomic::AtomicBool;
 
 const INDEX: &str = "modrinth.index.json";
 const ALLOWED_HOSTS: [&str; 4] = ["cdn.modrinth.com", "github.com", "raw.githubusercontent.com", "gitlab.com"];
-const LOADER_DEPS: [(&str, &str); 2] = [("fabric-loader", "fabric"), ("forge", "forge")];
-const UNSUPPORTED_DEPS: [(&str, &str); 2] = [("neoforge", "NeoForge"), ("quilt-loader", "Quilt")];
+const LOADER_DEPS: [(&str, &str); 3] = [("fabric-loader", "fabric"), ("forge", "forge"), ("neoforge", "neoforge")];
+const UNSUPPORTED_DEPS: [(&str, &str); 1] = [("quilt-loader", "Quilt")];
 const EXPORT_DIRS: [&str; 7] = ["mods", "resourcepacks", "shaderpacks", "config", "defaultconfigs", "kubejs", "scripts"];
 const CONTENT_DIRS: [&str; 3] = ["mods", "resourcepacks", "shaderpacks"];
 /// Desvio aprovado: a 5.x lia o índice e as entradas sem limite.
@@ -324,6 +324,7 @@ pub async fn export_file(m: &Modrinth, data: &Path, id: &str, dest: &Path, versi
     match inst.loader.as_str() {
         "fabric" => deps["fabric-loader"] = json!(inst.loader_version),
         "forge" => deps["forge"] = json!(inst.loader_version),
+        "neoforge" => deps["neoforge"] = json!(inst.loader_version),
         _ => {}
     }
     let count = files.len();
@@ -372,7 +373,7 @@ pub async fn install_from_modrinth(
         return Err(MrpackError::NotModpack);
     }
     let ver = m.modpack_version(&project.id).await.map_err(MrpackError::Content)?;
-    let Some(ver) = ver else { return Err(MrpackError::UnsupportedLoader("NeoForge/Quilt".into())) };
+    let Some(ver) = ver else { return Err(MrpackError::UnsupportedLoader("Quilt".into())) };
     let file = ver.files.iter().find(|f| f.primary).or(ver.files.first()).ok_or(MrpackError::NotModpack)?;
     // O id vira nome de arquivo: só letras e números.
     if ver.id.is_empty() || !ver.id.chars().all(|c| c.is_ascii_alphanumeric()) {
@@ -466,13 +467,17 @@ mod tests {
     }
 
     #[test]
-    fn describe_reads_loader_and_refuses_neoforge() {
+    fn describe_reads_loader_and_refuses_quilt() {
         let tmp = tempfile::tempdir().unwrap();
         let i = describe(&pack(tmp.path(), Some(index(json!([]))), &[])).unwrap();
         assert_eq!((i.name.as_str(), i.mc_version.as_str(), i.loader.as_str(), i.loader_version.as_deref(), i.files), ("Pack", "1.20.1", "fabric", Some("0.16.0"), 0));
         let mut neo = index(json!([]));
-        neo["dependencies"]["neoforge"] = json!("21.0");
-        assert_eq!(describe(&pack(tmp.path(), Some(neo), &[])).unwrap_err(), MrpackError::UnsupportedLoader("NeoForge".into()));
+        neo["dependencies"] = json!({ "minecraft": "1.21.1", "neoforge": "21.1.77" });
+        let n = describe(&pack(tmp.path(), Some(neo), &[])).unwrap();
+        assert_eq!((n.loader.as_str(), n.loader_version.as_deref()), ("neoforge", Some("21.1.77")));
+        let mut quilt = index(json!([]));
+        quilt["dependencies"]["quilt-loader"] = json!("0.26");
+        assert_eq!(describe(&pack(tmp.path(), Some(quilt), &[])).unwrap_err(), MrpackError::UnsupportedLoader("Quilt".into()));
         assert_eq!(describe(&pack(tmp.path(), None, &[("a", b"")])).unwrap_err(), MrpackError::NotMrpack);
         let mut other = index(json!([]));
         other["game"] = json!("x");

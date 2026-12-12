@@ -52,7 +52,7 @@ pub struct FileEntry {
 fn instance_err(title: &str, e: MrpackError) -> UserErr {
     let text = match &e {
         MrpackError::UnsupportedLoader(l) => {
-            return UserErr::new(title, "Modpacks de {loader} ainda não são suportados. Use Fabric, Forge ou vanilla.").with_var("loader", l);
+            return UserErr::new(title, "Modpacks de {loader} ainda não são suportados. Use Fabric, Forge, NeoForge ou vanilla.").with_var("loader", l);
         }
         MrpackError::Content(c) => return content::err(title, c.clone()),
         MrpackError::NotMrpack => "O arquivo não é um modpack do Modrinth (.mrpack).",

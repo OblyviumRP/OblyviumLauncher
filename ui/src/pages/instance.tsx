@@ -31,6 +31,7 @@ const loaders: { id: LoaderId; label: string }[] = [
   { id: 'vanilla', label: 'Vanilla' },
   { id: 'fabric', label: 'Fabric' },
   { id: 'forge', label: 'Forge' },
+  { id: 'neoforge', label: 'NeoForge' },
 ]
 
 function formatSize(bytes: number) {

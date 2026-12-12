@@ -131,7 +131,7 @@ function inst(id: string) {
   return i
 }
 
-const LOADER_LABEL: Record<string, string> = { vanilla: 'Vanilla', fabric: 'Fabric', forge: 'Forge' }
+const LOADER_LABEL: Record<string, string> = { vanilla: 'Vanilla', fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge' }
 
 function iconUrl(i: any): string | null {
   const p = Instancias.iconPath(dataDir(), i)

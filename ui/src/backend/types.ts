@@ -23,7 +23,7 @@ export type ServerInfo = {
   kind: 'official' | 'instance'
 }
 
-export type LoaderId = 'vanilla' | 'fabric' | 'forge'
+export type LoaderId = 'vanilla' | 'fabric' | 'forge' | 'neoforge'
 
 export type InstanceSettings = {
   mcVersion: string

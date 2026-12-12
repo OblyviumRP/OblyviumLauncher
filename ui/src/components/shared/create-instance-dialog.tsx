@@ -17,6 +17,7 @@ const loaders: { id: LoaderId; label: string }[] = [
   { id: 'vanilla', label: 'Vanilla' },
   { id: 'fabric', label: 'Fabric' },
   { id: 'forge', label: 'Forge' },
+  { id: 'neoforge', label: 'NeoForge' },
 ]
 
 export function ImagePick({ url, onPick, onClear, size = 'size-20' }: { url: string | null; onPick: () => void; onClear?: () => void; size?: string }) {
