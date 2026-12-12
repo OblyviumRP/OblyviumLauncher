@@ -26,7 +26,8 @@ pub fn tail(text: &str) -> &str {
         return &text[by_lines..];
     }
     // Corte por tamanho: começa na linha seguinte, para não mandar meia linha.
-    let start = text[by_bytes..].find('\n').map_or(text.len(), |i| by_bytes + i + 1);
+    // Busca nos bytes: `by_bytes` pode cair no meio de um caractere, e '\n' nunca está dentro de um.
+    let start = text.as_bytes()[by_bytes..].iter().position(|&b| b == b'\n').map_or(text.len(), |i| by_bytes + i + 1);
     &text[start..]
 }
 
@@ -66,6 +67,8 @@ mod tests {
         assert!(cut.starts_with(char::is_numeric), "começa no início de uma linha");
         let wide = "é".repeat(MAX_BYTES) + "\nfim";
         assert_eq!(tail(&wide), "fim", "corte por tamanho cai numa linha inteira, nunca no meio de um caractere");
+        let odd = "é".repeat(MAX_BYTES) + "\nfim!";
+        assert_eq!(tail(&odd), "fim!", "corte em posição ímpar, no meio de um 'é'");
     }
 
     #[tokio::test]
