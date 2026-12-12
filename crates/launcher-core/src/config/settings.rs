@@ -16,6 +16,8 @@ pub struct LauncherSettings {
     pub auto_connect: bool,
     pub launcher_on_play: String,
     pub data_directory: String,
+    /// Baixar a atualização dos servidores oficiais com o launcher parado (ligado por padrão).
+    pub background_updates: bool,
 }
 
 /// Mesmo formato de `GameSettings` em `ui/src/backend/types.ts`.
@@ -75,13 +77,14 @@ impl Config {
             auto_connect: self.read("game", "autoConnectServer").as_bool().unwrap_or(false),
             launcher_on_play: on_play.unwrap_or(if hide { "tray" } else { "keep" }).to_string(),
             data_directory: self.read("launcher", "dataDirectory").as_str().unwrap_or_default().to_string(),
+            background_updates: self.read("launcher", "backgroundUpdates").as_bool().unwrap_or(true),
         }
     }
 
     /// `dataDirectory` não muda por aqui: a 5.x só mostra a pasta.
     pub fn set_launcher_setting(&mut self, key: &str, value: &Value) -> Result<(), InvalidSetting> {
         match key {
-            "discordPresence" | "allowPrerelease" | "autoConnect" => {
+            "discordPresence" | "allowPrerelease" | "autoConnect" | "backgroundUpdates" => {
                 let on = value.as_bool().ok_or_else(|| invalid(key))?;
                 match key {
                     "autoConnect" => self.write("game", "autoConnectServer", on.into()),
@@ -211,12 +214,21 @@ mod tests {
         let keys = |v: Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
         assert_eq!(
             keys(serde_json::to_value(c.launcher_settings()).unwrap()),
-            ["discordPresence", "allowPrerelease", "autoConnect", "launcherOnPlay", "dataDirectory"]
+            ["discordPresence", "allowPrerelease", "autoConnect", "launcherOnPlay", "dataDirectory", "backgroundUpdates"]
         );
         assert_eq!(
             keys(serde_json::to_value(c.game_settings(&[], 16 * ram::GB)).unwrap()),
             ["maxRamGB", "ramMinGB", "ramMaxGB", "ramRecommendedGB", "systemRamGB", "width", "height", "fullscreen", "performancePreset", "suggestedPreset"]
         );
+    }
+
+    #[test]
+    fn background_updates_default_on_and_off_is_saved() {
+        let mut c = config(json!({}));
+        assert!(c.launcher_settings().background_updates);
+        c.set_launcher_setting("backgroundUpdates", &json!(false)).unwrap();
+        assert!(!c.launcher_settings().background_updates);
+        assert_eq!(c.value()["settings"]["launcher"]["backgroundUpdates"], false);
     }
 
     #[test]

@@ -44,6 +44,10 @@ pub struct PlayState {
     pub(crate) last_exit: Mutex<Option<LastExit>>,
     /// A última falha ao abrir, para o relatório de falha (`lastFailure` da 5.x).
     pub(crate) last_failure: Mutex<Option<launcher_core::crash::collect::Failure>>,
+    /// Download em segundo plano: o Jogar e as outras tarefas marcam para ele parar.
+    pub(crate) bg_cancel: Mutex<Arc<AtomicBool>>,
+    /// Preso enquanto o download em segundo plano roda; o Jogar espera ele soltar antes de conferir os arquivos.
+    pub(crate) bg: tokio::sync::Mutex<()>,
 }
 
 /// O que o relatório precisa saber da última saída do jogo.
@@ -709,6 +713,7 @@ pub(crate) fn hold<'a>(state: &'a AppState, message: &str) -> Result<Hold<'a>, U
     if lock(&state.play.game).is_some() || state.play.busy.swap(true, SeqCst) {
         return Err(UserErr::new("Jogo aberto", message));
     }
+    lock(&state.play.bg_cancel).store(true, SeqCst);
     Ok(Hold(state))
 }
 
@@ -722,6 +727,7 @@ fn begin(state: &AppState) -> Option<Arc<AtomicBool>> {
     if lock(&state.play.game).is_some() || state.play.busy.swap(true, SeqCst) {
         return None;
     }
+    lock(&state.play.bg_cancel).store(true, SeqCst);
     let cancel = Arc::new(AtomicBool::new(false));
     *lock(&state.play.cancel) = cancel.clone();
     Some(cancel)
@@ -730,6 +736,7 @@ fn begin(state: &AppState) -> Option<Arc<AtomicBool>> {
 #[tauri::command]
 pub async fn play(app: AppHandle, state: State<'_, AppState>, events: Channel<PlayEvent>) -> Result<bool, UserErr> {
     let Some(cancel) = begin(&state) else { return Ok(false) };
+    drop(state.play.bg.lock().await);
     let chosen = commands::lock(&state).selected_instance().map(str::to_string);
     let result = match &chosen {
         Some(id) => run_instance(&app, &state, &events, &cancel, id).await,
@@ -751,6 +758,7 @@ pub async fn play(app: AppHandle, state: State<'_, AppState>, events: Channel<Pl
 #[tauri::command]
 pub async fn verify_files(app: AppHandle, state: State<'_, AppState>, events: Channel<PlayEvent>) -> Result<bool, UserErr> {
     let Some(cancel) = begin(&state) else { return Ok(false) };
+    drop(state.play.bg.lock().await);
     let instance = commands::lock(&state).selected_instance().map(str::to_string);
     let result = match (&instance, data_dir(&state)) {
         // O Reparar de um modpack do jogador: refaz os hashes de Mojang, loader e bibliotecas (o Java só é procurado e testado).

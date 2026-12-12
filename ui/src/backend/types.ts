@@ -116,6 +116,8 @@ export type LauncherSettings = {
   /** O que o launcher faz quando o jogo abre. */
   launcherOnPlay: 'tray' | 'minimize' | 'keep'
   dataDirectory: string
+  /** Baixa a atualização dos servidores oficiais com o launcher parado. */
+  backgroundUpdates: boolean
 }
 
 export type Article = { title: string; link: string | null; date: string | null; author: string; summary: string }

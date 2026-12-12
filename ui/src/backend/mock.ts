@@ -106,6 +106,7 @@ const settings: LauncherSettings = {
   autoConnect: true,
   launcherOnPlay: 'tray',
   dataDirectory: '~/.oblyviumlauncher',
+  backgroundUpdates: true,
 }
 const game: GameSettings = { maxRamGB: 6, ramMinGB: 3, ramMaxGB: 12, ramRecommendedGB: 6, systemRamGB: 16, width: 1280, height: 720, fullscreen: false, performancePreset: 'custom', suggestedPreset: 'balanced' }
 const PRESET_RAM_GB = { light: 3, balanced: 4, high: 6 } as const

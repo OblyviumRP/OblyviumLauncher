@@ -1275,6 +1275,8 @@ export function createElectronBackend(): Backend {
         autoConnect: ConfigManager.getAutoConnect(),
         launcherOnPlay: ConfigManager.getLauncherOnPlay(),
         dataDirectory: ConfigManager.getDataDirectory(),
+        // A 5.x não baixa em segundo plano.
+        backgroundUpdates: false,
       }
     },
     setLauncherSetting(key, value) {

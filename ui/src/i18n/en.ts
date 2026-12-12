@@ -607,6 +607,8 @@ export const en: Record<string, string> = {
   "Predefinição de desempenho": "Performance preset",
   "Sugerido para este PC ({gb} GB): {preset}": "Suggested for this PC ({gb} GB): {preset}",
   "à mão": "by hand",
+  "Baixar atualizações dos servidores em segundo plano": "Download server updates in the background",
+  "Com o launcher aberto e o jogo fechado, baixa a nova versão dos servidores oficiais para o Jogar ficar mais rápido.": "With the launcher open and the game closed, downloads the new version of the official servers so Play is faster.",
   "Seus modpacks": "Your modpacks",
   "Seções do modpack": "Modpack sections",
   "Tamanho de janela próprio": "Own window size",

@@ -72,6 +72,36 @@ pub async fn run(job: &Job<'_>, ev: &Events<'_>) -> Result<Report, String> {
     result
 }
 
+/// Atualizar em segundo plano: baixa o que falta da Mojang e da pasta comum do pack, poucos arquivos por vez,
+/// e grava no mesmo cache de verificação que o Jogar usa. Não mexe na pasta do jogo (mods do perfil, conteúdo).
+pub async fn prefetch(job: &Job<'_>) -> Result<usize, String> {
+    let common = job.data.join("common");
+    let game_dir = instance::game_dir(job.data, job.profile, job.server.id())
+        .ok_or_else(|| format!("Pasta inválida para o servidor {} no perfil {}.", job.server.id(), job.profile))?;
+    let mut targets = mojang::assets(job.client, job.mojang, &common, job.server.mc_version(), mojang::os(), mojang::node_arch()).await?;
+    targets.extend(only_under(files::pack(job.server, &common, &game_dir).assets, &common));
+    let cache = Mutex::new(VerifyCache::load(job.cache));
+    let bad = blocking(|| verify::invalid_until(&targets, verify::Mode::Quick, &cache, &|_, _| {}, job.cancel));
+    let result = if bad.is_empty() || job.cancel.load(Relaxed) {
+        Ok(0)
+    } else {
+        let low = engine::Options { concurrency: 3, ..engine::Options::default() };
+        engine::download_all(job.client, &bad, &low, job.cancel, &|_| {}).await.map_err(|e| e.to_string()).map(|_| {
+            verify::remember(&cache, &bad);
+            bad.len()
+        })
+    };
+    if let Err(e) = cache.into_inner().unwrap_or_else(PoisonError::into_inner).save(job.cache) {
+        eprintln!("[prepare] não gravou o cache de verificação: {e}");
+    }
+    result
+}
+
+/// Só os arquivos dentro de `dir` (a pasta comum): o resto é da pasta do jogo.
+fn only_under(assets: Vec<Asset>, dir: &Path) -> Vec<Asset> {
+    assets.into_iter().filter(|a| a.path.starts_with(dir)).collect()
+}
+
 /// O hash de milhares de arquivos (o Verificar refaz todos) não pode parar uma thread do runtime do Tauri.
 pub(crate) fn blocking<T>(f: impl FnOnce() -> T) -> T {
     match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
@@ -149,6 +179,18 @@ async fn run_steps(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn background_keeps_only_files_in_the_common_folder() {
+        let asset = |p: &str| Asset { url: String::new(), path: PathBuf::from(p), size: None, hash: None };
+        let kept = only_under(vec![asset("/d/common/libraries/a.jar"), asset("/d/instances/rp/mods/b.jar"), asset("/d/commonx/c.jar")], Path::new("/d/common"));
+        assert_eq!(kept.iter().map(|a| a.path.clone()).collect::<Vec<_>>(), [PathBuf::from("/d/common/libraries/a.jar")]);
+    }
+
+    fn _prefetch_is_send(job: &Job<'_>) {
+        _assert_send(prefetch(job));
+    }
 
     // O Jogar roda dentro de um comando async do Tauri: o futuro precisa ser Send.
     fn _assert_send<T: Send>(_: T) {}

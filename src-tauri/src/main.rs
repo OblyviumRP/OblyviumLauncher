@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod background;
 mod commands;
 mod content;
 mod crash;
@@ -85,6 +86,7 @@ fn main() {
                 window = window.initialization_script(FPS_PROBE);
             }
             window.build()?;
+            background::start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
