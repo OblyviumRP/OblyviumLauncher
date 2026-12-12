@@ -252,6 +252,16 @@ pub fn latest_log(state: State<'_, AppState>, server_id: String, profile_id: Str
     Ok(fs::read(file).ok().map(|b| log_tail(&String::from_utf8_lossy(&b))))
 }
 
+/// Log ao mclo.gs sem os tokens das contas e com a pasta do usuário trocada por `~`.
+#[tauri::command]
+pub async fn share_log(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<String, UserErr> {
+    let clean = launcher_core::mclogs::clean(&text, &crate::crash::redactor(&commands::lock(&state)));
+    let client = launcher_core::download::client(&app.package_info().version.to_string()).map_err(|e| UserErr::new(SHARE_FAILED, e))?;
+    launcher_core::mclogs::upload(&client, launcher_core::mclogs::API, &clean).await.map_err(|e| UserErr::new(SHARE_FAILED, e))
+}
+
+const SHARE_FAILED: &str = "Não foi possível compartilhar o log";
+
 /// Escolher arquivos e copiar para a pasta do tipo, por cima do que tiver o mesmo nome. `title` vem traduzido da tela.
 #[tauri::command(async)]
 pub fn upload_content(app: AppHandle, state: State<'_, AppState>, server_id: String, profile_id: String, kind: Kind, title: String) -> Result<usize, UserErr> {

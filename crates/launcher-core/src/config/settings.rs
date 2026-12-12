@@ -18,6 +18,8 @@ pub struct LauncherSettings {
     pub data_directory: String,
     /// Baixar a atualização dos servidores oficiais com o launcher parado (ligado por padrão).
     pub background_updates: bool,
+    /// O jogador marcou "não perguntar de novo" no aviso do mclo.gs.
+    pub share_log_warned: bool,
 }
 
 /// Mesmo formato de `GameSettings` em `ui/src/backend/types.ts`.
@@ -78,13 +80,14 @@ impl Config {
             launcher_on_play: on_play.unwrap_or(if hide { "tray" } else { "keep" }).to_string(),
             data_directory: self.read("launcher", "dataDirectory").as_str().unwrap_or_default().to_string(),
             background_updates: self.read("launcher", "backgroundUpdates").as_bool().unwrap_or(true),
+            share_log_warned: self.read("launcher", "shareLogWarned").as_bool().unwrap_or(false),
         }
     }
 
     /// `dataDirectory` não muda por aqui: a 5.x só mostra a pasta.
     pub fn set_launcher_setting(&mut self, key: &str, value: &Value) -> Result<(), InvalidSetting> {
         match key {
-            "discordPresence" | "allowPrerelease" | "autoConnect" | "backgroundUpdates" => {
+            "discordPresence" | "allowPrerelease" | "autoConnect" | "backgroundUpdates" | "shareLogWarned" => {
                 let on = value.as_bool().ok_or_else(|| invalid(key))?;
                 match key {
                     "autoConnect" => self.write("game", "autoConnectServer", on.into()),
@@ -214,7 +217,7 @@ mod tests {
         let keys = |v: Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
         assert_eq!(
             keys(serde_json::to_value(c.launcher_settings()).unwrap()),
-            ["discordPresence", "allowPrerelease", "autoConnect", "launcherOnPlay", "dataDirectory", "backgroundUpdates"]
+            ["discordPresence", "allowPrerelease", "autoConnect", "launcherOnPlay", "dataDirectory", "backgroundUpdates", "shareLogWarned"]
         );
         assert_eq!(
             keys(serde_json::to_value(c.game_settings(&[], 16 * ram::GB)).unwrap()),

@@ -12,6 +12,7 @@ pub mod instance;
 pub mod instances;
 pub mod java;
 pub mod launch;
+pub mod mclogs;
 pub mod modrinth;
 pub mod mojang;
 pub mod prepare;

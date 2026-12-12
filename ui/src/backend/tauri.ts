@@ -362,6 +362,7 @@ export async function createTauriBackend(): Promise<Backend> {
     openExternal(url) {
       invoke('open_external', { url }).catch(fail('open_external'))
     },
+    shareLog: (text) => invoke<string>('share_log', { text }).catch(rethrow('Não foi possível compartilhar o log')),
     async launch(h) {
       try {
         return await invoke<boolean>('play', { events: playChannel(h) })

@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { backend, type AdditionsInclude, type ContentFile, type ContentType, type PackMod, type ProfileInfo } from '@/backend'
+import { ShareLogButton } from '@/components/shared/share-log-button'
 import { Card, EmptyState } from '@/components/shared/page'
 import { PlayButton } from '@/components/shared/play-button'
 import { ProfileIcon, profileIcons, profileLabel } from '@/components/shared/profile-icon'
@@ -345,6 +346,7 @@ export function Logs({ serverId, profileId, report = false }: { serverId: string
         >
           <Copy /> {t('Copiar')}
         </Button>
+        {data && <ShareLogButton text={() => data} />}
         <Button variant="secondary" onClick={() => backend().openGameFolder(serverId, profileId, 'logs')}>
           <FolderOpen /> {t('Abrir pasta')}
         </Button>

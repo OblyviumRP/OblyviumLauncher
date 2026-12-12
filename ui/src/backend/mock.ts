@@ -107,6 +107,7 @@ const settings: LauncherSettings = {
   launcherOnPlay: 'tray',
   dataDirectory: '~/.oblyviumlauncher',
   backgroundUpdates: true,
+  shareLogWarned: false,
 }
 const game: GameSettings = { maxRamGB: 6, ramMinGB: 3, ramMaxGB: 12, ramRecommendedGB: 6, systemRamGB: 16, width: 1280, height: 720, fullscreen: false, performancePreset: 'custom', suggestedPreset: 'balanced' }
 const PRESET_RAM_GB = { light: 3, balanced: 4, high: 6 } as const
@@ -475,6 +476,7 @@ export function createMockBackend(): Backend {
     openExternal(url) {
       window.open(url, '_blank', 'noopener')
     },
+    shareLog: async () => 'https://mclo.gs/exemplo',
     toggleMaximize() {
       maximized = !maximized
       maximizedListeners.forEach((cb) => cb(maximized))

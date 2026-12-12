@@ -1277,6 +1277,7 @@ export function createElectronBackend(): Backend {
         dataDirectory: ConfigManager.getDataDirectory(),
         // A 5.x não baixa em segundo plano.
         backgroundUpdates: false,
+        shareLogWarned: false,
       }
     },
     setLauncherSetting(key, value) {
@@ -1551,6 +1552,9 @@ export function createElectronBackend(): Backend {
       } catch {
         return null
       }
+    },
+    shareLog: async () => {
+      throw new UserError('Não disponível', 'Compartilhar log só existe no launcher 6.0.')
     },
     openExternal(url) {
       try {

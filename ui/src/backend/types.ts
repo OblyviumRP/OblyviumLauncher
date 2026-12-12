@@ -118,6 +118,8 @@ export type LauncherSettings = {
   dataDirectory: string
   /** Baixa a atualização dos servidores oficiais com o launcher parado. */
   backgroundUpdates: boolean
+  /** "Não perguntar de novo" no aviso antes de mandar o log ao mclo.gs. */
+  shareLogWarned: boolean
 }
 
 export type Article = { title: string; link: string | null; date: string | null; author: string; summary: string }
@@ -360,6 +362,8 @@ export interface Backend {
   installUpdate(): void | Promise<void>
   changelog(): Promise<ChangelogRelease | null>
   openExternal(url: string): void
+  /** Manda o log (já sem tokens e sem a pasta do usuário) ao mclo.gs e devolve o link. */
+  shareLog(text: string): Promise<string>
   showFile(path: string): void
   /** Maximiza ou restaura a janela, como o botão do Windows. */
   toggleMaximize(): void

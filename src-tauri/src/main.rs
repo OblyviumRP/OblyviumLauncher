@@ -143,6 +143,7 @@ fn main() {
             content::open_game_folder,
             content::screenshots,
             content::latest_log,
+            content::share_log,
             content::upload_content,
             content::show_file,
             content::content_categories,
