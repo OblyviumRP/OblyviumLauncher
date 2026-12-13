@@ -36,4 +36,93 @@ function verifyMinisign(data, signatureB64, publicKeyB64, version) {
     if(signed == null || signed.slice('version:'.length) !== version) throw new Error(`signed version ${signed} is not ${version}`)
 }
 
-module.exports = { PUBLIC_KEY, verifyMinisign }
+const FEED_URL = 'https://launcher.oblyvium.com.br/updates/latest-tauri-beta.json'
+const FEED_ORIGIN = 'https://launcher.oblyvium.com.br'
+const SITE_URL = 'https://oblyvium.com.br/launcher'
+const MAX_BYTES = 300 * 1024 * 1024
+const BAD_SIGNATURE = 'O instalador do beta não passou na conferência. Tente de novo mais tarde.'
+const DOWNLOAD_FAILED = 'Não foi possível baixar o beta. Tente de novo mais tarde.'
+
+function platformKey(platform, arch) {
+    if(arch !== 'x64') return null
+    return { win32: 'windows-x86_64', linux: 'linux-x86_64' }[platform] || null
+}
+
+function fromOrigin(url, origin) {
+    try {
+        const u = new URL(url)
+        return u.origin === origin && !u.username && !u.password
+    } catch { return false }
+}
+
+const validVersion = (v) => typeof v === 'string' && /^\d+\.\d+\.\d+-beta\.\d+$/.test(v)
+
+function pickEntry(feed, key) {
+    const entry = feed?.platforms?.[key]
+    if(!validVersion(feed?.version) || typeof entry?.url !== 'string' || typeof entry?.signature !== 'string') return null
+    if(!fromOrigin(entry.url, FEED_ORIGIN)) return null
+    return { version: feed.version, url: entry.url, signature: entry.signature }
+}
+
+async function fetchFeed() {
+    const got = require('got')
+    return (await got.get(FEED_URL, { responseType: 'json', timeout: 10000, retry: 0 })).body
+}
+
+// null when there is nothing to offer, including a feed that is down or broken.
+async function checkInvite({ fetchJson = fetchFeed, platform = process.platform, arch = process.arch } = {}) {
+    try {
+        const feed = await fetchJson()
+        if(!validVersion(feed?.version)) return null
+        const key = platformKey(platform, arch)
+        if(key == null) return { kind: 'site', version: feed.version }
+        const entry = pickEntry(feed, key)
+        return entry && { kind: 'install', version: entry.version }
+    } catch(err) {
+        console.warn('[tauribeta] feed:', err.message)
+        return null
+    }
+}
+
+// Downloads to dest.part, checks the signature and only then moves it to dest.
+// origin/publicKey exist for the tests (local server, own key).
+async function downloadVerified(entry, dest, onProgress, { origin = FEED_ORIGIN, publicKey = PUBLIC_KEY } = {}) {
+    const fs = require('fs-extra')
+    const got = require('got')
+    const { pipeline } = require('stream/promises')
+    if(!fromOrigin(entry.url, origin)) throw new Error(DOWNLOAD_FAILED)
+    const part = `${dest}.part`
+    try {
+        await fs.ensureDir(require('path').dirname(dest))
+        const stream = got.stream(entry.url, {
+            headers: { 'user-agent': 'OblyviumRP/OblyviumLauncher' },
+            timeout: { lookup: 10000, connect: 15000, secureConnect: 15000, response: 30000, socket: 30000 },
+            retry: 0
+        })
+        stream.on('response', (res) => {
+            if(Number(res.headers['content-length']) > MAX_BYTES) stream.destroy(new Error('installer bigger than 300 MB'))
+        })
+        stream.on('downloadProgress', ({ transferred, percent }) => {
+            if(transferred > MAX_BYTES) stream.destroy(new Error('installer bigger than 300 MB'))
+            else onProgress(Math.floor(percent * 100))
+        })
+        await pipeline(stream, fs.createWriteStream(part))
+    } catch(err) {
+        await fs.remove(part).catch(() => {})
+        console.warn('[tauribeta] download:', err.message)
+        throw new Error(DOWNLOAD_FAILED)
+    }
+    try {
+        // shortcut: reads the whole file to check it, switch to a stream if the installer passes 300 MB.
+        verifyMinisign(await fs.readFile(part), entry.signature, publicKey, entry.version)
+    } catch(err) {
+        await fs.remove(part).catch(() => {})
+        console.warn('[tauribeta] signature:', err.message)
+        throw new Error(BAD_SIGNATURE)
+    }
+    await fs.move(part, dest, { overwrite: true })
+    onProgress(100)
+    return dest
+}
+
+module.exports = { PUBLIC_KEY, FEED_URL, SITE_URL, verifyMinisign, platformKey, pickEntry, checkInvite, downloadVerified }

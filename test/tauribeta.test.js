@@ -85,3 +85,108 @@ test('public_key_constant_parses', () => {
     assert.equal(raw.subarray(0, 2).toString(), 'Ed')
     assert.equal(Buffer.from(raw.subarray(2, 10)).reverse().toString('hex').toUpperCase(), '49E3A96FF49883D0')
 })
+
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const http = require('http')
+const { platformKey, pickEntry, checkInvite, downloadVerified } = require('../app/assets/js/tauribeta')
+
+test('platformKey', () => {
+    assert.equal(platformKey('win32', 'x64'), 'windows-x86_64')
+    assert.equal(platformKey('linux', 'x64'), 'linux-x86_64')
+    assert.equal(platformKey('darwin', 'arm64'), null)
+    assert.equal(platformKey('win32', 'arm64'), null)
+})
+
+const feedWith = (url, version = '6.0.0-beta.6') => ({ version, platforms: { 'windows-x86_64': { url, signature: 'c2ln' } } })
+const goodUrl = 'https://launcher.oblyvium.com.br/updates/tauri/beta/setup.exe'
+
+test('pickEntry_accepts_the_official_host', () => {
+    assert.deepEqual(pickEntry(feedWith(goodUrl), 'windows-x86_64'), { version: '6.0.0-beta.6', url: goodUrl, signature: 'c2ln' })
+})
+
+test('pickEntry_refuses_anything_else', () => {
+    assert.equal(pickEntry(feedWith('http://launcher.oblyvium.com.br/updates/x.exe'), 'windows-x86_64'), null)
+    assert.equal(pickEntry(feedWith('https://evil.example/x.exe'), 'windows-x86_64'), null)
+    assert.equal(pickEntry(feedWith('https://u@launcher.oblyvium.com.br/x.exe'), 'windows-x86_64'), null)
+    assert.equal(pickEntry(feedWith(goodUrl, '6.0.0'), 'windows-x86_64'), null)
+    assert.equal(pickEntry(feedWith(goodUrl), 'linux-x86_64'), null)
+    assert.equal(pickEntry(null, 'windows-x86_64'), null)
+})
+
+test('checkInvite_returns_null_when_the_feed_fails', async () => {
+    assert.equal(await checkInvite({ fetchJson: async () => { throw new Error('offline') }, platform: 'win32', arch: 'x64' }), null)
+    assert.equal(await checkInvite({ fetchJson: async () => 'not json', platform: 'win32', arch: 'x64' }), null)
+})
+
+test('checkInvite_gives_install_on_windows', async () => {
+    assert.deepEqual(await checkInvite({ fetchJson: async () => feedWith(goodUrl), platform: 'win32', arch: 'x64' }), { kind: 'install', version: '6.0.0-beta.6' })
+})
+
+test('checkInvite_gives_site_on_mac', async () => {
+    assert.deepEqual(await checkInvite({ fetchJson: async () => feedWith(goodUrl), platform: 'darwin', arch: 'arm64' }), { kind: 'site', version: '6.0.0-beta.6' })
+})
+
+// Serves `body` (or a fake huge Content-Length) on 127.0.0.1 for the download tests.
+async function serve(t, body, { hugeLength = false } = {}) {
+    const server = http.createServer((req, res) => {
+        if(hugeLength) { res.writeHead(200, { 'Content-Length': String(300 * 1024 * 1024 + 1) }); res.write('x'); return }
+        res.end(body)
+    })
+    await new Promise(r => server.listen(0, '127.0.0.1', r))
+    t.after(() => { server.closeAllConnections(); server.close() })
+    return `http://127.0.0.1:${server.address().port}`
+}
+
+function tmpDest() {
+    return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tauribeta-')), 'beta.exe')
+}
+
+test('downloadVerified_writes_the_verified_file', async (t) => {
+    const k = makeKey()
+    const origin = await serve(t, data)
+    const entry = { version: '6.0.0-beta.6', url: `${origin}/b.exe`, signature: signMinisign(data, k.privateKey, k.keyId, comment) }
+    const dest = tmpDest()
+    const seen = []
+    assert.equal(await downloadVerified(entry, dest, p => seen.push(p), { origin, publicKey: k.publicB64 }), dest)
+    assert.deepEqual(fs.readFileSync(dest), data)
+    assert.ok(!fs.existsSync(dest + '.part'))
+    assert.equal(seen.at(-1), 100)
+})
+
+test('downloadVerified_removes_the_part_on_a_bad_signature', async (t) => {
+    const k = makeKey()
+    const origin = await serve(t, Buffer.from('trocado no caminho'))
+    const entry = { version: '6.0.0-beta.6', url: `${origin}/b.exe`, signature: signMinisign(data, k.privateKey, k.keyId, comment) }
+    const dest = tmpDest()
+    await assert.rejects(downloadVerified(entry, dest, () => {}, { origin, publicKey: k.publicB64 }),
+        { message: 'O instalador do beta não passou na conferência. Tente de novo mais tarde.' })
+    assert.ok(!fs.existsSync(dest))
+    assert.ok(!fs.existsSync(dest + '.part'))
+})
+
+test('downloadVerified_replaces_an_existing_file', async (t) => {
+    const k = makeKey()
+    const origin = await serve(t, data)
+    const entry = { version: '6.0.0-beta.6', url: `${origin}/b.exe`, signature: signMinisign(data, k.privateKey, k.keyId, comment) }
+    const dest = tmpDest()
+    fs.writeFileSync(dest, 'beta antigo')
+    await downloadVerified(entry, dest, () => {}, { origin, publicKey: k.publicB64 })
+    assert.deepEqual(fs.readFileSync(dest), data)
+})
+
+test('downloadVerified_refuses_more_than_300_MB', async (t) => {
+    const k = makeKey()
+    const origin = await serve(t, null, { hugeLength: true })
+    const entry = { version: '6.0.0-beta.6', url: `${origin}/b.exe`, signature: signMinisign(data, k.privateKey, k.keyId, comment) }
+    const dest = tmpDest()
+    await assert.rejects(downloadVerified(entry, dest, () => {}, { origin, publicKey: k.publicB64 }))
+    assert.ok(!fs.existsSync(dest))
+    assert.ok(!fs.existsSync(dest + '.part'))
+})
+
+test('downloadVerified_refuses_a_url_outside_the_origin', async () => {
+    const entry = { version: '6.0.0-beta.6', url: 'https://evil.example/b.exe', signature: 'c2ln' }
+    await assert.rejects(downloadVerified(entry, tmpDest(), () => {}))
+})
