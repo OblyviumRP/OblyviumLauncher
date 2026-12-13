@@ -38,7 +38,6 @@ function verifyMinisign(data, signatureB64, publicKeyB64, version) {
 
 const FEED_URL = 'https://launcher.oblyvium.com.br/updates/latest-tauri-beta.json'
 const FEED_ORIGIN = 'https://launcher.oblyvium.com.br'
-const SITE_URL = 'https://oblyvium.com.br/launcher'
 const MAX_BYTES = 300 * 1024 * 1024
 const BAD_SIGNATURE = 'O instalador do beta não passou na conferência. Tente de novo mais tarde.'
 const DOWNLOAD_FAILED = 'Não foi possível baixar o beta. Tente de novo mais tarde.'
@@ -97,7 +96,11 @@ async function downloadVerified(entry, dest, onProgress, { origin = FEED_ORIGIN,
         const stream = got.stream(entry.url, {
             headers: { 'user-agent': 'OblyviumRP/OblyviumLauncher' },
             timeout: { lookup: 10000, connect: 15000, secureConnect: 15000, response: 30000, socket: 30000 },
-            retry: 0
+            retry: 0,
+            followRedirect: false // the feed points straight at the file; a redirect could leave the official host
+        })
+        stream.on('response', (res) => {
+            if(res.statusCode !== 200) stream.destroy(new Error(`HTTP ${res.statusCode}`))
         })
         stream.on('response', (res) => {
             if(Number(res.headers['content-length']) > MAX_BYTES) stream.destroy(new Error('installer bigger than 300 MB'))
@@ -120,9 +123,30 @@ async function downloadVerified(entry, dest, onProgress, { origin = FEED_ORIGIN,
         console.warn('[tauribeta] signature:', err.message)
         throw new Error(BAD_SIGNATURE)
     }
-    await fs.move(part, dest, { overwrite: true })
+    try {
+        await fs.move(part, dest, { overwrite: true })
+    } catch(err) {
+        await fs.remove(part).catch(() => {})
+        console.warn('[tauribeta] move:', err.message)
+        throw new Error(DOWNLOAD_FAILED)
+    }
     onProgress(100)
     return dest
 }
 
-module.exports = { PUBLIC_KEY, FEED_URL, SITE_URL, verifyMinisign, fetchFeed, platformKey, pickEntry, checkInvite, downloadVerified }
+// Starts the installer apart from the 5.x and resolves once it is still alive after settleMs
+// (or ended with code 0), so the 5.x only quits when something took its place.
+function startInstaller(file, args = [], settleMs = 2000) {
+    return new Promise((resolve, reject) => {
+        const child = require('child_process').spawn(file, args, { detached: true, stdio: 'ignore' })
+        const timer = setTimeout(() => { child.removeAllListeners(); child.unref(); resolve() }, settleMs)
+        child.once('error', (err) => { clearTimeout(timer); reject(err) })
+        child.once('exit', (code) => {
+            clearTimeout(timer)
+            if(code === 0) resolve()
+            else reject(new Error(`installer exited with code ${code}`))
+        })
+    })
+}
+
+module.exports = { PUBLIC_KEY, FEED_URL, verifyMinisign, fetchFeed, platformKey, pickEntry, checkInvite, downloadVerified, startInstaller }

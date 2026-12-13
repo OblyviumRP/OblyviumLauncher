@@ -190,3 +190,42 @@ test('downloadVerified_refuses_a_url_outside_the_origin', async () => {
     const entry = { version: '6.0.0-beta.6', url: 'https://evil.example/b.exe', signature: 'c2ln' }
     await assert.rejects(downloadVerified(entry, tmpDest(), () => {}))
 })
+
+const { startInstaller } = require('../app/assets/js/tauribeta')
+
+test('downloadVerified_refuses_a_redirect_to_another_host', async (t) => {
+    const k = makeKey()
+    const other = await serve(t, data)
+    const server = http.createServer((req, res) => { res.writeHead(302, { Location: `${other}/b.exe` }); res.end() })
+    await new Promise(r => server.listen(0, '127.0.0.1', r))
+    t.after(() => server.close())
+    const origin = `http://127.0.0.1:${server.address().port}`
+    const entry = { version: '6.0.0-beta.6', url: `${origin}/b.exe`, signature: signMinisign(data, k.privateKey, k.keyId, comment) }
+    const dest = tmpDest()
+    await assert.rejects(downloadVerified(entry, dest, () => {}, { origin, publicKey: k.publicB64 }))
+    assert.ok(!fs.existsSync(dest))
+    assert.ok(!fs.existsSync(dest + '.part'))
+})
+
+test('downloadVerified_removes_the_part_when_the_final_move_fails', async (t) => {
+    const k = makeKey()
+    const origin = await serve(t, data)
+    const entry = { version: '6.0.0-beta.6', url: `${origin}/b.exe`, signature: signMinisign(data, k.privateKey, k.keyId, comment) }
+    const dest = tmpDest()
+    fs.mkdirSync(dest)
+    fs.writeFileSync(path.join(dest, 'busy'), 'x')
+    await assert.rejects(downloadVerified(entry, dest, () => {}, { origin, publicKey: k.publicB64 }))
+    assert.ok(!fs.existsSync(dest + '.part'))
+})
+
+test('startInstaller_rejects_when_it_dies_at_once', async () => {
+    await assert.rejects(startInstaller(process.execPath, ['-e', 'process.exit(3)'], 1500))
+})
+
+test('startInstaller_resolves_while_it_keeps_running', async () => {
+    await startInstaller(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], 500)
+})
+
+test('startInstaller_rejects_a_missing_file', async () => {
+    await assert.rejects(startInstaller(path.join(os.tmpdir(), 'nao-existe-beta.exe'), [], 500))
+})

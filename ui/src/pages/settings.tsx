@@ -2,6 +2,7 @@ import { Bug, ExternalLink, FolderOpen, LogOut, RefreshCw, UserPlus } from 'luci
 import { motion } from 'motion/react'
 import { useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { create } from 'zustand'
 import { backend, type LauncherSettings } from '@/backend'
 import { logoutAccount } from '@/components/layout/account-switcher'
 import { Avatar } from '@/components/shared/avatar'
@@ -162,21 +163,23 @@ function Accounts() {
   )
 }
 
-/** Convite para o launcher 6.0 beta, só com "Receber versões de teste" ligada. */
+// Fora do componente: o download continua se o jogador troca de aba ou desliga a chave,
+// e a 5.x fecha no fim, então o progresso precisa seguir visível.
+const useBetaDownload = create<{ percent: number | null; error: string | null }>(() => ({ percent: null, error: null }))
+
+function installBeta() {
+  useBetaDownload.setState({ percent: 0, error: null })
+  backend()
+    .installBeta((percent) => useBetaDownload.setState({ percent }))
+    .catch((e: unknown) => useBetaDownload.setState({ percent: null, error: e instanceof Error ? e.message : String(e) }))
+}
+
+/** Convite para o launcher 6.0 beta, com "Receber versões de teste" ligada ou durante o download. */
 function BetaInvite() {
   const b = backend()
   const invite = useAsync(() => b.betaInvite(), [])
-  const [percent, setPercent] = useState<number | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { percent, error } = useBetaDownload()
   if (!invite.data) return null
-  const install = () => {
-    setError(null)
-    setPercent(0)
-    b.installBeta(setPercent).catch((e: unknown) => {
-      setPercent(null)
-      setError(e instanceof Error ? e.message : String(e))
-    })
-  }
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border bg-surface-2 p-3">
       <span className="text-sm font-semibold">{t('Launcher 6.0 beta disponível ({v})', { v: invite.data.version })}</span>
@@ -194,7 +197,7 @@ function BetaInvite() {
             <ExternalLink /> {t('Baixar no site')}
           </Button>
         ) : (
-          <Button variant="secondary" onClick={install} disabled={percent !== null}>
+          <Button variant="secondary" onClick={installBeta} disabled={percent !== null}>
             {percent !== null ? t('Baixando o beta… {p}%', { p: percent }) : t('Instalar o beta 6.0')}
           </Button>
         )}
@@ -205,6 +208,7 @@ function BetaInvite() {
 
 function About({ allowPrerelease }: { allowPrerelease: boolean }) {
   const update = useLauncher((s) => s.update)
+  const betaDownloading = useBetaDownload((s) => s.percent !== null)
   const b = backend()
   const notes = useAsync(() => b.changelog(), [])
   const checking = update.state === 'checking'
@@ -240,7 +244,7 @@ function About({ allowPrerelease }: { allowPrerelease: boolean }) {
           </Button>
         )}
       </div>
-      {allowPrerelease && <BetaInvite />}
+      {(allowPrerelease || betaDownloading) && <BetaInvite />}
       {notes.data && (
         <section aria-labelledby="novidades" className="flex flex-col gap-2">
           <h2 id="novidades" className="text-sm font-semibold">

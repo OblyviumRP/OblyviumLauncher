@@ -137,14 +137,10 @@ ipcMain.handle('tauriBeta:install', async (event) => {
         const dest = process.platform === 'win32'
             ? path.join(app.getPath('temp'), 'Oblyvium-Launcher-Beta-Setup.exe')
             : path.join(app.getPath('home'), 'Applications', 'Oblyvium-Launcher-Beta.AppImage')
-        await TauriBeta.downloadVerified(entry, dest, p => event.sender.send('tauriBeta:progress', p))
+        await TauriBeta.downloadVerified(entry, dest, p => { if(!event.sender.isDestroyed()) event.sender.send('tauriBeta:progress', p) })
         if(process.platform !== 'win32') fs.chmodSync(dest, 0o755)
-        await new Promise((resolve, reject) => {
-            const child = require('child_process').spawn(dest, [], { detached: true, stdio: 'ignore' })
-            child.once('error', reject)
-            child.once('spawn', () => { child.unref(); resolve() })
-        })
-        setTimeout(() => app.quit(), 500)
+        await TauriBeta.startInstaller(dest)
+        app.quit()
         return {}
     } catch(err) {
         console.error('[tauribeta]', err)
