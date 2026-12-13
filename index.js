@@ -124,6 +124,36 @@ ipcMain.on('autoUpdateAction', (event, arg, data) => {
             break
     }
 })
+// Invite to the 6.0 beta (Tauri). It installs apart; the 5.x stays installed.
+const TauriBeta = require('./app/assets/js/tauribeta')
+let tauriBetaBusy = false
+ipcMain.handle('tauriBeta:check', () => TauriBeta.checkInvite())
+ipcMain.handle('tauriBeta:install', async (event) => {
+    if(tauriBetaBusy) return { error: 'O beta já está sendo baixado.' }
+    tauriBetaBusy = true
+    try {
+        const entry = TauriBeta.pickEntry(await TauriBeta.fetchFeed(), TauriBeta.platformKey(process.platform, process.arch))
+        if(entry == null) return { error: 'O beta não está disponível para este sistema.' }
+        const dest = process.platform === 'win32'
+            ? path.join(app.getPath('temp'), 'Oblyvium-Launcher-Beta-Setup.exe')
+            : path.join(app.getPath('home'), 'Applications', 'Oblyvium-Launcher-Beta.AppImage')
+        await TauriBeta.downloadVerified(entry, dest, p => event.sender.send('tauriBeta:progress', p))
+        if(process.platform !== 'win32') fs.chmodSync(dest, 0o755)
+        await new Promise((resolve, reject) => {
+            const child = require('child_process').spawn(dest, [], { detached: true, stdio: 'ignore' })
+            child.once('error', reject)
+            child.once('spawn', () => { child.unref(); resolve() })
+        })
+        setTimeout(() => app.quit(), 500)
+        return {}
+    } catch(err) {
+        console.error('[tauribeta]', err)
+        return { error: /^(O instalador|Não foi)/.test(err.message) ? err.message : 'Não foi possível baixar o beta. Tente de novo mais tarde.' }
+    } finally {
+        tauriBetaBusy = false
+    }
+})
+
 // Redirect distribution index event from preloader to renderer.
 ipcMain.on('distributionIndexDone', (event, res) => {
     event.sender.send('distributionIndexDone', res)

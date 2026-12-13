@@ -125,4 +125,4 @@ async function downloadVerified(entry, dest, onProgress, { origin = FEED_ORIGIN,
     return dest
 }
 
-module.exports = { PUBLIC_KEY, FEED_URL, SITE_URL, verifyMinisign, platformKey, pickEntry, checkInvite, downloadVerified }
+module.exports = { PUBLIC_KEY, FEED_URL, SITE_URL, verifyMinisign, fetchFeed, platformKey, pickEntry, checkInvite, downloadVerified }
