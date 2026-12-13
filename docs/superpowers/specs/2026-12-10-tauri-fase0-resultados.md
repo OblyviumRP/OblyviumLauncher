@@ -364,3 +364,19 @@ Para refazer uma publicação, usar "Re-run all jobs", nunca "Re-run failed jobs
 Ficaram (menores): os testes do `publishtauri` não rodam no job de testes da CI; a checagem da versão no nome do arquivo usa `includes` (beta.2 casa com beta.20); o job do feed lê todo `*.json` da pasta; macOS sem `dmg/` não foi testado; o app do Mac não é assinado (Gatekeeper); o `LAUNCHER_PUBLISH_URL` é secret, mas os workflows leem `vars`; o backend não roda testes na CI (`-x test`) e o VacOblyvium não tem CI. Em aberto: qual serviço fica dono das rotas `/api/launcher/*` (backend Java ou o app-integrations do site, que tem as mesmas rotas).
 
 Próximo: 6d (opt-in da 5.x para o beta, com aviso).
+
+## Fase 6d
+
+Plano: `docs/superpowers/plans/2026-12-12-tauri-fase6d.md`. Feito na 5.x, na branch `feat/5x-convite-beta` a partir da `main` (5.4.2), como 5.4.3. Com "Receber versões de teste" ligada, o quadro de Sobre e atualizações mostra "Launcher 6.0 beta disponível" com o aviso de que o beta instala separado e ainda não leva mundos, contas e configurações. No Windows e no Linux, o botão baixa do `latest-tauri-beta.json`, confere a assinatura e abre o instalador (ou o AppImage em `~/Applications`), e a 5.x fecha só depois que o beta ficou de pé por 2 segundos. No Mac, o botão abre `/launcher` no site. A 5.x não é removida (Fase 7).
+
+A conferência é a do tauri-plugin-updater 2.14.1 em Node (`app/assets/js/tauribeta.js`), com a mesma chave pública do `tauri.conf.json`: só o algoritmo `ED`, key id igual, assinatura global sobre o comentário confiável e `version:` igual à do feed. O Electron 39 da 5.x não tem `blake2b512` no `crypto`, por isso entrou o `blakejs` (1.2.1, versão exata). O download só aceita `https://launcher.oblyvium.com.br`, sem redirecionamento, até 300 MB, e passa por `.part` antes de ser trocado.
+
+Commits: 2f06ba8 (assinatura), 1e859cf (feed e download), bdc4491 (tela, IPC e 5.4.3), f04a0fc (correções da revisão final). Testes: 240 passando (1 pulado), os da assinatura também dentro do Electron da 5.4.2 instalada; o instalador real do beta.6 passou na conferência com a chave real e uma versão trocada foi recusada.
+
+Revisão final: nenhum crítico. Corrigido em f04a0fc: o download sumia da tela ao desligar a chave ou trocar de aba, e a 5.x fechava depois sem aviso; um AppImage que morre ao abrir deixava o jogador sem launcher; progresso para janela fechada; redirecionamento para outro host; `.part` sobrando quando a troca falha.
+
+Teste real (Erick, 2026-12-13): a 5.4.3 local, com pasta de dados isolada, mostrou o convite, baixou e abriu o instalador do beta.6, e fechou.
+
+Ficaram: uma mensagem de progresso por pedaço baixado (deveria ser só quando a porcentagem muda); Linux e o botão do Mac sem teste; o instalador fica na pasta temporária depois de instalar.
+
+Próximo: push, PR para `main` e tag `v5.4.3` (com o Erick); depois a Fase 7 (o beta lê mundos, contas e config da 5.x).
