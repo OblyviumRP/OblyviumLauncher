@@ -42,6 +42,9 @@ const external = [
   'Carregando a versão do Minecraft', 'Conferindo os arquivos do jogo', 'Instalando o Forge ({n}/{total})',
   'Baixando os arquivos do modpack', 'Copiando as configurações do modpack',
   'Modpacks de {loader} ainda não são suportados. Use Fabric, Forge ou vanilla.',
+  // Erros do convite do beta 6.0 (index.js, tauribeta.js).
+  'O instalador do beta não passou na conferência. Tente de novo mais tarde.', 'Não foi possível baixar o beta. Tente de novo mais tarde.',
+  'O beta não está disponível para este sistema.', 'O beta já está sendo baixado.',
 ]
 
 const keys = new Set(external)
