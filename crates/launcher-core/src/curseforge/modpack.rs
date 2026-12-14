@@ -193,9 +193,12 @@ pub async fn install(
             data,
             NewInstance { name: &store::utf16_prefix(&title, 40), mc_version: &manifest.mc_version, loader: &manifest.loader, loader_version: manifest.loader_version.as_deref(), source: Some(source) },
         )?;
-        let dir = store::dir(data, &inst.id)?;
+        let (dir, game_dir) = (store::dir(data, &inst.id)?, store::game_dir(data, &inst.id)?);
+        if let Some((bytes, ext)) = &icon {
+            let _ = store::set_icon_bytes(data, &inst.id, bytes, ext);
+        }
         let filled = match fs::write(dir.join(IMPORTING), b"") {
-            Ok(()) => fill(cf, client, data, &inst.id, &manifest, &mut z, icon.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())), cancel, events).await,
+            Ok(()) => fill(cf, client, &game_dir, &manifest, &mut z, cancel, events).await,
             Err(e) => Err(io_err(e)),
         };
         match filled {
@@ -218,7 +221,7 @@ pub async fn install(
     result
 }
 
-fn read_manifest(z: &mut mrpack::Archive) -> Result<Value, MrpackError> {
+pub(crate) fn read_manifest(z: &mut mrpack::Archive) -> Result<Value, MrpackError> {
     let entry = z.by_name(MANIFEST).map_err(|_| MrpackError::NotModpack)?;
     let mut raw = Vec::new();
     entry.take(MAX_INDEX + 1).read_to_end(&mut raw).map_err(io_err)?;
@@ -228,28 +231,34 @@ fn read_manifest(z: &mut mrpack::Archive) -> Result<Value, MrpackError> {
     serde_json::from_slice(&raw).map_err(|_| MrpackError::NotModpack)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn fill(
-    cf: &CurseForge,
-    client: &reqwest::Client,
-    data: &Path,
-    id: &str,
-    manifest: &Manifest,
-    z: &mut mrpack::Archive,
-    icon: Option<(&[u8], &str)>,
-    cancel: &AtomicBool,
-    events: &Events<'_>,
-) -> Result<Vec<Missing>, MrpackError> {
-    let game_dir = store::game_dir(data, id)?;
-    if let Some((bytes, ext)) = icon {
-        let _ = store::set_icon_bytes(data, id, bytes, ext);
-    }
-    (events.status)("Baixando os arquivos do modpack");
+/// Os arquivos e os projetos do manifesto, pelo id.
+async fn lookup(cf: &CurseForge, manifest: &Manifest) -> Result<(HashMap<u64, CfFile>, HashMap<u64, Value>), MrpackError> {
     let ids: Vec<u64> = manifest.files.iter().map(|(_, f)| *f).collect();
-    let files: HashMap<u64, CfFile> = cf.files(&ids).await.map_err(MrpackError::Content)?.into_iter().map(|f| (f.id, f)).collect();
+    let files = cf.files(&ids).await.map_err(MrpackError::Content)?.into_iter().map(|f| (f.id, f)).collect();
     let project_ids: Vec<u64> = manifest.files.iter().map(|(p, _)| *p).collect();
-    let projects: HashMap<u64, Value> = cf.mods(&project_ids).await.map_err(MrpackError::Content)?.into_iter().filter_map(|p| Some((p["id"].as_u64()?, p))).collect();
-    let (items, missing) = plan(cf, manifest, &files, &projects, &game_dir)?;
+    let projects = cf.mods(&project_ids).await.map_err(MrpackError::Content)?.into_iter().filter_map(|p| Some((p["id"].as_u64()?, p))).collect();
+    Ok((files, projects))
+}
+
+/// fileId → (pasta, nome) de cada arquivo do manifesto que o CurseForge ainda conhece.
+pub(crate) async fn file_names(cf: &CurseForge, manifest: &Manifest) -> Result<HashMap<u64, (String, String)>, MrpackError> {
+    let (files, projects) = lookup(cf, manifest).await?;
+    Ok(manifest
+        .files
+        .iter()
+        .filter_map(|(p, f)| {
+            let (kind, folder) = folder_of(projects.get(p));
+            let name = safe_file_name(files.get(f)?.file_name.as_deref(), kind).ok()?;
+            Some((*f, (folder.to_string(), name.to_string())))
+        })
+        .collect())
+}
+
+/// Baixa os arquivos liberados e copia os overrides para `game_dir` (o modpack novo ou a pasta montada da troca).
+pub(crate) async fn fill(cf: &CurseForge, client: &reqwest::Client, game_dir: &Path, manifest: &Manifest, z: &mut mrpack::Archive, cancel: &AtomicBool, events: &Events<'_>) -> Result<Vec<Missing>, MrpackError> {
+    (events.status)("Baixando os arquivos do modpack");
+    let (files, projects) = lookup(cf, manifest).await?;
+    let (items, missing) = plan(cf, manifest, &files, &projects, game_dir)?;
     engine::download_all(client, &items, &Options::default(), cancel, events.progress).await.map_err(|e| match e {
         DlError::Cancelled => MrpackError::Cancelled,
         e => MrpackError::Download(e.to_string()),
@@ -262,7 +271,7 @@ async fn fill(
         if entry.is_dir() || !name.starts_with(&prefix) {
             continue;
         }
-        copy_limited(&mut entry, &join(&game_dir, &name[prefix.len()..])?, MAX_ENTRY, &name)?;
+        copy_limited(&mut entry, &join(game_dir, &name[prefix.len()..])?, MAX_ENTRY, &name)?;
     }
     Ok(missing)
 }
@@ -344,7 +353,10 @@ pub fn take_downloads(data: &Path, id: &str, downloads: &Path) -> Result<Vec<Mis
     }
     if left.is_empty() {
         let _ = fs::remove_file(dir.join(PENDING));
-        fs::remove_file(dir.join(IMPORTING)).map_err(io_err)?;
+        // Instalação ou troca: a marca que existir sai, e o modpack fica pronto para jogar.
+        for mark in [IMPORTING, SWITCHING].map(|m| dir.join(m)).into_iter().filter(|p| p.exists()) {
+            fs::remove_file(mark).map_err(io_err)?;
+        }
     } else {
         fs::write(dir.join(PENDING), serde_json::to_vec(&left).map_err(io_err)?).map_err(io_err)?;
     }
@@ -380,19 +392,23 @@ fn move_file(from: &Path, to: &PathBuf) -> Result<(), MrpackError> {
     fs::remove_file(from).map_err(io_err)
 }
 
-/// Modpacks que ficaram esperando downloads (launcher fechado com a tela aberta): `(id, nome)`.
+/// Instalações que ficaram esperando downloads (launcher fechado com a tela aberta): `(id, nome)`.
+/// Trocas de versão pendentes (`.trocando`) não entram: aparecem pela página do modpack.
 pub fn pending_installs(data: &Path) -> Vec<(String, String)> {
     let Ok(rd) = fs::read_dir(store::root(data)) else { return Vec::new() };
     rd.flatten()
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|id| store::is_id(id) && store::root(data).join(id).join(PENDING).exists())
+        .filter(|id| store::is_id(id) && store::root(data).join(id).join(PENDING).exists() && store::root(data).join(id).join(IMPORTING).exists())
         .filter_map(|id| Some((id.clone(), store::get(data, &id)?.name)))
         .collect()
 }
 
-/// "Cancelar" na tela dos que faltam: o modpack não é criado.
+/// "Cancelar" na tela dos que faltam: na instalação o modpack não é criado; na troca ele volta ao backup.
 pub fn cancel_pending(data: &Path, id: &str) -> Result<(), MrpackError> {
     let dir = store::dir(data, id)?;
+    if dir.join(SWITCHING).exists() {
+        return crate::instances::switch::restore_backup(data, id).map(|_| ());
+    }
     if !dir.join(IMPORTING).exists() {
         return Err(MrpackError::NotFound);
     }

@@ -1,16 +1,18 @@
 //! Versões de um modpack: listar as da fonte e decidir se há uma release nova para avisar.
 
-use crate::curseforge::modpack::{Manifest, PENDING, SWITCHING};
-use crate::download::write_atomic;
-use crate::instances::store::{self, Instance};
+use crate::curseforge::modpack::{self as cfpack, parse_manifest, read_manifest, Manifest, Missing, PENDING, SWITCHING};
+use crate::download::hash::Algo;
+use crate::download::{write_atomic, Events};
+use crate::instances::store::{self, Instance, IMPORTING};
 use crate::curseforge::{self, CurseForge, RELEASE};
 use crate::instances::mrpack::{self, io_err, MrpackError};
 use crate::modrinth::Modrinth;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -324,6 +326,190 @@ pub fn restore_backup(data: &Path, id: &str) -> Result<Instance, MrpackError> {
         let _ = fs::remove_file(dir.join(mark));
     }
     store::get(data, id).ok_or_else(|| io_err("modpack não encontrado depois de restaurar"))
+}
+
+pub struct Switched {
+    pub instance: Instance,
+    /// CurseForge: arquivos bloqueados que o jogador baixa no navegador (o modpack fica com `.trocando`).
+    pub missing: Vec<Missing>,
+}
+
+/// Pastas de conteúdo onde arquivos do pack podem estar com outro nome (atualizados ou `.disabled`).
+const CONTENT: [&str; 3] = ["mods", "resourcepacks", "shaderpacks"];
+
+/// Caminho relativo (com `/`, nome real em disco) → projeto, dos arquivos em `mods/`, `resourcepacks/` e
+/// `shaderpacks/` de `root`. O conteúdo é identificado como está, `.disabled` inclusive.
+async fn owners(m: &Modrinth, cf: &CurseForge, curse: bool, root: &Path) -> Result<HashMap<String, String>, MrpackError> {
+    let rels: Vec<String> = CONTENT
+        .iter()
+        .flat_map(|d| fs::read_dir(root.join(d)).into_iter().flatten().flatten().filter(|e| e.path().is_file()).filter_map(move |e| Some(format!("{d}/{}", e.file_name().into_string().ok()?))))
+        .collect();
+    let paths: Vec<PathBuf> = rels.iter().map(|r| root.join(r)).collect();
+    let project: Vec<Option<String>> = if curse {
+        let found = cf.identify_files(&paths).await.map_err(MrpackError::Content)?;
+        paths.iter().map(|p| found.get(p).and_then(|x| x.project["id"].as_u64()).map(curseforge::to_id)).collect()
+    } else {
+        let found = m.identify_files(&paths).await.map_err(MrpackError::Content)?;
+        paths.iter().map(|p| found.get(p).map(|v| v.project_id.clone())).collect()
+    };
+    Ok(rels.into_iter().zip(project).filter_map(|(r, p)| Some((r, p?))).collect())
+}
+
+/// O que muda no `instancia.json` ao fim da troca.
+struct Outcome {
+    patch: Value,
+    missing: Vec<Missing>,
+}
+
+/// Passos 3 a 7: baixa as duas versões, monta a nova em `stage`, tira o pack antigo e põe o novo.
+#[allow(clippy::too_many_arguments)]
+async fn run(
+    m: &Modrinth,
+    cf: &CurseForge,
+    client: &reqwest::Client,
+    inst: &Instance,
+    (project, current, chosen): (&str, &str, &str),
+    game_dir: &Path,
+    work: &Path,
+    stage: &Path,
+    downloaded: &mut Vec<PathBuf>,
+    url_ok: &(dyn Fn(&str) -> bool + Sync),
+    cancel: &AtomicBool,
+    events: &Events<'_>,
+) -> Result<Outcome, MrpackError> {
+    let curse = curseforge::is_id(project);
+    let name = inst.source.as_ref().map_or(Value::Null, |s| s["name"].clone());
+    (events.status)(&format!("Baixando {}", name.as_str().unwrap_or(&inst.name)));
+    let _ = fs::remove_dir_all(stage);
+    fs::create_dir_all(stage).map_err(io_err)?;
+    let (old, missing, patch) = if curse {
+        let mod_id = curseforge::mod_id_of(project).map_err(MrpackError::Content)?;
+        let parse = |v: &str| v.parse::<u64>().map_err(|_| MrpackError::NotModpack);
+        let (old_id, new_id) = (parse(current)?, parse(chosen)?);
+        let mut zips = Vec::new();
+        for fid in [old_id, new_id] {
+            let file = cf.files(&[fid]).await.map_err(MrpackError::Content)?.into_iter().find(|f| f.id == fid && f.mod_id == mod_id).ok_or(MrpackError::NotModpack)?;
+            let url = cf.checked_url(&file, &Value::Null).map_err(MrpackError::Content)?;
+            let (algo, hash) = curseforge::expected_hash(&file).map_err(MrpackError::Content)?;
+            let tmp = work.join(format!("troca-{}-cf-{fid}.zip", inst.id));
+            downloaded.push(tmp.clone());
+            m.download_checked(&url, &tmp, algo, &hash, &file.display_name).await.map_err(MrpackError::Content)?;
+            zips.push((tmp, file));
+        }
+        let mut z = mrpack::open(&zips[0].0)?;
+        let manifest = parse_manifest(&read_manifest(&mut z)?)?;
+        let old = cf_files(&manifest, &cfpack::file_names(cf, &manifest).await?, &mut z)?;
+        let mut z = mrpack::open(&zips[1].0)?;
+        let manifest = parse_manifest(&read_manifest(&mut z)?)?;
+        let missing = cfpack::fill(cf, client, stage, &manifest, &mut z, cancel, events).await?;
+        let file = &zips[1].1;
+        let patch = json!({ "mcVersion": manifest.mc_version, "loader": manifest.loader, "loaderVersion": manifest.loader_version,
+            "source": { "kind": "curseforge", "projectId": project, "fileId": file.id, "name": name, "version": file.display_name } });
+        (old, missing, patch)
+    } else {
+        let mut packs = Vec::new();
+        for id in [current, chosen] {
+            let v = m.version(id).await.map_err(MrpackError::Content)?;
+            // A versão tem de ser deste projeto; o id vira nome de arquivo: só letras e números.
+            if v.project_id != project || v.id.is_empty() || !v.id.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return Err(MrpackError::NotModpack);
+            }
+            let file = v.primary_file().ok_or(MrpackError::NotModpack)?;
+            if !url_ok(&file.url) {
+                return Err(MrpackError::BadUrl(file.url.clone()));
+            }
+            let tmp = work.join(format!("troca-{}-{}.mrpack", inst.id, v.id));
+            downloaded.push(tmp.clone());
+            let sha512 = file.hashes.get("sha512").map(String::as_str).unwrap_or_default();
+            m.download_checked(&file.url, &tmp, Algo::Sha512, sha512, file.filename.as_deref().unwrap_or_default()).await.map_err(MrpackError::Content)?;
+            packs.push((tmp, v));
+        }
+        let mut z = mrpack::open(&packs[0].0)?;
+        let index = mrpack::read_index(&mut z)?;
+        let mut old = mrpack_files(&index, &mut z)?;
+        let sha1: Vec<String> = index["files"].as_array().into_iter().flatten().filter_map(|f| f["hashes"]["sha1"].as_str().map(String::from)).collect();
+        old.projects = m.projects_by_sha1(&sha1).await.map_err(MrpackError::Content)?.into_values().collect();
+        let mut z = mrpack::open(&packs[1].0)?;
+        let index = mrpack::read_index(&mut z)?;
+        let info = mrpack::describe_index(&index)?;
+        let o = mrpack::ImportOptions { name: None, source: None, icon: None, url_ok, cancel, events };
+        mrpack::fill(client, stage, &index, &mut z, &o).await?;
+        let v = &packs[1].1;
+        let patch = json!({ "mcVersion": info.mc_version, "loader": info.loader, "loaderVersion": info.loader_version,
+            "source": { "kind": "modrinth", "projectId": project, "versionId": v.id, "name": name, "version": v.version_number } });
+        (old, Vec::new(), patch)
+    };
+    (events.status)("Trocando os arquivos do modpack");
+    let disabled = remove_pack(game_dir, &old, &owners(m, cf, curse, game_dir).await?)?;
+    let new_owners = if disabled.is_empty() { HashMap::new() } else { owners(m, cf, curse, stage).await? };
+    for rel in mrpack::list_files(stage, "") {
+        let dest = mrpack::join(game_dir, &rel)?;
+        // Mundos, opções, servidores e capturas do jogador ficam; o do pack só entra se o jogador não tem.
+        if is_kept(&rel) && dest.exists() {
+            continue;
+        }
+        if let Some(dir) = dest.parent() {
+            fs::create_dir_all(dir).map_err(io_err)?;
+        }
+        fs::rename(stage.join(&rel), &dest).map_err(io_err)?;
+    }
+    disable_projects(game_dir, &new_owners, &disabled)?;
+    Ok(Outcome { patch, missing })
+}
+
+/// Troca o modpack para a versão `version_id` da mesma fonte: backup, tira o pack antigo (fica o do jogador),
+/// põe o novo. Qualquer erro volta ao backup. CurseForge com arquivo bloqueado: fica com `.trocando` e
+/// `.faltando.json` até o jogador trazer os arquivos (`take_downloads`) ou cancelar (`cancel_pending`).
+#[allow(clippy::too_many_arguments)]
+pub async fn switch(
+    m: &Modrinth,
+    cf: &CurseForge,
+    client: &reqwest::Client,
+    data: &Path,
+    id: &str,
+    version_id: &str,
+    url_ok: &(dyn Fn(&str) -> bool + Sync),
+    cancel: &AtomicBool,
+    events: &Events<'_>,
+) -> Result<Switched, MrpackError> {
+    let inst = store::get(data, id).ok_or(MrpackError::NotFound)?;
+    let (project, current) = inst.source.as_ref().and_then(installed_version).ok_or(MrpackError::NotModpack)?;
+    if current == version_id {
+        return Ok(Switched { instance: inst, missing: Vec::new() });
+    }
+    let dir = store::dir(data, id)?;
+    if dir.join(IMPORTING).exists() || dir.join(SWITCHING).exists() {
+        return Err(io_err("O modpack ainda está sendo instalado ou trocado de versão."));
+    }
+    (events.status)("Fazendo backup do modpack");
+    make_backup(data, id)?;
+    let (game_dir, work) = (store::game_dir(data, id)?, store::root(data).join(".baixando"));
+    let stage = work.join(format!("troca-{id}"));
+    let mut downloaded = Vec::new();
+    let result = async {
+        let t = run(m, cf, client, &inst, (&project, &current, version_id), &game_dir, &work, &stage, &mut downloaded, url_ok, cancel, events).await?;
+        store::update(data, id, &t.patch)?;
+        // Marcas dentro do bloco: sem elas a troca pela metade pareceria pronta, então falhar aqui também volta.
+        if !t.missing.is_empty() {
+            fs::write(dir.join(PENDING), serde_json::to_vec(&t.missing).map_err(io_err)?).map_err(io_err)?;
+            fs::write(dir.join(SWITCHING), b"").map_err(io_err)?;
+        }
+        Ok(t.missing)
+    }
+    .await;
+    for f in &downloaded {
+        let _ = fs::remove_file(f);
+    }
+    let _ = fs::remove_dir_all(&stage);
+    match result {
+        Ok(missing) => Ok(Switched { instance: store::get(data, id).ok_or(MrpackError::NotFound)?, missing }),
+        Err(e) => {
+            if let Err(back) = restore_backup(data, id) {
+                eprintln!("[modpack] troca de {id} falhou ({e}) e o backup não voltou: {back}");
+            }
+            Err(e)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -712,5 +898,269 @@ mod tests {
         std::fs::remove_dir_all(store::game_dir(d, &i.id).unwrap()).unwrap();
         assert!(make_backup(d, &i.id).is_err());
         assert!(b.join("instancia.json").exists());
+    }
+
+    // --- troca ---
+    use crate::curseforge::modpack::{self as cfpack, MODPACK_CLASS};
+    use crate::download::hash::{hex_of, Algo};
+    use crate::download::Events;
+    use crate::testserver::{serve_fn, Reply, Server};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
+    /// `caminho` ou `caminho+corpo` → (status, corpo); o teste muda à vontade.
+    type Routes = Arc<Mutex<HashMap<String, (u16, Vec<u8>)>>>;
+
+    struct Rig {
+        srv: Server,
+        routes: Routes,
+        m: Modrinth,
+        cf: CurseForge,
+        client: reqwest::Client,
+        data: tempfile::TempDir,
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            let routes: Routes = Default::default();
+            let r = routes.clone();
+            let srv = serve_fn(move |req| {
+                let map = r.lock().unwrap();
+                match map.get(&format!("{}{}", req.path, req.body)).or_else(|| map.get(&req.path)) {
+                    Some((status, body)) => Reply::bytes(*status, body.clone()),
+                    None => Reply::json(404, &json!({})),
+                }
+            });
+            let m = Modrinth::with_api("test", &format!("{}/v2", srv.base)).unwrap();
+            let cf = CurseForge::with_api("test", &format!("{}/api", srv.base), Some(&srv.base)).unwrap();
+            let rig = Rig { srv, routes, m, cf, client: crate::download::client("6.0.0").unwrap(), data: tempfile::tempdir().unwrap() };
+            rig.put("/v2/project/P1", 200, json!({ "id": "P1", "slug": "pack", "title": "Pack", "project_type": "modpack" }).to_string().into_bytes());
+            rig.put("/v2/version_files", 200, b"{}".to_vec());
+            rig.put("/api/v1/fingerprints/432", 200, json!({ "data": { "exactMatches": [] } }).to_string().into_bytes());
+            rig
+        }
+
+        fn put(&self, key: &str, status: u16, body: Vec<u8>) {
+            self.routes.lock().unwrap().insert(key.to_string(), (status, body));
+        }
+
+        fn d(&self) -> &std::path::Path {
+            self.data.path()
+        }
+
+        /// Versão `id` do modpack P1 da Modrinth: `mods/<jar>`, `config/a.toml` = `toml` e as entradas extras.
+        fn mr_version(&self, id: &str, jar: &str, toml: &[u8], extra: &[(&str, &[u8])]) {
+            let base = &self.srv.base;
+            let body = format!("conteudo {jar}").into_bytes();
+            let index = json!({ "formatVersion": 1, "game": "minecraft", "versionId": id, "name": "Pack",
+                "files": [{ "path": format!("mods/{jar}"), "hashes": { "sha1": hex_of(Algo::Sha1, &body) }, "downloads": [format!("{base}/dl/{jar}")] }],
+                "dependencies": { "minecraft": "1.20.1", "fabric-loader": "0.16.0" } });
+            self.put(&format!("/dl/{jar}"), 200, body);
+            let mut entries: Vec<(&str, &[u8])> = vec![("overrides/config/a.toml", toml)];
+            entries.extend_from_slice(extra);
+            let index_text = index.to_string();
+            entries.push(("modrinth.index.json", index_text.as_bytes()));
+            let pack = zip_bytes(&entries);
+            let sha512 = hex_of(Algo::Sha512, &pack);
+            self.put(&format!("/files/{id}.mrpack"), 200, pack);
+            let version = json!({ "id": id, "project_id": "P1", "version_number": format!("{id}.0"), "version_type": "release", "loaders": ["fabric"],
+                "files": [{ "url": format!("{base}/files/{id}.mrpack"), "filename": "p.mrpack", "primary": true, "hashes": { "sha512": sha512 } }] });
+            self.put(&format!("/v2/version/{id}"), 200, version.to_string().into_bytes());
+        }
+
+        fn ok(&self) -> impl Fn(&str) -> bool + Sync + '_ {
+            move |u: &str| u.starts_with(&self.srv.base)
+        }
+
+        async fn install_mr(&self, version: &str) -> String {
+            let (status, progress) = (|_: &str| {}, |_: crate::download::engine::Progress| {});
+            let ev = Events { status: &status, progress: &progress };
+            mrpack::install_from_modrinth(&self.m, &self.client, self.d(), "P1", Some(version), &self.ok(), &AtomicBool::new(false), &ev).await.unwrap().id
+        }
+
+        async fn switch_to(&self, id: &str, version: &str) -> (Result<Switched, MrpackError>, Vec<String>) {
+            let seen = Mutex::new(Vec::new());
+            let status = |s: &str| seen.lock().unwrap().push(s.to_string());
+            let progress = |_: crate::download::engine::Progress| {};
+            let ev = Events { status: &status, progress: &progress };
+            let r = switch(&self.m, &self.cf, &self.client, self.d(), id, version, &self.ok(), &AtomicBool::new(false), &ev).await;
+            (r, seen.into_inner().unwrap())
+        }
+    }
+
+    fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, body) in entries {
+            w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(body).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    /// Todos os arquivos do modpack (jogo e registro) com o conteúdo.
+    fn snapshot(d: &std::path::Path, id: &str) -> BTreeSet<(String, Vec<u8>)> {
+        let dir = store::dir(d, id).unwrap();
+        mrpack::list_files(&dir, "").into_iter().map(|r| (r.clone(), std::fs::read(dir.join(&r)).unwrap())).collect()
+    }
+
+    fn source(d: &std::path::Path, id: &str) -> Value {
+        store::get(d, id).unwrap().source.unwrap()
+    }
+
+    #[tokio::test]
+    async fn switch_modrinth_replaces_pack_files_and_keeps_player_files() {
+        let rig = Rig::new();
+        rig.mr_version("v1", "a-1.jar", b"v1", &[]);
+        rig.mr_version("v2", "a-2.jar", b"v2", &[]);
+        let id = rig.install_mr("v1").await;
+        let g = store::game_dir(rig.d(), &id).unwrap();
+        touch(&g, "mods/meu.jar");
+        touch(&g, "saves/W/level.dat");
+        let (r, status) = rig.switch_to(&id, "v2").await;
+        let done = r.unwrap();
+        assert!(done.missing.is_empty());
+        assert!(g.join("mods/a-2.jar").exists() && g.join("mods/meu.jar").exists() && g.join("saves/W/level.dat").exists());
+        assert!(!g.join("mods/a-1.jar").exists());
+        assert_eq!(std::fs::read(g.join("config/a.toml")).unwrap(), b"v2");
+        assert_eq!(source(rig.d(), &id)["versionId"], "v2");
+        assert_eq!(source(rig.d(), &id)["version"], "v2.0");
+        assert_eq!(done.instance, store::get(rig.d(), &id).unwrap());
+        assert!(backup_dir(rig.d(), &id).unwrap().join(store::META).exists());
+        assert!(status.contains(&"Fazendo backup do modpack".to_string()) && status.contains(&"Trocando os arquivos do modpack".to_string()), "{status:?}");
+        let left = std::fs::read_dir(store::root(rig.d()).join(".baixando")).map(|d| d.count()).unwrap_or(0);
+        assert_eq!(left, 0, "nada sobra em .baixando");
+    }
+
+    #[tokio::test]
+    async fn switch_keeps_player_options_over_pack_override() {
+        let rig = Rig::new();
+        rig.mr_version("v1", "a-1.jar", b"v1", &[]);
+        rig.mr_version("v2", "a-2.jar", b"v2", &[("overrides/options.txt", b"do pack")]);
+        let id = rig.install_mr("v1").await;
+        let g = store::game_dir(rig.d(), &id).unwrap();
+        std::fs::write(g.join("options.txt"), b"do jogador").unwrap();
+        rig.switch_to(&id, "v2").await.0.unwrap();
+        assert_eq!(std::fs::read(g.join("options.txt")).unwrap(), b"do jogador");
+    }
+
+    #[tokio::test]
+    async fn switch_restores_everything_when_download_fails() {
+        let rig = Rig::new();
+        rig.mr_version("v1", "a-1.jar", b"v1", &[]);
+        rig.mr_version("v2", "a-2.jar", b"v2", &[]);
+        let id = rig.install_mr("v1").await;
+        let g = store::game_dir(rig.d(), &id).unwrap();
+        touch(&g, "mods/meu.jar");
+        touch(&g, "saves/W/level.dat");
+        rig.put("/dl/a-2.jar", 500, Vec::new());
+        let before = snapshot(rig.d(), &id);
+        assert!(rig.switch_to(&id, "v2").await.0.is_err());
+        assert_eq!(snapshot(rig.d(), &id), before);
+        let left = std::fs::read_dir(store::root(rig.d()).join(".baixando")).map(|d| d.count()).unwrap_or(0);
+        assert_eq!(left, 0, "sem troca-* nem arquivos baixados");
+    }
+
+    #[tokio::test]
+    async fn switch_restores_files_already_removed_when_move_fails() {
+        let rig = Rig::new();
+        rig.mr_version("v1", "a-1.jar", b"v1", &[]);
+        rig.mr_version("v2", "a-2.jar", b"v2", &[("overrides/config/b.toml", b"pack")]);
+        let id = rig.install_mr("v1").await;
+        let g = store::game_dir(rig.d(), &id).unwrap();
+        // Pasta do jogador onde o pack novo quer pôr um arquivo: o mover falha depois que `a-1.jar` já saiu.
+        touch(&g, "config/b.toml/meu.txt");
+        let before = snapshot(rig.d(), &id);
+        assert!(rig.switch_to(&id, "v2").await.0.is_err());
+        assert_eq!(snapshot(rig.d(), &id), before);
+        assert!(g.join("mods/a-1.jar").exists());
+    }
+
+    #[tokio::test]
+    async fn switch_to_older_version_works() {
+        let rig = Rig::new();
+        rig.mr_version("v1", "a-1.jar", b"v1", &[]);
+        rig.mr_version("v2", "a-2.jar", b"v2", &[]);
+        let id = rig.install_mr("v2").await;
+        rig.switch_to(&id, "v1").await.0.unwrap();
+        assert_eq!(source(rig.d(), &id)["versionId"], "v1");
+        let g = store::game_dir(rig.d(), &id).unwrap();
+        assert!(g.join("mods/a-1.jar").exists() && !g.join("mods/a-2.jar").exists());
+    }
+
+    const LIB: &[u8] = b"biblioteca liberada";
+    const CLOSED: &[u8] = b"mod fechado para launchers";
+
+    fn cf_file(base: &str, id: u64, mod_id: u64, name: &str, body: &[u8], url: bool) -> Value {
+        json!({ "id": id, "modId": mod_id, "fileName": name, "displayName": name, "isAvailable": true, "releaseType": 1,
+                "fileDate": "2026-11-01T00:00:00Z", "hashes": [{ "value": hex_of(Algo::Sha1, body), "algo": 1 }],
+                "fileFingerprint": crate::curseforge::fingerprint(body), "downloadUrl": if url { json!(format!("{base}/dl/{name}")) } else { Value::Null } })
+    }
+
+    /// CurseForge com o modpack 900: arquivo 9001 (só a lib 10) e 9002 (lib 10 e o mod bloqueado 20).
+    fn cf_rig() -> Rig {
+        let rig = Rig::new();
+        let base = rig.srv.base.clone();
+        let data = |v: Value| json!({ "data": v }).to_string().into_bytes();
+        let manifest = |files: Value| json!({ "minecraft": { "version": "1.20.1", "modLoaders": [{ "id": "forge-47.2.0", "primary": true }] },
+            "manifestType": "minecraftModpack", "name": "Pack", "version": "1.0", "files": files, "overrides": "overrides" }).to_string();
+        let v1 = zip_bytes(&[("manifest.json", manifest(json!([{ "projectID": 1, "fileID": 10 }])).as_bytes())]);
+        let v2 = zip_bytes(&[("manifest.json", manifest(json!([{ "projectID": 1, "fileID": 10 }, { "projectID": 2, "fileID": 20 }])).as_bytes())]);
+        rig.put("/api/v1/mods/900", 200, data(json!({ "id": 900, "name": "Pack Teste", "slug": "pack-teste", "classId": MODPACK_CLASS, "logo": null })));
+        rig.put(r#"/api/v1/mods/files{"fileIds":[9001]}"#, 200, data(json!([cf_file(&base, 9001, 900, "pack1.zip", &v1, true)])));
+        rig.put(r#"/api/v1/mods/files{"fileIds":[9002]}"#, 200, data(json!([cf_file(&base, 9002, 900, "pack2.zip", &v2, true)])));
+        rig.put("/api/v1/mods/files", 200, data(json!([cf_file(&base, 10, 1, "lib.jar", LIB, true), cf_file(&base, 20, 2, "fechado.jar", CLOSED, false)])));
+        rig.put("/api/v1/mods", 200, data(json!([{ "id": 1, "name": "Lib", "slug": "lib", "classId": 6 }, { "id": 2, "name": "Fechado", "slug": "fechado", "classId": 6 }])));
+        rig.put("/dl/pack1.zip", 200, v1);
+        rig.put("/dl/pack2.zip", 200, v2);
+        rig.put("/dl/lib.jar", 200, LIB.to_vec());
+        rig
+    }
+
+    /// Instala o 9001 e troca para o 9002, que fica esperando o mod bloqueado.
+    async fn cf_switched() -> (Rig, String, Switched) {
+        let rig = cf_rig();
+        let (status, progress) = (|_: &str| {}, |_: crate::download::engine::Progress| {});
+        let ev = Events { status: &status, progress: &progress };
+        let id = cfpack::install(&rig.cf, &rig.m, &rig.client, rig.d(), "cf:900", Some(9001), &AtomicBool::new(false), &ev).await.unwrap().instance.id;
+        let done = rig.switch_to(&id, "9002").await.0.unwrap();
+        (rig, id, done)
+    }
+
+    #[tokio::test]
+    async fn switch_curseforge_with_blocked_file_waits_and_stays_listed() {
+        let (rig, id, done) = cf_switched().await;
+        assert_eq!(done.missing.len(), 1);
+        assert!(store::list(rig.d()).iter().any(|i| i.id == id), "continua na lista");
+        assert_eq!(cfpack::pending(rig.d(), &id).len(), 1);
+        assert!(store::dir(rig.d(), &id).unwrap().join(SWITCHING).exists());
+        assert!(cfpack::pending_installs(rig.d()).is_empty(), "troca não aparece como instalação pendente");
+        assert_eq!(source(rig.d(), &id)["fileId"], 9002);
+        // Troca em andamento: outra é recusada sem mexer em nada.
+        let before = snapshot(rig.d(), &id);
+        assert!(rig.switch_to(&id, "9001").await.0.is_err());
+        assert_eq!(snapshot(rig.d(), &id), before);
+    }
+
+    #[tokio::test]
+    async fn cancel_pending_of_switch_restores_backup() {
+        let (rig, id, _) = cf_switched().await;
+        cfpack::cancel_pending(rig.d(), &id).unwrap();
+        let dir = store::dir(rig.d(), &id).unwrap();
+        assert!(dir.exists());
+        assert_eq!(source(rig.d(), &id)["fileId"], 9001);
+        assert!(!dir.join(SWITCHING).exists() && !dir.join(PENDING).exists());
+    }
+
+    #[tokio::test]
+    async fn take_downloads_finishes_switch() {
+        let (rig, id, _) = cf_switched().await;
+        let downloads = tempfile::tempdir().unwrap();
+        std::fs::write(downloads.path().join("fechado.jar"), CLOSED).unwrap();
+        assert!(cfpack::take_downloads(rig.d(), &id, downloads.path()).unwrap().is_empty());
+        let dir = store::dir(rig.d(), &id).unwrap();
+        assert!(!dir.join(SWITCHING).exists() && !dir.join(PENDING).exists());
+        assert_eq!(std::fs::read(store::game_dir(rig.d(), &id).unwrap().join("mods/fechado.jar")).unwrap(), CLOSED);
+        assert!(store::list(rig.d()).iter().any(|i| i.id == id));
     }
 }
