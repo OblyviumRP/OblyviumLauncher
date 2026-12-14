@@ -28,7 +28,7 @@ pub async fn versions(m: &Modrinth, cf: &CurseForge, project_id: &str) -> Result
                 name: f.display_name,
                 // `game_versions` mistura versões do MC ("1.20.1") com loaders ("Forge").
                 mc_version: f.game_versions.iter().find(|g| g.starts_with(|c: char| c.is_ascii_digit())).cloned().unwrap_or_default(),
-                loader: f.game_versions.iter().map(|g| g.to_lowercase()).find(|g| matches!(g.as_str(), "forge" | "neoforge" | "fabric" | "quilt")).unwrap_or_else(|| "vanilla".into()),
+                loader: f.game_versions.iter().map(|g| g.to_lowercase()).find(|g| matches!(g.as_str(), "forge" | "neoforge" | "fabric" | "quilt")).unwrap_or_default(),
                 date: f.file_date,
                 release: f.release_type == RELEASE,
             })
@@ -75,6 +75,7 @@ pub fn update_available<'a>(installed: &str, list: &'a [PackVersion]) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{curseforge::CurseForge, modrinth::Modrinth};
     use serde_json::json;
 
     fn v(id: &str, release: bool, date: &str) -> PackVersion {
@@ -116,5 +117,27 @@ mod tests {
         assert_eq!(installed_version(&json!({ "kind": "modrinth", "projectId": "AB", "versionId": "X1" })), Some(("AB".into(), "X1".into())));
         assert_eq!(installed_version(&json!({ "kind": "curseforge", "projectId": "cf:900", "fileId": 5 })), Some(("cf:900".into(), "5".into())));
         assert_eq!(installed_version(&json!({ "kind": "mrpack" })), None);
+    }
+
+    #[tokio::test]
+    async fn versions_maps_both_sources() {
+        use crate::testserver::{serve_fn, Reply};
+        let cf_file = |id: u64, gv: Value, rel: u64| json!({ "id": id, "modId": 9, "fileName": "a.zip", "displayName": format!("Pack {id}"), "isAvailable": true, "releaseType": rel, "fileDate": format!("2026-12-0{id}T00:00:00Z"), "gameVersions": gv });
+        let srv = serve_fn(move |r| match r.path.as_str() {
+            "/api/v1/mods/9/files" => Reply::json(200, &json!({ "data": [cf_file(1, json!(["1.20.1", "Forge"]), 1), cf_file(2, json!(["1.20.1"]), 2)] })),
+            "/project/P1/version" => Reply::json(200, &json!([
+                { "id": "m1", "project_id": "P1", "version_number": "1.2", "version_type": "release", "loaders": ["fabric"], "game_versions": ["1.20.1"], "date_published": "2026-12-01", "files": [] }
+            ])),
+            _ => Reply::json(404, &json!({})),
+        });
+        let m = Modrinth::with_api("test", &srv.base).unwrap();
+        let cf = CurseForge::with_api("test", &format!("{}/api", srv.base), Some(&srv.base)).unwrap();
+        let c = versions(&m, &cf, "cf:9").await.unwrap();
+        assert_eq!(c.len(), 2);
+        // mais nova primeiro: o arquivo 2 (beta, sem loader), depois o 1 (release, Forge)
+        assert_eq!((c[0].id.as_str(), c[0].mc_version.as_str(), c[0].loader.as_str(), c[0].release), ("2", "1.20.1", "", false));
+        assert_eq!((c[1].id.as_str(), c[1].name.as_str(), c[1].loader.as_str(), c[1].release), ("1", "Pack 1", "forge", true));
+        let r = versions(&m, &cf, "P1").await.unwrap();
+        assert_eq!(r, [PackVersion { id: "m1".into(), name: "1.2".into(), mc_version: "1.20.1".into(), loader: "fabric".into(), date: "2026-12-01".into(), release: true }]);
     }
 }
