@@ -74,7 +74,9 @@ type State = {
   refreshProfiles: () => void
   refreshAccounts: () => void
   refreshInstances: () => Promise<void>
-  installModpack: (projectId: string, title: string) => Promise<string | null>
+  installModpack: (projectId: string, title: string, versionId?: string) => Promise<string | null>
+  /** Troca a versão de um modpack; true se terminou (false: falhou ou faltam arquivos do CurseForge). */
+  switchModpack: (id: string, title: string, versionId: string) => Promise<boolean>
   /** Modpack do CurseForge esperando os arquivos que o jogador baixa no navegador. */
   missing: { id: string; title: string; files: MissingFile[] } | null
   closeMissing: () => void
@@ -236,13 +238,17 @@ export const useLauncher = create<State>()(
         await backend().reloadInstances()
         get().refreshServers()
       },
-      installModpack: async (projectId, title) => {
+      installModpack: async (projectId, title, versionId) => {
         const taskId = get().addTask({ title, detail: t('Preparando'), progress: null, kind: 'content' })
         try {
-          const id = await backend().installModpack(projectId, {
-            onStatus: (text) => get().patchTask(taskId, { detail: text }),
-            onProgress: (percent) => get().patchTask(taskId, { progress: percent }),
-          })
+          const id = await backend().installModpack(
+            projectId,
+            {
+              onStatus: (text) => get().patchTask(taskId, { detail: text }),
+              onProgress: (percent) => get().patchTask(taskId, { progress: percent }),
+            },
+            versionId,
+          )
           const files = await backend().modpackMissing(id)
           if (files.length > 0) {
             get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Faltam {n} arquivos', { n: files.length }), finishedAt: Date.now() })
@@ -257,6 +263,28 @@ export const useLauncher = create<State>()(
           get().patchTask(taskId, { status: 'error', detail: err instanceof UserError ? err.message : t('Falhou'), finishedAt: Date.now() })
           get().showError(err, 'Não foi possível instalar o modpack')
           return null
+        }
+      },
+      switchModpack: async (id, title, versionId) => {
+        const taskId = get().addTask({ title, detail: t('Preparando'), progress: null, kind: 'content' })
+        try {
+          const files = await backend().switchModpack(id, versionId, {
+            onStatus: (text) => get().patchTask(taskId, { detail: text }),
+            onProgress: (percent) => get().patchTask(taskId, { progress: percent }),
+          })
+          get().refreshServers()
+          if (files.length > 0) {
+            get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Faltam {n} arquivos', { n: files.length }), finishedAt: Date.now() })
+            set({ missing: { id, title, files } })
+            return false
+          }
+          get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Versão trocada'), finishedAt: Date.now() })
+          toast.success(t('Versão trocada'))
+          return true
+        } catch (err) {
+          get().patchTask(taskId, { status: 'error', detail: err instanceof UserError ? err.message : t('Falhou'), finishedAt: Date.now() })
+          get().showError(err, 'Não foi possível trocar a versão')
+          return false
         }
       },
       importAdditions: async (file) => {

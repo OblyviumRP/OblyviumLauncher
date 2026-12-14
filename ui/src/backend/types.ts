@@ -65,6 +65,9 @@ export type ContentType = 'mod' | 'resourcepack' | 'shader'
 
 export type MissingFile = { project: string; fileName: string; pageUrl: string; folder: string; fingerprint: number; hash: string }
 
+export type PackVersion = { id: string; name: string; mcVersion: string; loader: string; date: string; release: boolean }
+export type InstanceVersions = { versions: PackVersion[]; installed: string; update: PackVersion | null; backup: string | null; switching: boolean }
+
 export type DiscoverType = ContentType | 'modpack'
 
 export type ContentFile = {
@@ -311,7 +314,15 @@ export interface Backend {
   createInstance(o: { name: string; mcVersion: string; loader: LoaderId; loaderVersion: string | null; iconPath: string | null }): Promise<string>
   pickImage(): Promise<{ path: string; url: string } | null>
   importMrpack(h: TaskHandlers, file?: string): Promise<string | null>
-  installModpack(projectId: string, h: TaskHandlers): Promise<string>
+  installModpack(projectId: string, h: TaskHandlers, versionId?: string): Promise<string>
+  /** Versões de um modpack do Modrinth/CurseForge, da mais nova para a mais antiga. */
+  modpackVersions(projectId: string): Promise<PackVersion[]>
+  /** Versões, atualização e backup do modpack instalado; `switching` = troca que não terminou. */
+  instanceVersions(id: string): Promise<InstanceVersions>
+  /** Troca para outra versão; devolve os arquivos que o jogador ainda precisa baixar. */
+  switchModpack(id: string, versionId: string, h: TaskHandlers): Promise<MissingFile[]>
+  /** Volta para a versão do backup da última troca. */
+  revertModpack(id: string): Promise<void>
   /** Arquivos do CurseForge bloqueados para launchers, que o jogador baixa no navegador (vazio: nada pendente). */
   modpackMissing(id: string): Promise<MissingFile[]>
   /** Procura os que faltam na pasta Downloads e devolve o que ainda falta; vazio = modpack pronto. */

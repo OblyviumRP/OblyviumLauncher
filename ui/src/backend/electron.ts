@@ -1151,6 +1151,14 @@ export function createElectronBackend(): Backend {
       }
     },
     // A 5.x não instala modpack do CurseForge: nada fica pendente.
+    modpackVersions: async () => [],
+    instanceVersions: async () => ({ versions: [], installed: '', update: null, backup: null, switching: false }),
+    switchModpack: async () => {
+      throw new UserError('Não foi possível trocar a versão', 'Disponível só no 6.0')
+    },
+    revertModpack: async () => {
+      throw new UserError('Não foi possível trocar a versão', 'Disponível só no 6.0')
+    },
     modpackMissing: async () => [],
     takeDownloads: async () => [],
     cancelModpack: async () => undefined,
