@@ -488,6 +488,8 @@ export async function createTauriBackend(): Promise<Backend> {
     },
     async cancelModpack(id) {
       await invoke('cancel_modpack', { id }).catch(rethrow('Não foi possível cancelar'))
+      // Cancelar uma troca restaura versão/loader/origem antigos: a lista da tela precisa vir de novo.
+      await change('reload_instances', {}, 'Não foi possível carregar os modpacks')
     },
     exportMrpack: (id, versionId) =>
       invoke<string | null>('export_mrpack', { id, versionId, title: t('Exportar modpack') }).catch(rethrow('Não foi possível exportar o modpack')),

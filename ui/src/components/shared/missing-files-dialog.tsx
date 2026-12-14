@@ -67,6 +67,7 @@ export function MissingFilesDialog() {
   const cancel = async () => {
     if (missing) await backend().cancelModpack(missing.id).catch(showError)
     close()
+    refreshServers()
   }
 
   // Esc e o X só fecham: o modpack continua pendente e a tela volta na próxima abertura. Apagar é só no Cancelar.

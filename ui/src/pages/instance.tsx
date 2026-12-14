@@ -385,7 +385,7 @@ function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: ()
       {files.length > 0 && (
         <div className={bar}>
           <span className="flex-1">{t('Faltam {n} arquivos', { n: files.length })}</span>
-          <Button variant="secondary" size="sm" onClick={() => openMissing({ id: server.id, title: server.name, files })}>
+          <Button variant="secondary" size="sm" disabled={locked} onClick={() => openMissing({ id: server.id, title: server.name, files })}>
             {t('Ver arquivos')}
           </Button>
         </div>
