@@ -360,6 +360,7 @@ fn write_zip(game_dir: &Path, dest: &Path, index: &Value, embed: &[&String]) -> 
 
 /// `installFromModrinth`: baixa o `.mrpack` da versão escolhida (conferindo o sha512) e importa com o nome, a origem
 /// e o ícone do projeto. O arquivo baixado é apagado no fim.
+#[allow(clippy::too_many_arguments)]
 pub async fn install_from_modrinth(
     m: &Modrinth,
     client: &reqwest::Client,

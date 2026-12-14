@@ -932,7 +932,7 @@ mod tests {
         make_backup(d, &i.id).unwrap();
         assert!(b.join("jogo/mods/novo.jar").exists() && b.join("instancia.json").exists());
         let names: Vec<String> = std::fs::read_dir(b.parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        assert_eq!(names, [i.id.clone()]);
+        assert_eq!(names, std::slice::from_ref(&i.id));
     }
 
     #[test]
