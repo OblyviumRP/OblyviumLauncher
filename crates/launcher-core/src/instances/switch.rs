@@ -1,6 +1,8 @@
 //! Versões de um modpack: listar as da fonte e decidir se há uma release nova para avisar.
 
-use crate::curseforge::modpack::Manifest;
+use crate::curseforge::modpack::{Manifest, PENDING, SWITCHING};
+use crate::download::write_atomic;
+use crate::instances::store::{self, Instance};
 use crate::curseforge::{self, CurseForge, RELEASE};
 use crate::instances::mrpack::{self, io_err, MrpackError};
 use crate::modrinth::Modrinth;
@@ -8,7 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -200,6 +202,98 @@ pub fn disable_projects(game_dir: &Path, new_owners: &HashMap<String, String>, d
         }
     }
     Ok(())
+}
+
+/// Pasta do backup do modpack: `<dados>/instancias/.backup/<id>` (começa com ponto: `store::list` ignora).
+pub fn backup_dir(data: &Path, id: &str) -> Result<PathBuf, MrpackError> {
+    store::dir(data, id)?;
+    Ok(store::root(data).join(".backup").join(id))
+}
+
+/// Guarda `instancia.json`, o ícone e `jogo/` (sem logs, crash-reports e screenshots) antes de trocar de versão.
+/// Copia para `<id>.tmp` e só no fim troca pelo backup anterior: backup pela metade nunca substitui um bom.
+pub fn make_backup(data: &Path, id: &str) -> Result<(), MrpackError> {
+    let inst = store::get(data, id).ok_or_else(|| MrpackError::Store(store::StoreError::NotFound(id.into())))?;
+    let (dir, dest) = (store::dir(data, id)?, backup_dir(data, id)?);
+    let mut tmp = dest.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let _ = fs::remove_dir_all(&tmp);
+    let copy = || -> std::io::Result<()> {
+        fs::create_dir_all(&tmp)?;
+        fs::copy(dir.join(store::META), tmp.join(store::META))?;
+        if let Some(icon) = &inst.icon {
+            fs::copy(dir.join(icon), tmp.join(icon))?;
+        }
+        store::copy_tree(&dir.join("jogo"), &tmp.join("jogo"), &PLAYER_LOGS)
+    };
+    if let Err(e) = copy() {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(io_err(e));
+    }
+    fs::remove_dir_all(&dest).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(io_err)?;
+    fs::rename(&tmp, &dest).map_err(io_err)
+}
+
+/// `source.version` do `instancia.json` do backup; `None` sem backup.
+pub fn backup_version(data: &Path, id: &str) -> Option<String> {
+    let bytes = fs::read(backup_dir(data, id).ok()?.join(store::META)).ok()?;
+    let raw: Value = serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)).ok()?;
+    store::normalize(&raw, id)?.source?["version"].as_str().map(String::from)
+}
+
+/// Pastas do jogo que não vão para o backup e que o restaurar preserva como estão agora.
+const PLAYER_LOGS: [&str; 3] = ["logs", "crash-reports", "screenshots"];
+
+/// Volta ao backup: `jogo/` e `instancia.json` do backup, mantendo logs, crash-reports e screenshots de agora.
+/// A troca renomeia o `jogo/` atual para `jogo.antigo` antes de pôr o do backup, e desfaz se algo falhar:
+/// nunca fica sem `jogo/`.
+pub fn restore_backup(data: &Path, id: &str) -> Result<Instance, MrpackError> {
+    let (dir, back) = (store::dir(data, id)?, backup_dir(data, id)?);
+    let meta = fs::read(back.join(store::META)).map_err(|_| MrpackError::NotFound)?;
+    let raw: Value = serde_json::from_slice(meta.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&meta)).map_err(io_err)?;
+    let restored = store::normalize(&raw, id).ok_or_else(|| io_err("backup inválido"))?;
+    let (game, old, new) = (dir.join("jogo"), dir.join("jogo.antigo"), back.join("jogo"));
+    if !new.is_dir() || old.exists() {
+        return Err(io_err("backup incompleto ou troca anterior pendente"));
+    }
+    fs::rename(&game, &old).map_err(io_err)?;
+    if let Err(e) = fs::rename(&new, &game) {
+        let _ = fs::rename(&old, &game);
+        return Err(io_err(e));
+    }
+    let undo = |e: MrpackError| {
+        let _ = fs::rename(&game, &new);
+        let _ = fs::rename(&old, &game);
+        e
+    };
+    let old_icon = store::get(data, id).and_then(|i| i.icon);
+    let write = || -> Result<(), MrpackError> {
+        if let Some(icon) = &restored.icon {
+            fs::copy(back.join(icon), dir.join(icon)).map_err(io_err)?;
+        }
+        write_atomic(&dir.join(store::META), &meta).map_err(MrpackError::Io)
+    };
+    if let Err(e) = write() {
+        return Err(undo(e));
+    }
+    // Daqui a troca já valeu: o resto é arrumação, e logs/capturas são do jogador.
+    for keep in PLAYER_LOGS {
+        let from = old.join(keep);
+        if from.exists() {
+            let _ = fs::remove_dir_all(game.join(keep));
+            let _ = fs::rename(&from, game.join(keep));
+        }
+    }
+    if let Some(i) = old_icon.filter(|i| Some(i) != restored.icon.as_ref()) {
+        let _ = fs::remove_file(dir.join(i));
+    }
+    let _ = fs::remove_dir_all(&old);
+    let _ = fs::remove_dir_all(&back);
+    for mark in [SWITCHING, PENDING] {
+        let _ = fs::remove_file(dir.join(mark));
+    }
+    store::get(data, id).ok_or_else(|| io_err("modpack não encontrado depois de restaurar"))
 }
 
 #[cfg(test)]
@@ -411,5 +505,105 @@ mod tests {
         let old = PackFiles { paths: set(&["mods/a.jar", "z/../x"]), projects: HashSet::new() };
         assert!(matches!(remove_pack(g, &old, &HashMap::new()), Err(MrpackError::BadPath(_))));
         assert!(g.join("mods/a.jar").exists());
+    }
+
+    fn pack(data: &std::path::Path) -> store::Instance {
+        let i = store::create(data, store::NewInstance { name: "P", mc_version: "1.20.1", loader: "forge", loader_version: Some("47.2.0"), source: Some(json!({ "kind": "modrinth", "projectId": "P1", "versionId": "v1", "version": "1.0" })) }).unwrap();
+        let g = store::game_dir(data, &i.id).unwrap();
+        for f in ["mods/a.jar", "saves/W/level.dat", "options.txt", "logs/latest.log", "crash-reports/c.txt", "screenshots/old.png"] {
+            touch(&g, f);
+        }
+        i
+    }
+
+    #[test]
+    fn backup_then_restore_brings_back_files_and_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        let g = store::game_dir(d, &i.id).unwrap();
+        make_backup(d, &i.id).unwrap();
+        std::fs::write(g.join("mods/a.jar"), b"novo").unwrap();
+        touch(&g, "mods/b.jar");
+        store::update(d, &i.id, &json!({ "mcVersion": "1.21", "source": { "kind": "modrinth", "projectId": "P1", "versionId": "v2", "version": "2.0" } })).unwrap();
+        std::fs::write(store::dir(d, &i.id).unwrap().join(SWITCHING), b"").unwrap();
+        std::fs::write(store::dir(d, &i.id).unwrap().join(PENDING), b"[]").unwrap();
+        let back = restore_backup(d, &i.id).unwrap();
+        assert_eq!((back.mc_version.as_str(), back.source.as_ref().unwrap()["version"].as_str()), ("1.20.1", Some("1.0")));
+        assert_eq!(std::fs::read(g.join("mods/a.jar")).unwrap(), b"x");
+        assert!(!g.join("mods/b.jar").exists());
+        assert!(g.join("saves/W/level.dat").exists());
+        assert!(!backup_dir(d, &i.id).unwrap().exists());
+        assert!(!store::dir(d, &i.id).unwrap().join(SWITCHING).exists() && !store::dir(d, &i.id).unwrap().join(PENDING).exists());
+        assert!(!store::dir(d, &i.id).unwrap().join("jogo.antigo").exists());
+        assert_eq!(store::get(d, &i.id).unwrap(), back);
+    }
+
+    #[test]
+    fn backup_skips_logs_and_screenshots_but_keeps_saves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        make_backup(d, &i.id).unwrap();
+        let b = backup_dir(d, &i.id).unwrap();
+        assert!(b.join("jogo/saves/W/level.dat").exists() && b.join("jogo/options.txt").exists() && b.join("instancia.json").exists());
+        for gone in ["logs", "crash-reports", "screenshots"] {
+            assert!(!b.join("jogo").join(gone).exists(), "{gone}");
+        }
+        assert!(!b.with_extension("tmp").exists());
+    }
+
+    #[test]
+    fn make_backup_replaces_previous_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        make_backup(d, &i.id).unwrap();
+        touch(&store::game_dir(d, &i.id).unwrap(), "mods/novo.jar");
+        make_backup(d, &i.id).unwrap();
+        assert!(backup_dir(d, &i.id).unwrap().join("jogo/mods/novo.jar").exists());
+    }
+
+    #[test]
+    fn restore_keeps_new_screenshots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        make_backup(d, &i.id).unwrap();
+        let g = store::game_dir(d, &i.id).unwrap();
+        touch(&g, "screenshots/nova.png");
+        touch(&g, "logs/novo.log");
+        touch(&g, "crash-reports/novo.txt");
+        restore_backup(d, &i.id).unwrap();
+        assert!(g.join("screenshots/nova.png").exists() && g.join("logs/novo.log").exists() && g.join("crash-reports/novo.txt").exists());
+    }
+
+    #[test]
+    fn restore_without_backup_fails_and_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        assert!(restore_backup(d, &i.id).is_err());
+        assert!(store::game_dir(d, &i.id).unwrap().join("mods/a.jar").exists());
+    }
+
+    #[test]
+    fn backup_version_reads_source_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        assert_eq!(backup_version(d, &i.id), None);
+        make_backup(d, &i.id).unwrap();
+        assert_eq!(backup_version(d, &i.id).as_deref(), Some("1.0"));
+    }
+
+    #[test]
+    fn backup_dir_not_listed_as_instance() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        make_backup(d, &i.id).unwrap();
+        let ids: Vec<String> = store::list(d).into_iter().map(|x| x.id).collect();
+        assert_eq!(ids, [i.id]);
     }
 }

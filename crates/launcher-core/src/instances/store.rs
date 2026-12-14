@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 pub const LOADERS: [&str; 4] = ["vanilla", "fabric", "forge", "neoforge"];
 pub const ICON_EXT: [&str; 5] = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
 pub const ICON_MAX: u64 = 5 * 1024 * 1024;
-const META: &str = "instancia.json";
+pub(crate) const META: &str = "instancia.json";
 /// Marca de modpack ainda sendo importado: fora da lista até ficar pronto (não dá para jogar nem apagar no meio).
 pub(crate) const IMPORTING: &str = ".importando";
 const EDITABLE: [&str; 14] = [
@@ -334,7 +334,7 @@ pub(crate) fn utf16_prefix(s: &str, max: usize) -> String {
 }
 
 /// Copia a pasta; `skip_top` vale só para o primeiro nível. Atalho é copiado como arquivo.
-fn copy_tree(from: &Path, to: &Path, skip_top: &[&str]) -> std::io::Result<()> {
+pub(crate) fn copy_tree(from: &Path, to: &Path, skip_top: &[&str]) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     for e in fs::read_dir(from)? {
         let e = e?;

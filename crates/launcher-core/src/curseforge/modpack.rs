@@ -20,7 +20,9 @@ use std::sync::atomic::AtomicBool;
 pub const MODPACK_CLASS: u64 = 4471;
 const MANIFEST: &str = "manifest.json";
 /// Lista do que falta baixar à mão, na pasta do modpack enquanto ele está marcado como importando.
-const PENDING: &str = ".faltando.json";
+pub(crate) const PENDING: &str = ".faltando.json";
+/// Marca de troca de versão em andamento (a Tarefa de troca grava; restaurar apaga).
+pub(crate) const SWITCHING: &str = ".trocando";
 /// Arquivo na pasta Downloads maior que isso nem é conferido.
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 
