@@ -46,7 +46,8 @@ export function MissingFilesDialog() {
         if (left.length === 0) {
           close()
           refreshServers()
-          toast.success(t('{title} instalado', { title: missing.title }), { description: t('O modpack apareceu na barra lateral.') })
+          if (missing.switch) toast.success(t('Versão trocada'))
+          else toast.success(t('{title} instalado', { title: missing.title }), { description: t('O modpack apareceu na barra lateral.') })
           return
         }
       } catch (err) {
@@ -67,6 +68,7 @@ export function MissingFilesDialog() {
   const cancel = async () => {
     if (missing) await backend().cancelModpack(missing.id).catch(showError)
     close()
+    refreshServers()
   }
 
   // Esc e o X só fecham: o modpack continua pendente e a tela volta na próxima abertura. Apagar é só no Cancelar.

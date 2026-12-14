@@ -300,13 +300,13 @@ impl Modrinth {
         Ok(groups)
     }
 
-    /// Caminho → versão da Modrinth, só dos reconhecidos; cópias com o mesmo conteúdo entram todas.
-    pub async fn identify_files(&self, files: &[PathBuf]) -> Result<HashMap<PathBuf, Version>, ContentError> {
-        let groups = self.group_by_hash(files.iter().map(PathBuf::as_path))?;
+    /// Pergunta à Modrinth só os hashes sem resposta válida no cache (acerto ou "não reconhecido").
+    async fn lookup_hashes(&self, hashes: &[String]) -> Result<(), ContentError> {
         let now = Instant::now();
         let missing: Vec<String> = {
             let c = self.lock();
-            groups.iter().map(|(h, _)| h.clone()).filter(|h| c.versions.get(h).is_none_or(|(until, _)| *until <= now)).collect()
+            let mut seen = HashSet::new();
+            hashes.iter().filter(|h| seen.insert(h.as_str())).filter(|h| c.versions.get(*h).is_none_or(|(until, _)| *until <= now)).cloned().collect()
         };
         if !missing.is_empty() {
             let found = self.post("version_files", &json!({ "hashes": missing, "algorithm": "sha1" })).await?;
@@ -316,6 +316,13 @@ impl Modrinth {
                 c.versions.insert(h.clone(), (now + LOOKUP_TTL, v));
             }
         }
+        Ok(())
+    }
+
+    /// Caminho → versão da Modrinth, só dos reconhecidos; cópias com o mesmo conteúdo entram todas.
+    pub async fn identify_files(&self, files: &[PathBuf]) -> Result<HashMap<PathBuf, Version>, ContentError> {
+        let groups = self.group_by_hash(files.iter().map(PathBuf::as_path))?;
+        self.lookup_hashes(&groups.iter().map(|(h, _)| h.clone()).collect::<Vec<_>>()).await?;
         let c = self.lock();
         let mut out = HashMap::new();
         for (h, paths) in groups {
@@ -326,6 +333,16 @@ impl Modrinth {
             }
         }
         Ok(out)
+    }
+
+    /// sha1 → id do projeto, só dos reconhecidos, com o mesmo cache de `identify_files`.
+    pub async fn projects_by_sha1(&self, sha1: &[String]) -> Result<HashMap<String, String>, ContentError> {
+        self.lookup_hashes(sha1).await?;
+        let c = self.lock();
+        Ok(sha1.iter().filter_map(|h| match c.versions.get(h) {
+            Some((_, Some(v))) => Some((h.clone(), v.project_id.clone())),
+            _ => None,
+        }).collect())
     }
 
     /// Os projetos pedidos, na ordem pedida (repetidos voltam repetidos), 10 minutos no cache.
@@ -441,11 +458,21 @@ impl Modrinth {
         })
     }
 
-    /// `modpackVersion` do mrpack.js: a primeira release de Fabric, Forge, NeoForge ou vanilla, senão a primeira dessas.
-    pub async fn modpack_version(&self, project_id: &str) -> Result<Option<Version>, ContentError> {
+    /// Versões do modpack de Fabric, Forge, NeoForge ou vanilla, na ordem da API (a mais nova primeiro).
+    pub async fn modpack_versions(&self, project_id: &str) -> Result<Vec<Version>, ContentError> {
         let versions: Vec<Version> = self.get(&format!("project/{}/version", encode_component(project_id)), &[]).await?;
-        let ok: Vec<Version> = versions.into_iter().filter(|v| v.loaders.iter().any(|l| l == "fabric" || l == "forge" || l == "neoforge" || l == "minecraft")).collect();
+        Ok(versions.into_iter().filter(|v| v.loaders.iter().any(|l| l == "fabric" || l == "forge" || l == "neoforge" || l == "minecraft")).collect())
+    }
+
+    /// `modpackVersion` do mrpack.js: a primeira release de `modpack_versions`, senão a primeira.
+    pub async fn modpack_version(&self, project_id: &str) -> Result<Option<Version>, ContentError> {
+        let ok = self.modpack_versions(project_id).await?;
         Ok(ok.iter().find(|v| v.version_type == "release").or(ok.first()).cloned())
+    }
+
+    /// Uma versão pelo id.
+    pub async fn version(&self, id: &str) -> Result<Version, ContentError> {
+        self.get(&format!("version/{}", encode_component(id)), &[]).await
     }
 
     /// A primeira `release` compatível, senão a primeira da lista. Mod no vanilla não tem.
@@ -760,5 +787,24 @@ mod tests {
         assert_eq!((v.id.as_str(), v.loaders.as_slice(), v.game_versions.as_slice()), ("r", ["forge".to_string()].as_slice(), ["1.19.2".to_string()].as_slice()));
         assert_eq!(m.modpack_version("P2").await.unwrap().unwrap().id, "x", "sem release, a primeira aceita");
         assert!(m.modpack_version("P3").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn modpack_versions_keeps_api_order_and_drops_quilt() {
+        use crate::testserver::{serve_fn, Reply};
+        let s = serve_fn(|r| match r.path.as_str() {
+            "/project/P1/version" => Reply::json(200, &json!([
+                { "id": "b", "project_id": "P1", "version_number": "3", "version_type": "beta", "loaders": ["fabric"], "files": [] },
+                { "id": "q", "project_id": "P1", "version_number": "2", "version_type": "release", "loaders": ["quilt"], "files": [] },
+                { "id": "r", "project_id": "P1", "version_number": "1", "version_type": "release", "loaders": ["forge"], "files": [] }
+            ])),
+            "/version/b" => Reply::json(200, &json!({ "id": "b", "project_id": "P1", "version_number": "3", "files": [] })),
+            _ => Reply::json(404, &json!({})),
+        });
+        let m = Modrinth::with_api("test", &s.base).unwrap();
+        let ids: Vec<String> = m.modpack_versions("P1").await.unwrap().into_iter().map(|v| v.id).collect();
+        assert_eq!(ids, ["b", "r"]);
+        assert_eq!(m.modpack_version("P1").await.unwrap().unwrap().id, "r");
+        assert_eq!(m.version("b").await.unwrap().version_number, "3");
     }
 }

@@ -1,8 +1,8 @@
 import { ArrowLeft, ArrowUp, Copy, File, Folder, FolderOpen, Globe, Loader2, Share2, Trash2, Wrench } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import { backend, type ContentType, type LoaderId, type ServerInfo } from '@/backend'
+import { backend, type ContentType, type LoaderId, type PackVersion, type ServerInfo } from '@/backend'
 import { ImagePick } from '@/components/shared/create-instance-dialog'
 import { useInstanceActions } from '@/components/shared/instance-actions'
 import { useMemoryField } from '@/components/shared/memory-field'
@@ -12,6 +12,7 @@ import { PlayButton } from '@/components/shared/play-button'
 import { ServerArt, ServerIcon } from '@/components/shared/server-art'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -317,6 +318,147 @@ function VersionCard({ server, onChanged }: { server: ServerInfo; onChanged: () 
   )
 }
 
+/** Aviso de versão nova, lista de versões, voltar e a troca que ficou pela metade (só modpacks com origem no Modrinth/CurseForge). */
+function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: () => void }) {
+  const [rev, setRev] = useState(0)
+  const info = useAsync(() => backend().instanceVersions(server.id), [server.id, rev])
+  const missing = useAsync(() => backend().modpackMissing(server.id), [server.id, rev])
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const confirm = useLauncher((s) => s.confirm)
+  const switchModpack = useLauncher((s) => s.switchModpack)
+  const openMissing = useLauncher((s) => s.openMissing)
+  const showError = useLauncher((s) => s.showError)
+  const locked = useLauncher((s) => isBusy(s.launch.state)) || busy
+  // A tela dos que faltam fechou (arquivos chegaram, cancelou ou só fechou): recarrega a faixa e o conteúdo.
+  const closed = useLauncher((s) => s.missingClosed)
+  const seenClosed = useRef(closed)
+  useEffect(() => {
+    if (seenClosed.current === closed) return
+    seenClosed.current = closed
+    setRev((r) => r + 1)
+    onChanged()
+  }, [closed, onChanged])
+  const v = info.data
+  if (!v) return null
+  const files = missing.data ?? []
+  const refresh = () => {
+    setRev((r) => r + 1)
+    onChanged()
+  }
+
+  const change = async (to: PackVersion, title: string) => {
+    const ok = await confirm({ title, body: t('Os arquivos do pack são trocados; seus mundos e mods ficam. Um backup é feito antes.'), confirm: t('Trocar') })
+    if (!ok) return
+    setOpen(false)
+    setBusy(true)
+    await switchModpack(server.id, server.name, to.id)
+    setBusy(false)
+    refresh()
+  }
+  const revert = async () => {
+    const ok = await confirm({ title: t('Voltar para {version}?', { version: v.backup! }), body: t('O que mudou desde a troca, inclusive o progresso nos mundos, será perdido.'), confirm: t('Voltar'), tone: 'danger' })
+    if (!ok) return
+    setBusy(true)
+    try {
+      // Troca esperando arquivos: voltar é cancelar a troca (restaura o backup dela).
+      await (v.switching ? backend().cancelModpack(server.id) : backend().revertModpack(server.id))
+      toast.success(t('Versão trocada'))
+    } catch (err) {
+      showError(err)
+    } finally {
+      setBusy(false)
+      refresh()
+    }
+  }
+  const cancelSwitch = async () => {
+    setBusy(true)
+    try {
+      await backend().cancelModpack(server.id)
+    } catch (err) {
+      showError(err)
+    } finally {
+      setBusy(false)
+      refresh()
+    }
+  }
+
+  const bar = 'flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-2.5 text-sm'
+  return (
+    <>
+      {files.length > 0 && (
+        <div className={bar}>
+          <span className="flex-1">{t('Faltam {n} arquivos', { n: files.length })}</span>
+          <Button variant="secondary" size="sm" disabled={locked} onClick={() => openMissing({ id: server.id, title: server.name, files, switch: v.switching })}>
+            {t('Ver arquivos')}
+          </Button>
+          {v.switching && v.backup && (
+            <Button variant="secondary" size="sm" onClick={revert} disabled={locked}>
+              {t('Voltar à versão {version}', { version: v.backup })}
+            </Button>
+          )}
+        </div>
+      )}
+      {files.length === 0 && v.switching && (
+        <div className={bar}>
+          <span className="flex-1">{t('A troca de versão não terminou.')}</span>
+          <Button variant="secondary" size="sm" onClick={cancelSwitch} disabled={locked}>
+            {t('Cancelar troca')}
+          </Button>
+        </div>
+      )}
+      {!v.switching && v.update && (
+        <div className={bar}>
+          <span className="flex-1">{t('Versão nova disponível: {version}', { version: v.update.name })}</span>
+          <Button size="sm" onClick={() => void change(v.update!, t('Atualizar para {version}?', { version: v.update!.name }))} disabled={locked}>
+            {t('Atualizar')}
+          </Button>
+        </div>
+      )}
+      {(v.backup || (!v.switching && v.versions.length > 0)) && (
+        <div className="flex flex-wrap gap-2">
+          {!v.switching && v.versions.length > 0 && (
+            <Button variant="secondary" size="sm" onClick={() => setOpen(true)} disabled={locked}>
+              {t('Versões')}
+            </Button>
+          )}
+          {v.backup && !v.switching && (
+            <Button variant="secondary" size="sm" onClick={revert} disabled={locked}>
+              {t('Voltar à versão {version}', { version: v.backup! })}
+            </Button>
+          )}
+        </div>
+      )}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent title={t('Versões')}>
+          <ul className="flex max-h-[50vh] flex-col overflow-y-auto">
+            {v.versions.map((x) => {
+              const current = x.id === v.installed
+              return (
+                <li key={x.id} className="flex items-center gap-3 border-t border-border py-2 first:border-t-0">
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex items-center gap-1.5 truncate text-sm font-medium">
+                      {x.name}
+                      {current && <Badge tone="primary">{t('instalada')}</Badge>}
+                      {!x.release && <Badge>{t('beta')}</Badge>}
+                    </span>
+                    <span className="truncate font-mono text-2xs text-muted-2">{[x.mcVersion, x.loader, x.date ? formatDate(x.date) : ''].filter(Boolean).join(' · ')}</span>
+                  </span>
+                  {!current && (
+                    <Button variant="secondary" size="sm" disabled={locked} onClick={() => void change(x, t('Trocar para {version}?', { version: x.name }))}>
+                      {t('Trocar')}
+                    </Button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
 function JavaMemory({ server, onChanged }: { server: ServerInfo; onChanged: () => void }) {
   const s = backend().instanceSettings(server.id)
   const g = backend().gameSettings()
@@ -450,6 +592,8 @@ export function InstancePage({ server }: { server: ServerInfo }) {
             <PlayButton />
           </div>
         </header>
+
+        <PackVersions server={server} onChanged={changed} />
 
         <Tabs value={tab} onValueChange={(v) => setParams({ aba: v }, { replace: true })}>
           <TabsList aria-label={t('Seções do modpack')}>

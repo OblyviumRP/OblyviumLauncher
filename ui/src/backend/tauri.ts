@@ -11,7 +11,7 @@ import { t } from '@/i18n'
 import { PROFILE_ICONS } from './profile-icons'
 import { render } from './richtext'
 import { UserError } from './types'
-import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, CrashDraft, FeedItem, FileEntry, GameSettings, InstanceSettings, LaunchHandlers, LauncherSettings, LaunchProgress, LibrarySkin, LoaderId, MissingFile, PackMod, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo, SkinProfile, TaskHandlers, UpdateEvent } from './types'
+import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, CrashDraft, FeedItem, FileEntry, GameSettings, InstanceSettings, InstanceVersions, LaunchHandlers, LauncherSettings, LaunchProgress, LibrarySkin, LoaderId, MissingFile, PackMod, PackVersion, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo, SkinProfile, TaskHandlers, UpdateEvent } from './types'
 
 /** Contas na ordem em que entraram e a selecionada (AccountsView do Rust). */
 type AccountsView = { list: AccountInfo[]; selected: string | null }
@@ -472,12 +472,23 @@ export async function createTauriBackend(): Promise<Backend> {
       await change('reload_instances', {}, 'Não foi possível carregar os modpacks')
       return r[0]
     },
-    async installModpack(projectId, h) {
+    async installModpack(projectId, h, versionId) {
       // "Baixando <nome do modpack>" já vem pronto; os outros textos são traduzidos, como na 5.x.
       const events = taskChannel(h, (s) => (s.startsWith('Baixando ') && !s.startsWith('Baixando os') ? s : t(s)))
-      const [id] = await invoke<[string, DistroView]>('install_modpack', { projectId, events }).catch(rethrow('Não foi possível instalar o modpack'))
+      const [id] = await invoke<[string, DistroView]>('install_modpack', { projectId, versionId: versionId ?? null, events }).catch(rethrow('Não foi possível instalar o modpack'))
       await change('reload_instances', {}, 'Não foi possível carregar os modpacks')
       return id
+    },
+    modpackVersions: (projectId) => invoke<PackVersion[]>('modpack_versions', { projectId }).catch(() => []),
+    instanceVersions: (id) => invoke<InstanceVersions>('instance_versions', { id }).catch(() => ({ versions: [], installed: '', update: null, backup: null, switching: false })),
+    async switchModpack(id, versionId, h) {
+      const events = taskChannel(h, (s) => t(s))
+      const [missing] = await invoke<[MissingFile[], DistroView]>('switch_modpack', { id, versionId, events }).catch(rethrow('Não foi possível trocar a versão'))
+      await change('reload_instances', {}, 'Não foi possível carregar os modpacks')
+      return missing
+    },
+    revertModpack: async (id) => {
+      await change('revert_modpack', { id }, 'Não foi possível voltar a versão')
     },
     modpackMissing: (id) => invoke<MissingFile[]>('modpack_missing', { id }).catch(() => []),
     takeDownloads: (id) => invoke<MissingFile[]>('take_downloads', { id }).catch(rethrow('Não foi possível conferir os downloads')),
@@ -487,6 +498,8 @@ export async function createTauriBackend(): Promise<Backend> {
     },
     async cancelModpack(id) {
       await invoke('cancel_modpack', { id }).catch(rethrow('Não foi possível cancelar'))
+      // Cancelar uma troca restaura versão/loader/origem antigos: a lista da tela precisa vir de novo.
+      await change('reload_instances', {}, 'Não foi possível carregar os modpacks')
     },
     exportMrpack: (id, versionId) =>
       invoke<string | null>('export_mrpack', { id, versionId, title: t('Exportar modpack') }).catch(rethrow('Não foi possível exportar o modpack')),

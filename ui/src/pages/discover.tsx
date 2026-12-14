@@ -47,14 +47,14 @@ export function ProjectIcon({ url, className }: { url: string | null; className?
   )
 }
 
-export function ModpackInstallButton({ id, title, installed, size }: { id: string; title: string; installed: boolean; size?: 'sm' }) {
+export function ModpackInstallButton({ id, title, installed, size, versionId }: { id: string; title: string; installed: boolean; size?: 'sm'; versionId?: string }) {
   const [busy, setBusy] = useState(false)
   const installModpack = useLauncher((s) => s.installModpack)
   const selectServer = useLauncher((s) => s.selectServer)
   const navigate = useNavigate()
   const run = async () => {
     setBusy(true)
-    const newId = await installModpack(id, title)
+    const newId = await installModpack(id, title, versionId)
     setBusy(false)
     if (newId) {
       selectServer(newId)

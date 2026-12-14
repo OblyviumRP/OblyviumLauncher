@@ -520,6 +520,10 @@ export function createMockBackend(): Backend {
       }
       return addMockInstance('Fabulously Optimized', '26.2', 'fabric', '0.20.1')
     },
+    modpackVersions: async () => [],
+    instanceVersions: async () => ({ versions: [], installed: '', update: null, backup: null, switching: false }),
+    switchModpack: async () => [],
+    revertModpack: async () => undefined,
     modpackMissing: async () => [],
     takeDownloads: async () => [],
     cancelModpack: async () => undefined,

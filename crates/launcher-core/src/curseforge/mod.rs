@@ -20,7 +20,7 @@ const MAX_RESULTS: u64 = 10_000;
 const PREFIX: &str = "cf:";
 const MATCH_TTL: Duration = Duration::from_secs(10 * 60);
 const REQUIRED_DEPENDENCY: u64 = 3;
-const RELEASE: u64 = 1;
+pub(crate) const RELEASE: u64 = 1;
 
 fn class_of(kind: Kind) -> u64 {
     match kind {

@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { verifyFiles, toastSuccess, launch } = vi.hoisted(() => ({ verifyFiles: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn() }))
+const { verifyFiles, switchModpack, toastSuccess, launch } = vi.hoisted(() => ({ verifyFiles: vi.fn(), switchModpack: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn() }))
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: toastSuccess, error: vi.fn(), warning: vi.fn() }) }))
 vi.mock('@/backend', () => ({
   UserError: class extends Error {},
-  backend: () => ({ verifyFiles, launch, checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null }),
+  backend: () => ({ verifyFiles, switchModpack, launch, listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null }),
 }))
 
 const { useLauncher } = await import('./launcher')
@@ -64,5 +64,25 @@ describe('launchGame', () => {
     finish(true)
     await first
     expect(launch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('modpack switch waiting for files', () => {
+  beforeEach(() => {
+    useLauncher.setState({ tasks: [], missing: null })
+    useLauncher.setState({ refreshServers: () => {} })
+  })
+
+  it('marks the files dialog as a switch, not an install', async () => {
+    switchModpack.mockResolvedValue([{ project: 'Fechado', fileName: 'f.jar', pageUrl: '', folder: 'mods', fingerprint: 1, hash: '' }])
+    expect(await useLauncher.getState().switchModpack('a', 'Pack', 'v2')).toBe(false)
+    expect(useLauncher.getState().missing?.switch).toBe(true)
+  })
+
+  it('counts each close so the page can reload what is missing', () => {
+    const before = useLauncher.getState().missingClosed
+    useLauncher.getState().openMissing({ id: 'a', title: 'Pack', files: [] })
+    useLauncher.getState().closeMissing()
+    expect(useLauncher.getState().missingClosed).toBe(before + 1)
   })
 })

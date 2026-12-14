@@ -7,6 +7,7 @@ use crate::download::hash::{hex_of, Algo};
 use crate::download::{Asset, Events};
 use crate::instances::mrpack::{self, copy_limited, fetch_icon, io_err, join, MrpackError, MAX_ENTRY, MAX_INDEX};
 use crate::instances::store::{self, Instance, NewInstance, IMPORTING};
+use crate::instances::switch;
 use crate::modrinth::{safe_file_name, Modrinth, SearchPage, PAGE_SIZE};
 use crate::profile_content::{ContentError, Kind};
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,9 @@ use std::sync::atomic::AtomicBool;
 pub const MODPACK_CLASS: u64 = 4471;
 const MANIFEST: &str = "manifest.json";
 /// Lista do que falta baixar à mão, na pasta do modpack enquanto ele está marcado como importando.
-const PENDING: &str = ".faltando.json";
+pub(crate) const PENDING: &str = ".faltando.json";
+/// Marca de troca de versão em andamento (a Tarefa de troca grava; restaurar apaga).
+pub(crate) const SWITCHING: &str = ".trocando";
 /// Arquivo na pasta Downloads maior que isso nem é conferido.
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 
@@ -51,6 +54,12 @@ pub struct Missing {
     pub size: u64,
     /// O hash anunciado (`algo:hex`): o fingerprint é só um filtro rápido de 32 bits, fácil de forjar.
     pub hash: String,
+    /// `cf:<id>` do projeto do arquivo.
+    #[serde(default)]
+    pub project_id: String,
+    /// Troca de versão: o projeto estava desligado, o arquivo chega como `.disabled`.
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 pub struct Installed {
@@ -134,24 +143,32 @@ impl CurseForge {
         Ok(out)
     }
 
-    /// A versão do modpack a instalar: disponível, release antes, depois a mais nova.
-    pub async fn modpack_file(&self, id: &str) -> Result<Option<CfFile>, ContentError> {
+    /// Arquivos disponíveis do modpack, do mais novo para o mais antigo.
+    pub async fn modpack_files(&self, id: &str) -> Result<Vec<CfFile>, ContentError> {
         let id = mod_id_of(id)?;
         let list = Self::array(self.get_data(&format!("v1/mods/{id}/files"), &[("pageSize", "50".to_string())]).await?, "files")?;
         let mut files: Vec<CfFile> = list.into_iter().filter_map(|f| serde_json::from_value(f).ok()).filter(|f: &CfFile| f.is_available).collect();
-        files.sort_by(|a, b| (a.release_type != RELEASE).cmp(&(b.release_type != RELEASE)).then_with(|| b.file_date.cmp(&a.file_date)));
-        Ok(files.into_iter().next())
+        files.sort_by(|a, b| b.file_date.cmp(&a.file_date));
+        Ok(files)
+    }
+
+    /// A versão do modpack a instalar: disponível, release antes, depois a mais nova.
+    pub async fn modpack_file(&self, id: &str) -> Result<Option<CfFile>, ContentError> {
+        let files = self.modpack_files(id).await?;
+        Ok(files.iter().find(|f| f.release_type == RELEASE).or(files.first()).cloned())
     }
 }
 
 /// Baixa o zip da versão escolhida, cria o modpack, baixa os arquivos liberados e copia os `overrides`.
 /// Os bloqueados voltam em `missing` e o modpack fica escondido até o jogador trazer todos.
+#[allow(clippy::too_many_arguments)]
 pub async fn install(
     cf: &CurseForge,
     m: &Modrinth,
     client: &reqwest::Client,
     data: &Path,
     project_id: &str,
+    file_id: Option<u64>,
     cancel: &AtomicBool,
     events: &Events<'_>,
 ) -> Result<Installed, MrpackError> {
@@ -159,7 +176,12 @@ pub async fn install(
     if project["classId"].as_u64() != Some(MODPACK_CLASS) {
         return Err(MrpackError::NotModpack);
     }
-    let file = cf.modpack_file(project_id).await.map_err(MrpackError::Content)?.ok_or(MrpackError::NotModpack)?;
+    let file = match file_id {
+        None => cf.modpack_file(project_id).await.map_err(MrpackError::Content)?,
+        // Escolhida: tem de ser deste modpack e estar disponível.
+        Some(id) => cf.files(&[id]).await.map_err(MrpackError::Content)?.into_iter().find(|f| f.id == id && f.is_available && Some(f.mod_id) == project["id"].as_u64()),
+    }
+    .ok_or(MrpackError::NotModpack)?;
     let url = cf.checked_url(&file, &project).map_err(MrpackError::Content)?;
     let (algo, hash) = expected_hash(&file).map_err(MrpackError::Content)?;
     let title = project["name"].as_str().unwrap_or("Modpack").to_string();
@@ -178,9 +200,12 @@ pub async fn install(
             data,
             NewInstance { name: &store::utf16_prefix(&title, 40), mc_version: &manifest.mc_version, loader: &manifest.loader, loader_version: manifest.loader_version.as_deref(), source: Some(source) },
         )?;
-        let dir = store::dir(data, &inst.id)?;
+        let (dir, game_dir) = (store::dir(data, &inst.id)?, store::game_dir(data, &inst.id)?);
+        if let Some((bytes, ext)) = &icon {
+            let _ = store::set_icon_bytes(data, &inst.id, bytes, ext);
+        }
         let filled = match fs::write(dir.join(IMPORTING), b"") {
-            Ok(()) => fill(cf, client, data, &inst.id, &manifest, &mut z, icon.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())), cancel, events).await,
+            Ok(()) => fill(cf, client, &game_dir, &manifest, &mut z, cancel, events).await,
             Err(e) => Err(io_err(e)),
         };
         match filled {
@@ -203,7 +228,7 @@ pub async fn install(
     result
 }
 
-fn read_manifest(z: &mut mrpack::Archive) -> Result<Value, MrpackError> {
+pub(crate) fn read_manifest(z: &mut mrpack::Archive) -> Result<Value, MrpackError> {
     let entry = z.by_name(MANIFEST).map_err(|_| MrpackError::NotModpack)?;
     let mut raw = Vec::new();
     entry.take(MAX_INDEX + 1).read_to_end(&mut raw).map_err(io_err)?;
@@ -213,28 +238,34 @@ fn read_manifest(z: &mut mrpack::Archive) -> Result<Value, MrpackError> {
     serde_json::from_slice(&raw).map_err(|_| MrpackError::NotModpack)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn fill(
-    cf: &CurseForge,
-    client: &reqwest::Client,
-    data: &Path,
-    id: &str,
-    manifest: &Manifest,
-    z: &mut mrpack::Archive,
-    icon: Option<(&[u8], &str)>,
-    cancel: &AtomicBool,
-    events: &Events<'_>,
-) -> Result<Vec<Missing>, MrpackError> {
-    let game_dir = store::game_dir(data, id)?;
-    if let Some((bytes, ext)) = icon {
-        let _ = store::set_icon_bytes(data, id, bytes, ext);
-    }
-    (events.status)("Baixando os arquivos do modpack");
+/// Os arquivos e os projetos do manifesto, pelo id.
+async fn lookup(cf: &CurseForge, manifest: &Manifest) -> Result<(HashMap<u64, CfFile>, HashMap<u64, Value>), MrpackError> {
     let ids: Vec<u64> = manifest.files.iter().map(|(_, f)| *f).collect();
-    let files: HashMap<u64, CfFile> = cf.files(&ids).await.map_err(MrpackError::Content)?.into_iter().map(|f| (f.id, f)).collect();
+    let files = cf.files(&ids).await.map_err(MrpackError::Content)?.into_iter().map(|f| (f.id, f)).collect();
     let project_ids: Vec<u64> = manifest.files.iter().map(|(p, _)| *p).collect();
-    let projects: HashMap<u64, Value> = cf.mods(&project_ids).await.map_err(MrpackError::Content)?.into_iter().filter_map(|p| Some((p["id"].as_u64()?, p))).collect();
-    let (items, missing) = plan(cf, manifest, &files, &projects, &game_dir)?;
+    let projects = cf.mods(&project_ids).await.map_err(MrpackError::Content)?.into_iter().filter_map(|p| Some((p["id"].as_u64()?, p))).collect();
+    Ok((files, projects))
+}
+
+/// fileId → (pasta, nome) de cada arquivo do manifesto que o CurseForge ainda conhece.
+pub(crate) async fn file_names(cf: &CurseForge, manifest: &Manifest) -> Result<HashMap<u64, (String, String)>, MrpackError> {
+    let (files, projects) = lookup(cf, manifest).await?;
+    Ok(manifest
+        .files
+        .iter()
+        .filter_map(|(p, f)| {
+            let (kind, folder) = folder_of(projects.get(p));
+            let name = safe_file_name(files.get(f)?.file_name.as_deref(), kind).ok()?;
+            Some((*f, (folder.to_string(), name.to_string())))
+        })
+        .collect())
+}
+
+/// Baixa os arquivos liberados e copia os overrides para `game_dir` (o modpack novo ou a pasta montada da troca).
+pub(crate) async fn fill(cf: &CurseForge, client: &reqwest::Client, game_dir: &Path, manifest: &Manifest, z: &mut mrpack::Archive, cancel: &AtomicBool, events: &Events<'_>) -> Result<Vec<Missing>, MrpackError> {
+    (events.status)("Baixando os arquivos do modpack");
+    let (files, projects) = lookup(cf, manifest).await?;
+    let (items, missing) = plan(cf, manifest, &files, &projects, game_dir)?;
     engine::download_all(client, &items, &Options::default(), cancel, events.progress).await.map_err(|e| match e {
         DlError::Cancelled => MrpackError::Cancelled,
         e => MrpackError::Download(e.to_string()),
@@ -247,7 +278,7 @@ async fn fill(
         if entry.is_dir() || !name.starts_with(&prefix) {
             continue;
         }
-        copy_limited(&mut entry, &join(&game_dir, &name[prefix.len()..])?, MAX_ENTRY, &name)?;
+        copy_limited(&mut entry, &join(game_dir, &name[prefix.len()..])?, MAX_ENTRY, &name)?;
     }
     Ok(missing)
 }
@@ -280,6 +311,8 @@ fn plan(cf: &CurseForge, manifest: &Manifest, files: &HashMap<u64, CfFile>, proj
                 fingerprint: file.file_fingerprint,
                 size: file.file_length,
                 hash: format!("{}:{}", algo_name(algo), hex.to_ascii_lowercase()),
+                project_id: to_id(*project_id),
+                disabled: false,
             });
             continue;
         }
@@ -320,7 +353,8 @@ pub fn take_downloads(data: &Path, id: &str, downloads: &Path) -> Result<Vec<Mis
         let Ok(bytes) = fs::read(&path) else { continue };
         let print = u64::from(fingerprint(&bytes));
         let Some(i) = left.iter().position(|m| m.fingerprint == print && hash_matches(&m.hash, &bytes)) else { continue };
-        let dest = join(&game_dir, &format!("{}/{}", left[i].folder, left[i].file_name))?;
+        let off = if left[i].disabled { ".disabled" } else { "" };
+        let dest = join(&game_dir, &format!("{}/{}{off}", left[i].folder, left[i].file_name))?;
         if let Err(e) = move_file(&path, &dest) {
             eprintln!("[curseforge] não moveu {}: {e}", path.display());
             continue;
@@ -329,7 +363,13 @@ pub fn take_downloads(data: &Path, id: &str, downloads: &Path) -> Result<Vec<Mis
     }
     if left.is_empty() {
         let _ = fs::remove_file(dir.join(PENDING));
-        fs::remove_file(dir.join(IMPORTING)).map_err(io_err)?;
+        if dir.join(SWITCHING).exists() {
+            switch::drop_old_backup(data, id);
+        }
+        // Instalação ou troca: a marca que existir sai, e o modpack fica pronto para jogar.
+        for mark in [IMPORTING, SWITCHING].map(|m| dir.join(m)).into_iter().filter(|p| p.exists()) {
+            fs::remove_file(mark).map_err(io_err)?;
+        }
     } else {
         fs::write(dir.join(PENDING), serde_json::to_vec(&left).map_err(io_err)?).map_err(io_err)?;
     }
@@ -344,7 +384,7 @@ fn algo_name(a: Algo) -> &'static str {
     }
 }
 
-fn hash_matches(expected: &str, bytes: &[u8]) -> bool {
+pub(crate) fn hash_matches(expected: &str, bytes: &[u8]) -> bool {
     let algo = match expected.split_once(':') {
         Some(("sha1", _)) => Algo::Sha1,
         Some(("md5", _)) => Algo::Md5,
@@ -354,7 +394,7 @@ fn hash_matches(expected: &str, bytes: &[u8]) -> bool {
 }
 
 /// Renomeia; entre discos diferentes, copia e apaga.
-fn move_file(from: &Path, to: &PathBuf) -> Result<(), MrpackError> {
+pub(crate) fn move_file(from: &Path, to: &PathBuf) -> Result<(), MrpackError> {
     if let Some(d) = to.parent() {
         fs::create_dir_all(d).map_err(io_err)?;
     }
@@ -365,19 +405,31 @@ fn move_file(from: &Path, to: &PathBuf) -> Result<(), MrpackError> {
     fs::remove_file(from).map_err(io_err)
 }
 
-/// Modpacks que ficaram esperando downloads (launcher fechado com a tela aberta): `(id, nome)`.
+/// Instalações que ficaram esperando downloads (launcher fechado com a tela aberta): `(id, nome)`.
+/// Trocas de versão pendentes (`.trocando`) não entram: aparecem pela página do modpack.
 pub fn pending_installs(data: &Path) -> Vec<(String, String)> {
     let Ok(rd) = fs::read_dir(store::root(data)) else { return Vec::new() };
     rd.flatten()
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|id| store::is_id(id) && store::root(data).join(id).join(PENDING).exists())
+        .filter(|id| store::is_id(id) && store::root(data).join(id).join(PENDING).exists() && store::root(data).join(id).join(IMPORTING).exists())
         .filter_map(|id| Some((id.clone(), store::get(data, &id)?.name)))
         .collect()
 }
 
-/// "Cancelar" na tela dos que faltam: o modpack não é criado.
+/// "Cancelar" na tela dos que faltam: na instalação o modpack não é criado; na troca ele volta ao backup.
 pub fn cancel_pending(data: &Path, id: &str) -> Result<(), MrpackError> {
     let dir = store::dir(data, id)?;
+    // Troca: só restaura se o backup dela ficou pronto; marca vazia é queda antes disso e nada foi mexido.
+    match fs::read(dir.join(SWITCHING)) {
+        // Sem backup (queda no fim de um restaurar): tira as marcas e o jogo fica como está.
+        Ok(phase) if phase == switch::BACKED_UP && !switch::backup_dir(data, id)?.exists() => {
+            let _ = fs::remove_file(dir.join(PENDING));
+            return fs::remove_file(dir.join(SWITCHING)).map_err(io_err);
+        }
+        Ok(phase) if phase == switch::BACKED_UP => return switch::restore_backup(data, id).map(|_| ()),
+        Ok(_) => return fs::remove_file(dir.join(SWITCHING)).map_err(io_err),
+        Err(_) => {}
+    }
     if !dir.join(IMPORTING).exists() {
         return Err(MrpackError::NotFound);
     }
@@ -454,6 +506,9 @@ mod tests {
             match (r.method.as_str(), r.path.as_str()) {
                 ("GET", "/api/v1/mods/900") => j(json!({ "id": 900, "name": "Pack Teste", "slug": "pack-teste", "classId": MODPACK_CLASS, "logo": null })),
                 ("GET", "/api/v1/mods/900/files") => j(json!([cf_file(&base, 9000, 900, "pack.zip", &zip, true)])),
+                // Escolha explícita: 9001 é um arquivo antigo do modpack 900; 9100 é de outro mod (901).
+                ("POST", "/api/v1/mods/files") if r.body == r#"{"fileIds":[9001]}"# => j(json!([cf_file(&base, 9001, 900, "pack.zip", &zip, true)])),
+                ("POST", "/api/v1/mods/files") if r.body == r#"{"fileIds":[9100]}"# => j(json!([cf_file(&base, 9100, 901, "pack.zip", &zip, true)])),
                 ("POST", "/api/v1/mods/files") => {
                     seen_files.lock().unwrap().push(r.body.clone());
                     j(json!([cf_file(&base, 10, 1, "lib.jar", LIB, true), cf_file(&base, 20, 2, "fechado.jar", CLOSED, false)]))
@@ -477,7 +532,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let (status, progress) = (|_: &str| {}, |_: engine::Progress| {});
         let ev = Events { status: &status, progress: &progress };
-        let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", &AtomicBool::new(false), &ev).await.unwrap();
+        let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", None, &AtomicBool::new(false), &ev).await.unwrap();
 
         assert_eq!(seen.lock().unwrap().as_slice(), [r#"{"fileIds":[10,20]}"#], "opcional fica de fora; lote num POST só");
         assert_eq!(done.missing.len(), 1);
@@ -512,8 +567,46 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let (status, progress) = (|_: &str| {}, |_: engine::Progress| {});
         let ev = Events { status: &status, progress: &progress };
-        let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", &AtomicBool::new(false), &ev).await.unwrap();
+        let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", None, &AtomicBool::new(false), &ev).await.unwrap();
         cancel_pending(data.path(), &done.instance.id).unwrap();
         assert!(!store::dir(data.path(), &done.instance.id).unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn cf_install_takes_chosen_file() {
+        let srv = server(Default::default());
+        let cf = CurseForge::with_api("test", &format!("{}/api", srv.base), Some(&srv.base)).unwrap();
+        let m = Modrinth::with_api("test", &crate::testserver::dead_base()).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (status, progress) = (|_: &str| {}, |_: engine::Progress| {});
+        let ev = Events { status: &status, progress: &progress };
+        let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", Some(9001), &AtomicBool::new(false), &ev).await.unwrap();
+        assert_eq!(done.instance.source.as_ref().unwrap()["fileId"], 9001);
+    }
+
+    #[tokio::test]
+    async fn cf_install_refuses_file_of_other_mod() {
+        let srv = server(Default::default());
+        let cf = CurseForge::with_api("test", &format!("{}/api", srv.base), Some(&srv.base)).unwrap();
+        let m = Modrinth::with_api("test", &crate::testserver::dead_base()).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (status, progress) = (|_: &str| {}, |_: engine::Progress| {});
+        let ev = Events { status: &status, progress: &progress };
+        let e = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", Some(9100), &AtomicBool::new(false), &ev).await.err().unwrap();
+        assert_eq!(e, MrpackError::NotModpack);
+        assert!(store::list(data.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn modpack_files_sorted_newest_first_and_available_only() {
+        let f = |id: u64, date: &str, avail: bool, rel: u64| json!({ "id": id, "modId": 9, "fileName": "a.zip", "displayName": "a", "isAvailable": avail, "releaseType": rel, "fileDate": date });
+        let srv = serve_fn(move |r| match r.path.as_str() {
+            "/api/v1/mods/9/files" => Reply::json(200, &json!({ "data": [f(1, "2026-10-01T00:00:00Z", true, 1), f(2, "2026-12-01T00:00:00Z", true, 2), f(3, "2026-11-01T00:00:00Z", false, 1), f(4, "2026-11-15T00:00:00Z", true, 1)] })),
+            _ => Reply::json(404, &json!({})),
+        });
+        let cf = CurseForge::with_api("test", &format!("{}/api", srv.base), Some(&srv.base)).unwrap();
+        let ids: Vec<u64> = cf.modpack_files("cf:9").await.unwrap().into_iter().map(|f| f.id).collect();
+        assert_eq!(ids, [2, 4, 1]);
+        assert_eq!(cf.modpack_file("cf:9").await.unwrap().unwrap().id, 4, "release mais nova antes do beta");
     }
 }
