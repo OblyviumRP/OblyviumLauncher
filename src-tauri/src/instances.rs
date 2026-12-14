@@ -348,7 +348,10 @@ pub fn pending_modpacks(state: State<'_, AppState>) -> Result<Vec<(String, Strin
 
 #[tauri::command(async)]
 pub fn cancel_modpack(state: State<'_, AppState>, id: String) -> Result<(), UserErr> {
-    cfpack::cancel_pending(&play::data_dir(&state)?, &id).map_err(|e| instance_err("Não foi possível cancelar", e))
+    let data = play::data_dir(&state)?;
+    // Cancelar uma troca restaura o backup: nunca junto com a troca (que segura o mesmo "ocupado") nem com o jogo aberto.
+    let _hold = if switch::is_switching(&data, &id) { Some(play::hold(&state, "Feche o jogo ou espere a troca de versão terminar antes de cancelar.")?) } else { None };
+    cfpack::cancel_pending(&data, &id).map_err(|e| instance_err("Não foi possível cancelar", e))
 }
 
 /// O nome sugerido: `<nome sem <>:"/\|?*>-<versão>.mrpack`.

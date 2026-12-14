@@ -54,6 +54,12 @@ pub struct Missing {
     pub size: u64,
     /// O hash anunciado (`algo:hex`): o fingerprint é só um filtro rápido de 32 bits, fácil de forjar.
     pub hash: String,
+    /// `cf:<id>` do projeto do arquivo.
+    #[serde(default)]
+    pub project_id: String,
+    /// Troca de versão: o projeto estava desligado, o arquivo chega como `.disabled`.
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 pub struct Installed {
@@ -305,6 +311,8 @@ fn plan(cf: &CurseForge, manifest: &Manifest, files: &HashMap<u64, CfFile>, proj
                 fingerprint: file.file_fingerprint,
                 size: file.file_length,
                 hash: format!("{}:{}", algo_name(algo), hex.to_ascii_lowercase()),
+                project_id: to_id(*project_id),
+                disabled: false,
             });
             continue;
         }
@@ -345,7 +353,8 @@ pub fn take_downloads(data: &Path, id: &str, downloads: &Path) -> Result<Vec<Mis
         let Ok(bytes) = fs::read(&path) else { continue };
         let print = u64::from(fingerprint(&bytes));
         let Some(i) = left.iter().position(|m| m.fingerprint == print && hash_matches(&m.hash, &bytes)) else { continue };
-        let dest = join(&game_dir, &format!("{}/{}", left[i].folder, left[i].file_name))?;
+        let off = if left[i].disabled { ".disabled" } else { "" };
+        let dest = join(&game_dir, &format!("{}/{}{off}", left[i].folder, left[i].file_name))?;
         if let Err(e) = move_file(&path, &dest) {
             eprintln!("[curseforge] não moveu {}: {e}", path.display());
             continue;
@@ -354,6 +363,9 @@ pub fn take_downloads(data: &Path, id: &str, downloads: &Path) -> Result<Vec<Mis
     }
     if left.is_empty() {
         let _ = fs::remove_file(dir.join(PENDING));
+        if dir.join(SWITCHING).exists() {
+            switch::drop_old_backup(data, id);
+        }
         // Instalação ou troca: a marca que existir sai, e o modpack fica pronto para jogar.
         for mark in [IMPORTING, SWITCHING].map(|m| dir.join(m)).into_iter().filter(|p| p.exists()) {
             fs::remove_file(mark).map_err(io_err)?;
@@ -372,7 +384,7 @@ fn algo_name(a: Algo) -> &'static str {
     }
 }
 
-fn hash_matches(expected: &str, bytes: &[u8]) -> bool {
+pub(crate) fn hash_matches(expected: &str, bytes: &[u8]) -> bool {
     let algo = match expected.split_once(':') {
         Some(("sha1", _)) => Algo::Sha1,
         Some(("md5", _)) => Algo::Md5,
@@ -382,7 +394,7 @@ fn hash_matches(expected: &str, bytes: &[u8]) -> bool {
 }
 
 /// Renomeia; entre discos diferentes, copia e apaga.
-fn move_file(from: &Path, to: &PathBuf) -> Result<(), MrpackError> {
+pub(crate) fn move_file(from: &Path, to: &PathBuf) -> Result<(), MrpackError> {
     if let Some(d) = to.parent() {
         fs::create_dir_all(d).map_err(io_err)?;
     }
@@ -409,6 +421,11 @@ pub fn cancel_pending(data: &Path, id: &str) -> Result<(), MrpackError> {
     let dir = store::dir(data, id)?;
     // Troca: só restaura se o backup dela ficou pronto; marca vazia é queda antes disso e nada foi mexido.
     match fs::read(dir.join(SWITCHING)) {
+        // Sem backup (queda no fim de um restaurar): tira as marcas e o jogo fica como está.
+        Ok(phase) if phase == switch::BACKED_UP && !switch::backup_dir(data, id)?.exists() => {
+            let _ = fs::remove_file(dir.join(PENDING));
+            return fs::remove_file(dir.join(SWITCHING)).map_err(io_err);
+        }
         Ok(phase) if phase == switch::BACKED_UP => return switch::restore_backup(data, id).map(|_| ()),
         Ok(_) => return fs::remove_file(dir.join(SWITCHING)).map_err(io_err),
         Err(_) => {}
