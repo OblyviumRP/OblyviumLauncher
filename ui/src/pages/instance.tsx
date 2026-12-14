@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowUp, Copy, File, Folder, FolderOpen, Globe, Loader2, Share2, Trash2, Wrench } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { backend, type ContentType, type LoaderId, type PackVersion, type ServerInfo } from '@/backend'
@@ -336,6 +336,15 @@ function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: ()
   const openMissing = useLauncher((s) => s.openMissing)
   const showError = useLauncher((s) => s.showError)
   const locked = useLauncher((s) => isBusy(s.launch.state)) || busy
+  // A tela dos que faltam fechou (arquivos chegaram, cancelou ou só fechou): recarrega a faixa e o conteúdo.
+  const closed = useLauncher((s) => s.missingClosed)
+  const seenClosed = useRef(closed)
+  useEffect(() => {
+    if (seenClosed.current === closed) return
+    seenClosed.current = closed
+    setRev((r) => r + 1)
+    onChanged()
+  }, [closed, onChanged])
   const v = info.data
   if (!v) return null
   const files = missing.data ?? []
@@ -358,7 +367,8 @@ function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: ()
     if (!ok) return
     setBusy(true)
     try {
-      await backend().revertModpack(server.id)
+      // Troca esperando arquivos: voltar é cancelar a troca (restaura o backup dela).
+      await (v.switching ? backend().cancelModpack(server.id) : backend().revertModpack(server.id))
       toast.success(t('Versão trocada'))
     } catch (err) {
       showError(err)
@@ -385,9 +395,14 @@ function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: ()
       {files.length > 0 && (
         <div className={bar}>
           <span className="flex-1">{t('Faltam {n} arquivos', { n: files.length })}</span>
-          <Button variant="secondary" size="sm" disabled={locked} onClick={() => openMissing({ id: server.id, title: server.name, files })}>
+          <Button variant="secondary" size="sm" disabled={locked} onClick={() => openMissing({ id: server.id, title: server.name, files, switch: v.switching })}>
             {t('Ver arquivos')}
           </Button>
+          {v.switching && v.backup && (
+            <Button variant="secondary" size="sm" onClick={revert} disabled={locked}>
+              {t('Voltar à versão {version}', { version: v.backup })}
+            </Button>
+          )}
         </div>
       )}
       {files.length === 0 && v.switching && (

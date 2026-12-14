@@ -77,10 +77,12 @@ type State = {
   installModpack: (projectId: string, title: string, versionId?: string) => Promise<string | null>
   /** Troca a versão de um modpack; true se terminou (false: falhou ou faltam arquivos do CurseForge). */
   switchModpack: (id: string, title: string, versionId: string) => Promise<boolean>
-  /** Modpack do CurseForge esperando os arquivos que o jogador baixa no navegador. */
-  missing: { id: string; title: string; files: MissingFile[] } | null
+  /** Modpack do CurseForge esperando os arquivos que o jogador baixa no navegador; `switch`: troca de versão. */
+  missing: { id: string; title: string; files: MissingFile[]; switch?: boolean } | null
+  /** Sobe a cada fechamento da tela dos que faltam: a página do modpack recarrega o que falta. */
+  missingClosed: number
   closeMissing: () => void
-  openMissing: (m: { id: string; title: string; files: MissingFile[] }) => void
+  openMissing: (m: { id: string; title: string; files: MissingFile[]; switch?: boolean }) => void
   /** `onTask` recebe o id da tarefa quando ela aparece, para quem quer mostrar o andamento. */
   importMrpack: (file?: string, onTask?: (taskId: string) => void) => Promise<string | null>
   reportLog: (serverId: string, profileId: string) => Promise<void>
@@ -148,7 +150,8 @@ export const useLauncher = create<State>()(
       contentRev: 0,
       ask: null,
       missing: null,
-      closeMissing: () => set({ missing: null }),
+      missingClosed: 0,
+      closeMissing: () => set((s) => ({ missing: null, missingClosed: s.missingClosed + 1 })),
       openMissing: (m) => set({ missing: m }),
       crash: null,
       windowMaximized: false,
@@ -275,7 +278,7 @@ export const useLauncher = create<State>()(
           get().refreshServers()
           if (files.length > 0) {
             get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Faltam {n} arquivos', { n: files.length }), finishedAt: Date.now() })
-            set({ missing: { id, title, files } })
+            set({ missing: { id, title, files, switch: true } })
             return false
           }
           get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Versão trocada'), finishedAt: Date.now() })

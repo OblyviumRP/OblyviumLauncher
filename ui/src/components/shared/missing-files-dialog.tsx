@@ -46,7 +46,8 @@ export function MissingFilesDialog() {
         if (left.length === 0) {
           close()
           refreshServers()
-          toast.success(t('{title} instalado', { title: missing.title }), { description: t('O modpack apareceu na barra lateral.') })
+          if (missing.switch) toast.success(t('Versão trocada'))
+          else toast.success(t('{title} instalado', { title: missing.title }), { description: t('O modpack apareceu na barra lateral.') })
           return
         }
       } catch (err) {

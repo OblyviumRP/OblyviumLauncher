@@ -47,6 +47,8 @@ const external = [
   'Feche o jogo antes de trocar a versão do modpack.', 'Feche o jogo antes de voltar a versão do modpack.',
   'Fazendo backup do modpack', 'Trocando os arquivos do modpack', 'O modpack ainda está sendo instalado ou trocado de versão.',
   'Disponível só no 6.0', 'Não foi possível listar as versões',
+  'Feche o jogo ou espere a troca de versão terminar antes de cancelar.',
+  'A versão instalada não existe mais na fonte. Reinstale o modpack para trocar de versão.',
   'Modpacks de {loader} ainda não são suportados. Use Fabric, Forge ou vanilla.',
   'Modpacks de {loader} ainda não são suportados. Use Fabric, Forge, NeoForge ou vanilla.',
 ]

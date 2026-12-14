@@ -722,6 +722,8 @@ export const en: Record<string, string> = {
   "Fazendo backup do modpack": "Backing up the modpack",
   "Feche o jogo antes de trocar a versão do modpack.": "Close the game before switching the modpack version.",
   "Feche o jogo antes de voltar a versão do modpack.": "Close the game before reverting the modpack version.",
+  "Feche o jogo ou espere a troca de versão terminar antes de cancelar.": "Close the game or wait for the version change to finish before canceling.",
+  "A versão instalada não existe mais na fonte. Reinstale o modpack para trocar de versão.": "The installed version no longer exists at the source. Reinstall the modpack to change versions.",
   "Não foi possível listar as versões": "Could not list the versions",
   "Não foi possível trocar a versão": "Could not switch the version",
   "Não foi possível voltar a versão": "Could not revert the version",
