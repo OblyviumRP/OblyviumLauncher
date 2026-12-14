@@ -218,11 +218,16 @@ pub fn make_backup(data: &Path, id: &str) -> Result<(), MrpackError> {
     let mut tmp = dest.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
+    let mut old = dest.as_os_str().to_owned();
+    old.push(".old");
+    let old = PathBuf::from(old);
+    // Sobras de uma queda: `.tmp` é cópia pela metade, `.old` é o backup já substituído.
     let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&old);
     let copy = || -> std::io::Result<()> {
         fs::create_dir_all(&tmp)?;
         fs::copy(dir.join(store::META), tmp.join(store::META))?;
-        if let Some(icon) = &inst.icon {
+        if let Some(icon) = inst.icon.as_ref().filter(|i| dir.join(i).is_file()) {
             fs::copy(dir.join(icon), tmp.join(icon))?;
         }
         store::copy_tree(&dir.join("jogo"), &tmp.join("jogo"), &PLAYER_LOGS)
@@ -231,8 +236,19 @@ pub fn make_backup(data: &Path, id: &str) -> Result<(), MrpackError> {
         let _ = fs::remove_dir_all(&tmp);
         return Err(io_err(e));
     }
-    fs::remove_dir_all(&dest).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(io_err)?;
-    fs::rename(&tmp, &dest).map_err(io_err)
+    // Troca por renomear: o backup anterior só sai do lugar quando o novo está completo.
+    let had_old = dest.exists();
+    if had_old {
+        fs::rename(&dest, &old).map_err(io_err)?;
+    }
+    if let Err(e) = fs::rename(&tmp, &dest) {
+        if had_old {
+            let _ = fs::rename(&old, &dest);
+        }
+        return Err(io_err(e));
+    }
+    let _ = fs::remove_dir_all(&old);
+    Ok(())
 }
 
 /// `source.version` do `instancia.json` do backup; `None` sem backup.
@@ -254,6 +270,10 @@ pub fn restore_backup(data: &Path, id: &str) -> Result<Instance, MrpackError> {
     let raw: Value = serde_json::from_slice(meta.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&meta)).map_err(io_err)?;
     let restored = store::normalize(&raw, id).ok_or_else(|| io_err("backup inválido"))?;
     let (game, old, new) = (dir.join("jogo"), dir.join("jogo.antigo"), back.join("jogo"));
+    // Queda no meio de uma restauração anterior: o jogo de antes ficou como `jogo.antigo`.
+    if old.is_dir() && !game.exists() {
+        fs::rename(&old, &game).map_err(io_err)?;
+    }
     if !new.is_dir() || old.exists() {
         return Err(io_err("backup incompleto ou troca anterior pendente"));
     }
@@ -278,17 +298,20 @@ pub fn restore_backup(data: &Path, id: &str) -> Result<Instance, MrpackError> {
         return Err(undo(e));
     }
     // Daqui a troca já valeu: o resto é arrumação, e logs/capturas são do jogador.
+    // `jogo.antigo` só some se tudo do jogador foi para o `jogo` novo; senão fica como está.
+    let mut moved_all = true;
     for keep in PLAYER_LOGS {
         let from = old.join(keep);
-        if from.exists() {
-            let _ = fs::remove_dir_all(game.join(keep));
-            let _ = fs::rename(&from, game.join(keep));
+        if from.exists() && fs::rename(&from, game.join(keep)).is_err() && store::copy_tree(&from, &game.join(keep), &[]).is_err() {
+            moved_all = false;
         }
     }
     if let Some(i) = old_icon.filter(|i| Some(i) != restored.icon.as_ref()) {
         let _ = fs::remove_file(dir.join(i));
     }
-    let _ = fs::remove_dir_all(&old);
+    if moved_all {
+        let _ = fs::remove_dir_all(&old);
+    }
     let _ = fs::remove_dir_all(&back);
     for mark in [SWITCHING, PENDING] {
         let _ = fs::remove_file(dir.join(mark));
@@ -605,5 +628,62 @@ mod tests {
         make_backup(d, &i.id).unwrap();
         let ids: Vec<String> = store::list(d).into_iter().map(|x| x.id).collect();
         assert_eq!(ids, [i.id]);
+    }
+
+    #[test]
+    fn restore_keeps_screenshots_when_they_cannot_be_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        make_backup(d, &i.id).unwrap();
+        let g = store::game_dir(d, &i.id).unwrap();
+        touch(&g, "screenshots/nova.png");
+        // um arquivo chamado `screenshots` no jogo restaurado: nem rename nem cópia da pasta funcionam
+        touch(&backup_dir(d, &i.id).unwrap().join("jogo"), "screenshots");
+        restore_backup(d, &i.id).unwrap();
+        let kept = g.join("screenshots/nova.png").exists() || store::dir(d, &i.id).unwrap().join("jogo.antigo/screenshots/nova.png").exists();
+        assert!(kept, "captura perdida");
+    }
+
+    #[test]
+    fn make_backup_leaves_no_old_or_tmp_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        make_backup(d, &i.id).unwrap();
+        let b = backup_dir(d, &i.id).unwrap();
+        // sobras de uma queda anterior
+        touch(&b.parent().unwrap().join(format!("{}.old", i.id)), "lixo.txt");
+        touch(&b.parent().unwrap().join(format!("{}.tmp", i.id)), "lixo.txt");
+        touch(&store::game_dir(d, &i.id).unwrap(), "mods/novo.jar");
+        make_backup(d, &i.id).unwrap();
+        assert!(b.join("jogo/mods/novo.jar").exists() && b.join("instancia.json").exists());
+        let names: Vec<String> = std::fs::read_dir(b.parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, [i.id.clone()]);
+    }
+
+    #[test]
+    fn restore_recovers_game_dir_left_as_old() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        make_backup(d, &i.id).unwrap();
+        let dir = store::dir(d, &i.id).unwrap();
+        std::fs::rename(dir.join("jogo"), dir.join("jogo.antigo")).unwrap();
+        restore_backup(d, &i.id).unwrap();
+        assert!(dir.join("jogo/mods/a.jar").exists() && !dir.join("jogo.antigo").exists());
+    }
+
+    #[test]
+    fn make_backup_ignores_missing_icon_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        let png = d.join("i.png");
+        std::fs::write(&png, b"png").unwrap();
+        let i = store::set_icon(d, &i.id, &png).unwrap();
+        std::fs::remove_file(store::icon_path(d, &i).unwrap()).unwrap();
+        make_backup(d, &i.id).unwrap();
+        assert!(backup_dir(d, &i.id).unwrap().join("instancia.json").exists());
     }
 }
