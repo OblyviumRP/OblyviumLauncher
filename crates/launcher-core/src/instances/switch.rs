@@ -221,7 +221,10 @@ pub fn make_backup(data: &Path, id: &str) -> Result<(), MrpackError> {
     let mut old = dest.as_os_str().to_owned();
     old.push(".old");
     let old = PathBuf::from(old);
-    // Sobras de uma queda: `.tmp` é cópia pela metade, `.old` é o backup já substituído.
+    // Sobras de uma queda: `.tmp` é cópia pela metade; `.old` é o backup bom, se o novo nem chegou ao lugar.
+    if !dest.exists() && old.is_dir() {
+        let _ = fs::rename(&old, &dest);
+    }
     let _ = fs::remove_dir_all(&tmp);
     let _ = fs::remove_dir_all(&old);
     let copy = || -> std::io::Result<()> {
@@ -289,7 +292,7 @@ pub fn restore_backup(data: &Path, id: &str) -> Result<Instance, MrpackError> {
     };
     let old_icon = store::get(data, id).and_then(|i| i.icon);
     let write = || -> Result<(), MrpackError> {
-        if let Some(icon) = &restored.icon {
+        if let Some(icon) = restored.icon.as_ref().filter(|i| back.join(i).is_file()) {
             fs::copy(back.join(icon), dir.join(icon)).map_err(io_err)?;
         }
         write_atomic(&dir.join(store::META), &meta).map_err(MrpackError::Io)
@@ -311,6 +314,10 @@ pub fn restore_backup(data: &Path, id: &str) -> Result<Instance, MrpackError> {
     }
     if moved_all {
         let _ = fs::remove_dir_all(&old);
+    } else {
+        // Nome único: o que sobrou fica guardado sem travar os próximos restaurares.
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let _ = fs::rename(&old, dir.join(format!("jogo.antigo-{ms}")));
     }
     let _ = fs::remove_dir_all(&back);
     for mark in [SWITCHING, PENDING] {
@@ -637,12 +644,17 @@ mod tests {
         let i = pack(d);
         make_backup(d, &i.id).unwrap();
         let g = store::game_dir(d, &i.id).unwrap();
+        let dir = store::dir(d, &i.id).unwrap();
         touch(&g, "screenshots/nova.png");
-        // um arquivo chamado `screenshots` no jogo restaurado: nem rename nem cópia da pasta funcionam
-        touch(&backup_dir(d, &i.id).unwrap().join("jogo"), "screenshots");
+        // `nova.png` é uma pasta cheia no jogo restaurado: nem rename nem cópia de `screenshots` funcionam
+        touch(&backup_dir(d, &i.id).unwrap().join("jogo"), "screenshots/nova.png/x");
+        let saved = || std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("jogo.antigo-") && e.path().join("screenshots/nova.png").is_file());
         restore_backup(d, &i.id).unwrap();
-        let kept = g.join("screenshots/nova.png").exists() || store::dir(d, &i.id).unwrap().join("jogo.antigo/screenshots/nova.png").exists();
-        assert!(kept, "captura perdida");
+        assert!(saved(), "captura perdida");
+        // o que sobrou não trava o próximo backup/restaurar, e a captura segue guardada
+        make_backup(d, &i.id).unwrap();
+        restore_backup(d, &i.id).unwrap();
+        assert!(saved(), "captura sumiu");
     }
 
     #[test]
@@ -685,5 +697,20 @@ mod tests {
         std::fs::remove_file(store::icon_path(d, &i).unwrap()).unwrap();
         make_backup(d, &i.id).unwrap();
         assert!(backup_dir(d, &i.id).unwrap().join("instancia.json").exists());
+        restore_backup(d, &i.id).unwrap();
+    }
+
+    #[test]
+    fn make_backup_recovers_old_backup_left_by_crash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        make_backup(d, &i.id).unwrap();
+        let b = backup_dir(d, &i.id).unwrap();
+        std::fs::rename(&b, b.with_file_name(format!("{}.old", i.id))).unwrap();
+        // sem `jogo` a cópia falha: o backup velho tem que continuar no lugar
+        std::fs::remove_dir_all(store::game_dir(d, &i.id).unwrap()).unwrap();
+        assert!(make_backup(d, &i.id).is_err());
+        assert!(b.join("instancia.json").exists());
     }
 }
