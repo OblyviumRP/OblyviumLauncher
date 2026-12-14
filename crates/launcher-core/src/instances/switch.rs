@@ -389,7 +389,7 @@ async fn run(
         let mut zips = Vec::new();
         for fid in [old_id, new_id] {
             let file = cf.files(&[fid]).await.map_err(MrpackError::Content)?.into_iter().find(|f| f.id == fid && f.mod_id == mod_id).ok_or(MrpackError::NotModpack)?;
-            let url = cf.checked_url(&file, &Value::Null).map_err(MrpackError::Content)?;
+            let url = cf.checked_url(&file, &json!({ "name": name })).map_err(MrpackError::Content)?;
             let (algo, hash) = curseforge::expected_hash(&file).map_err(MrpackError::Content)?;
             let tmp = work.join(format!("troca-{}-cf-{fid}.zip", inst.id));
             downloaded.push(tmp.clone());
@@ -444,8 +444,10 @@ async fn run(
     let new_owners = if disabled.is_empty() { HashMap::new() } else { owners(m, cf, curse, stage).await? };
     for rel in mrpack::list_files(stage, "") {
         let dest = mrpack::join(game_dir, &rel)?;
-        // Mundos, opções, servidores e capturas do jogador ficam; o do pack só entra se o jogador não tem.
-        if is_kept(&rel) && dest.exists() {
+        // Mundos, opções, servidores e capturas do jogador ficam: o do pack só entra se o jogador não tem
+        // aquele mundo/captura (`saves/<mundo>`) ou arquivo de topo (`options.txt`).
+        let unit: Vec<&str> = rel.splitn(3, '/').take(2).collect();
+        if is_kept(&rel) && game_dir.join(unit.join("/")).exists() {
             continue;
         }
         if let Some(dir) = dest.parent() {
@@ -478,21 +480,30 @@ pub async fn switch(
         return Ok(Switched { instance: inst, missing: Vec::new() });
     }
     let dir = store::dir(data, id)?;
-    if dir.join(IMPORTING).exists() || dir.join(SWITCHING).exists() {
-        return Err(io_err("O modpack ainda está sendo instalado ou trocado de versão."));
+    // `.trocando` desde antes do backup: queda no meio deixa a troca visível ("Cancelar"/"Voltar"), e
+    // `create_new` faz a segunda troca simultânea falhar sem mexer em nada.
+    let busy = || io_err("O modpack ainda está sendo instalado ou trocado de versão.");
+    if dir.join(IMPORTING).exists() {
+        return Err(busy());
     }
+    let mark = dir.join(SWITCHING);
+    fs::OpenOptions::new().write(true).create_new(true).open(&mark).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { busy() } else { io_err(e) })?;
     (events.status)("Fazendo backup do modpack");
-    make_backup(data, id)?;
+    if let Err(e) = make_backup(data, id) {
+        let _ = fs::remove_file(&mark);
+        return Err(e);
+    }
     let (game_dir, work) = (store::game_dir(data, id)?, store::root(data).join(".baixando"));
     let stage = work.join(format!("troca-{id}"));
     let mut downloaded = Vec::new();
     let result = async {
         let t = run(m, cf, client, &inst, (&project, &current, version_id), &game_dir, &work, &stage, &mut downloaded, url_ok, cancel, events).await?;
         store::update(data, id, &t.patch)?;
-        // Marcas dentro do bloco: sem elas a troca pela metade pareceria pronta, então falhar aqui também volta.
-        if !t.missing.is_empty() {
+        // Com arquivo faltando a marca fica com a lista; sem nada faltando a troca acabou.
+        if t.missing.is_empty() {
+            fs::remove_file(&mark).map_err(io_err)?;
+        } else {
             fs::write(dir.join(PENDING), serde_json::to_vec(&t.missing).map_err(io_err)?).map_err(io_err)?;
-            fs::write(dir.join(SWITCHING), b"").map_err(io_err)?;
         }
         Ok(t.missing)
     }
@@ -948,14 +959,18 @@ mod tests {
             self.data.path()
         }
 
-        /// Versão `id` do modpack P1 da Modrinth: `mods/<jar>`, `config/a.toml` = `toml` e as entradas extras.
-        fn mr_version(&self, id: &str, jar: &str, toml: &[u8], extra: &[(&str, &[u8])]) {
+        /// Versão `id` do modpack P1 da Modrinth: `mods/<jar>` de cada jar (conteúdo `jar_body`), `config/a.toml` =
+        /// `toml` e as entradas extras.
+        fn mr_version(&self, id: &str, jars: &[&str], toml: &[u8], extra: &[(&str, &[u8])]) {
             let base = &self.srv.base;
-            let body = format!("conteudo {jar}").into_bytes();
-            let index = json!({ "formatVersion": 1, "game": "minecraft", "versionId": id, "name": "Pack",
-                "files": [{ "path": format!("mods/{jar}"), "hashes": { "sha1": hex_of(Algo::Sha1, &body) }, "downloads": [format!("{base}/dl/{jar}")] }],
+            let mut files = Vec::new();
+            for jar in jars {
+                let body = jar_body(jar);
+                files.push(json!({ "path": format!("mods/{jar}"), "hashes": { "sha1": hex_of(Algo::Sha1, &body) }, "downloads": [format!("{base}/dl/{jar}")] }));
+                self.put(&format!("/dl/{jar}"), 200, body);
+            }
+            let index = json!({ "formatVersion": 1, "game": "minecraft", "versionId": id, "name": "Pack", "files": files,
                 "dependencies": { "minecraft": "1.20.1", "fabric-loader": "0.16.0" } });
-            self.put(&format!("/dl/{jar}"), 200, body);
             let mut entries: Vec<(&str, &[u8])> = vec![("overrides/config/a.toml", toml)];
             entries.extend_from_slice(extra);
             let index_text = index.to_string();
@@ -978,14 +993,20 @@ mod tests {
             mrpack::install_from_modrinth(&self.m, &self.client, self.d(), "P1", Some(version), &self.ok(), &AtomicBool::new(false), &ev).await.unwrap().id
         }
 
+        /// O resultado e os status; o status ganha ` [marcado]` quando `.trocando` existia naquela hora.
         async fn switch_to(&self, id: &str, version: &str) -> (Result<Switched, MrpackError>, Vec<String>) {
             let seen = Mutex::new(Vec::new());
-            let status = |s: &str| seen.lock().unwrap().push(s.to_string());
+            let mark = store::dir(self.d(), id).unwrap().join(SWITCHING);
+            let status = |s: &str| seen.lock().unwrap().push(if mark.exists() { format!("{s} [marcado]") } else { s.to_string() });
             let progress = |_: crate::download::engine::Progress| {};
             let ev = Events { status: &status, progress: &progress };
             let r = switch(&self.m, &self.cf, &self.client, self.d(), id, version, &self.ok(), &AtomicBool::new(false), &ev).await;
             (r, seen.into_inner().unwrap())
         }
+    }
+
+    fn jar_body(jar: &str) -> Vec<u8> {
+        format!("conteudo {jar}").into_bytes()
     }
 
     fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -1011,8 +1032,8 @@ mod tests {
     #[tokio::test]
     async fn switch_modrinth_replaces_pack_files_and_keeps_player_files() {
         let rig = Rig::new();
-        rig.mr_version("v1", "a-1.jar", b"v1", &[]);
-        rig.mr_version("v2", "a-2.jar", b"v2", &[]);
+        rig.mr_version("v1", &["a-1.jar"], b"v1", &[]);
+        rig.mr_version("v2", &["a-2.jar"], b"v2", &[]);
         let id = rig.install_mr("v1").await;
         let g = store::game_dir(rig.d(), &id).unwrap();
         touch(&g, "mods/meu.jar");
@@ -1027,7 +1048,9 @@ mod tests {
         assert_eq!(source(rig.d(), &id)["version"], "v2.0");
         assert_eq!(done.instance, store::get(rig.d(), &id).unwrap());
         assert!(backup_dir(rig.d(), &id).unwrap().join(store::META).exists());
-        assert!(status.contains(&"Fazendo backup do modpack".to_string()) && status.contains(&"Trocando os arquivos do modpack".to_string()), "{status:?}");
+        // `.trocando` existe desde antes do backup até o fim: queda no meio deixa a troca visível para "Voltar".
+        assert!(status.contains(&"Fazendo backup do modpack [marcado]".to_string()) && status.contains(&"Trocando os arquivos do modpack [marcado]".to_string()), "{status:?}");
+        assert!(!store::dir(rig.d(), &id).unwrap().join(SWITCHING).exists(), "sem nada faltando a marca sai");
         let left = std::fs::read_dir(store::root(rig.d()).join(".baixando")).map(|d| d.count()).unwrap_or(0);
         assert_eq!(left, 0, "nada sobra em .baixando");
     }
@@ -1035,8 +1058,8 @@ mod tests {
     #[tokio::test]
     async fn switch_keeps_player_options_over_pack_override() {
         let rig = Rig::new();
-        rig.mr_version("v1", "a-1.jar", b"v1", &[]);
-        rig.mr_version("v2", "a-2.jar", b"v2", &[("overrides/options.txt", b"do pack")]);
+        rig.mr_version("v1", &["a-1.jar"], b"v1", &[]);
+        rig.mr_version("v2", &["a-2.jar"], b"v2", &[("overrides/options.txt", b"do pack")]);
         let id = rig.install_mr("v1").await;
         let g = store::game_dir(rig.d(), &id).unwrap();
         std::fs::write(g.join("options.txt"), b"do jogador").unwrap();
@@ -1047,8 +1070,8 @@ mod tests {
     #[tokio::test]
     async fn switch_restores_everything_when_download_fails() {
         let rig = Rig::new();
-        rig.mr_version("v1", "a-1.jar", b"v1", &[]);
-        rig.mr_version("v2", "a-2.jar", b"v2", &[]);
+        rig.mr_version("v1", &["a-1.jar"], b"v1", &[]);
+        rig.mr_version("v2", &["a-2.jar"], b"v2", &[]);
         let id = rig.install_mr("v1").await;
         let g = store::game_dir(rig.d(), &id).unwrap();
         touch(&g, "mods/meu.jar");
@@ -1064,8 +1087,8 @@ mod tests {
     #[tokio::test]
     async fn switch_restores_files_already_removed_when_move_fails() {
         let rig = Rig::new();
-        rig.mr_version("v1", "a-1.jar", b"v1", &[]);
-        rig.mr_version("v2", "a-2.jar", b"v2", &[("overrides/config/b.toml", b"pack")]);
+        rig.mr_version("v1", &["a-1.jar"], b"v1", &[]);
+        rig.mr_version("v2", &["a-2.jar"], b"v2", &[("overrides/config/b.toml", b"pack")]);
         let id = rig.install_mr("v1").await;
         let g = store::game_dir(rig.d(), &id).unwrap();
         // Pasta do jogador onde o pack novo quer pôr um arquivo: o mover falha depois que `a-1.jar` já saiu.
@@ -1076,11 +1099,63 @@ mod tests {
         assert!(g.join("mods/a-1.jar").exists());
     }
 
+    #[test]
+    fn cancel_pending_restores_interrupted_switch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        make_backup(d, &i.id).unwrap();
+        // Queda no meio da troca: `.trocando` sem `.faltando.json`, jogo pela metade.
+        let g = store::game_dir(d, &i.id).unwrap();
+        std::fs::remove_file(g.join("mods/a.jar")).unwrap();
+        store::update(d, &i.id, &json!({ "source": { "kind": "modrinth", "projectId": "P1", "versionId": "v2", "version": "2.0" } })).unwrap();
+        std::fs::write(store::dir(d, &i.id).unwrap().join(SWITCHING), b"").unwrap();
+        cfpack::cancel_pending(d, &i.id).unwrap();
+        assert!(g.join("mods/a.jar").exists());
+        assert_eq!(source(d, &i.id)["versionId"], "v1");
+        assert!(!store::dir(d, &i.id).unwrap().join(SWITCHING).exists());
+    }
+
+    #[tokio::test]
+    async fn switch_does_not_add_pack_files_to_existing_world() {
+        let rig = Rig::new();
+        rig.mr_version("v1", &["a-1.jar"], b"v1", &[]);
+        rig.mr_version("v2", &["a-2.jar"], b"v2", &[("overrides/saves/W/region/r.0.0.mca", b"do pack"), ("overrides/saves/Novo/level.dat", b"do pack")]);
+        let id = rig.install_mr("v1").await;
+        let g = store::game_dir(rig.d(), &id).unwrap();
+        touch(&g, "saves/W/level.dat");
+        rig.switch_to(&id, "v2").await.0.unwrap();
+        assert!(!g.join("saves/W/region/r.0.0.mca").exists(), "mundo do jogador não recebe arquivo do pack");
+        assert!(g.join("saves/Novo/level.dat").exists(), "mundo que o jogador não tem entra");
+    }
+
+    #[tokio::test]
+    async fn switch_takes_updated_pack_mod_and_keeps_disabled_project_off() {
+        let rig = Rig::new();
+        rig.mr_version("v1", &["a-1.jar", "b-1.jar"], b"v1", &[]);
+        rig.mr_version("v2", &["a-2.jar", "b-2.jar"], b"v2", &[]);
+        let owner = |project: &str| json!({ "id": format!("ver-{project}"), "project_id": project, "version_number": "1", "files": [] });
+        let sha1 = |jar: &str| hex_of(Algo::Sha1, &jar_body(jar));
+        let found = json!({ sha1("a-1.jar"): owner("PA"), sha1("a-1.1.jar"): owner("PA"), sha1("a-2.jar"): owner("PA"),
+            sha1("b-1.jar"): owner("PB"), sha1("b-2.jar"): owner("PB") });
+        rig.put("/v2/version_files", 200, found.to_string().into_bytes());
+        let id = rig.install_mr("v1").await;
+        let g = store::game_dir(rig.d(), &id).unwrap();
+        // O jogador atualizou o `a` (outro nome, mesmo projeto) e desligou o `b`.
+        std::fs::remove_file(g.join("mods/a-1.jar")).unwrap();
+        std::fs::write(g.join("mods/a-1.1.jar"), jar_body("a-1.1.jar")).unwrap();
+        std::fs::rename(g.join("mods/b-1.jar"), g.join("mods/b-1.jar.disabled")).unwrap();
+        rig.switch_to(&id, "v2").await.0.unwrap();
+        assert!(!g.join("mods/a-1.1.jar").exists() && g.join("mods/a-2.jar").exists());
+        assert!(!g.join("mods/b-1.jar.disabled").exists());
+        assert!(g.join("mods/b-2.jar.disabled").exists() && !g.join("mods/b-2.jar").exists(), "projeto desligado entra desligado");
+    }
+
     #[tokio::test]
     async fn switch_to_older_version_works() {
         let rig = Rig::new();
-        rig.mr_version("v1", "a-1.jar", b"v1", &[]);
-        rig.mr_version("v2", "a-2.jar", b"v2", &[]);
+        rig.mr_version("v1", &["a-1.jar"], b"v1", &[]);
+        rig.mr_version("v2", &["a-2.jar"], b"v2", &[]);
         let id = rig.install_mr("v2").await;
         rig.switch_to(&id, "v1").await.0.unwrap();
         assert_eq!(source(rig.d(), &id)["versionId"], "v1");
@@ -1136,10 +1211,13 @@ mod tests {
         assert!(store::dir(rig.d(), &id).unwrap().join(SWITCHING).exists());
         assert!(cfpack::pending_installs(rig.d()).is_empty(), "troca não aparece como instalação pendente");
         assert_eq!(source(rig.d(), &id)["fileId"], 9002);
-        // Troca em andamento: outra é recusada sem mexer em nada.
-        let before = snapshot(rig.d(), &id);
+        // Troca em andamento: outra é recusada sem mexer em nada, nem no backup.
+        let back = backup_dir(rig.d(), &id).unwrap();
+        let (before, back_before) = (snapshot(rig.d(), &id), mrpack::list_files(&back, "").into_iter().map(|r| (r.clone(), std::fs::read(back.join(&r)).unwrap())).collect::<Vec<_>>());
         assert!(rig.switch_to(&id, "9001").await.0.is_err());
         assert_eq!(snapshot(rig.d(), &id), before);
+        let back_after: Vec<_> = mrpack::list_files(&back, "").into_iter().map(|r| (r.clone(), std::fs::read(back.join(&r)).unwrap())).collect();
+        assert_eq!(back_after, back_before);
     }
 
     #[tokio::test]
