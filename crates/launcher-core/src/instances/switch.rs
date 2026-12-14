@@ -80,7 +80,9 @@ pub fn update_available<'a>(installed: &str, list: &'a [PackVersion]) -> Option<
 pub const KEEP: [&str; 4] = ["saves", "options.txt", "servers.dat", "screenshots"];
 
 pub fn is_kept(rel: &str) -> bool {
-    rel.split('/').next().is_some_and(|first| KEEP.contains(&first))
+    // Mesmo que `mrpack::join` entende: `\` vale `/`, `.` e vazio são ignorados; Windows não diferencia maiúsculas.
+    let rel = rel.replace('\\', "/");
+    rel.split('/').find(|s| !s.is_empty() && *s != ".").is_some_and(|first| KEEP.iter().any(|k| k.eq_ignore_ascii_case(first)))
 }
 
 /// O que um pack instala: caminhos relativos (com `/`) e os projetos dos arquivos.
@@ -150,6 +152,12 @@ fn delete_one(game_dir: &Path, rel: &str, with_disabled: bool) -> Result<bool, M
 /// Remove do `game_dir` o que é do pack antigo. `owners`: caminho relativo → projeto, dos arquivos que estão lá agora.
 /// Devolve os projetos que estavam desligados (`.disabled`).
 pub fn remove_pack(game_dir: &Path, old: &PackFiles, owners: &HashMap<String, String>) -> Result<HashSet<String>, MrpackError> {
+    // Valida tudo antes de apagar: um BadPath não deixa remoção pela metade.
+    let owned = owners.iter().filter(|(_, proj)| old.projects.contains(*proj)).map(|(rel, _)| rel);
+    for rel in old.paths.iter().chain(owned).filter(|p| !is_kept(p)) {
+        mrpack::join(game_dir, rel)?;
+        mrpack::join(game_dir, &format!("{rel}.disabled"))?;
+    }
     let mut disabled = HashSet::new();
     let mut touched: Vec<&str> = Vec::new();
     for p in old.paths.iter().filter(|p| !is_kept(p)) {
@@ -300,6 +308,7 @@ mod tests {
         remove_pack(g, &old, &HashMap::new()).unwrap();
         assert!(g.join("mods/meu.jar").exists() && g.join("saves/W/level.dat").exists());
         assert!(!g.join("mods/a.jar").exists() && !g.join("config").exists(), "pasta vazia some");
+        assert!(g.exists());
     }
 
     #[test]
@@ -317,6 +326,7 @@ mod tests {
         let disabled = remove_pack(g, &old, &owners).unwrap();
         assert!(!g.join("mods/a.jar.disabled").exists() && !g.join("mods/sodium-0.6.jar").exists());
         assert!(g.join("mods/meu.jar").exists());
+        assert!(g.exists());
         assert_eq!(disabled, HashSet::from(["P_A".to_string()]));
     }
 
@@ -372,5 +382,34 @@ mod tests {
         let f = cf_files(&m, &names, &mut z).unwrap();
         assert_eq!(f.paths, set(&["mods/a.jar", "resourcepacks/r.zip", "config/a.txt"]));
         assert_eq!(f.projects, HashSet::from(["cf:10".to_string(), "cf:11".to_string()]));
+    }
+
+    #[test]
+    fn is_kept_normalizes_spelling() {
+        for p in ["./saves/W/level.dat", "saves\\W\\level.dat", "Saves/W/level.dat", "./options.txt"] {
+            assert!(is_kept(p), "{p}");
+        }
+        assert!(!is_kept("mods/a.jar") && !is_kept("config/saves/x"));
+    }
+
+    #[test]
+    fn remove_pack_keeps_player_data_under_other_spellings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let g = tmp.path();
+        touch(g, "saves/W/level.dat");
+        touch(g, "options.txt");
+        let old = PackFiles { paths: set(&["./saves/W/level.dat", "Saves/W/level.dat", "saves\\W\\level.dat", "./options.txt"]), projects: HashSet::new() };
+        remove_pack(g, &old, &HashMap::new()).unwrap();
+        assert!(g.join("saves/W/level.dat").exists() && g.join("options.txt").exists());
+    }
+
+    #[test]
+    fn remove_pack_bad_path_removes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let g = tmp.path();
+        touch(g, "mods/a.jar");
+        let old = PackFiles { paths: set(&["mods/a.jar", "z/../x"]), projects: HashSet::new() };
+        assert!(matches!(remove_pack(g, &old, &HashMap::new()), Err(MrpackError::BadPath(_))));
+        assert!(g.join("mods/a.jar").exists());
     }
 }
