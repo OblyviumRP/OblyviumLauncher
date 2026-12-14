@@ -1,10 +1,14 @@
 //! Versões de um modpack: listar as da fonte e decidir se há uma release nova para avisar.
 
+use crate::curseforge::modpack::Manifest;
 use crate::curseforge::{self, CurseForge, RELEASE};
-use crate::instances::mrpack::MrpackError;
+use crate::instances::mrpack::{self, io_err, MrpackError};
 use crate::modrinth::Modrinth;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +74,124 @@ pub fn update_available<'a>(installed: &str, list: &'a [PackVersion]) -> Option<
         Some(current) if candidate.date <= current.date => None,
         _ => Some(candidate),
     }
+}
+
+/// O que a troca de versão nunca apaga: mundos, opções, servidores e capturas do jogador.
+pub const KEEP: [&str; 4] = ["saves", "options.txt", "servers.dat", "screenshots"];
+
+pub fn is_kept(rel: &str) -> bool {
+    rel.split('/').next().is_some_and(|first| KEEP.contains(&first))
+}
+
+/// O que um pack instala: caminhos relativos (com `/`) e os projetos dos arquivos.
+#[derive(Debug, Default, PartialEq)]
+pub struct PackFiles {
+    pub paths: BTreeSet<String>,
+    pub projects: HashSet<String>,
+}
+
+/// Caminhos do zip em `prefix`, sem o prefixo (diretórios ficam de fora).
+fn override_paths(z: &mut mrpack::Archive, prefixes: &[String], out: &mut BTreeSet<String>) -> Result<(), MrpackError> {
+    for i in 0..z.len() {
+        let entry = z.by_index(i).map_err(io_err)?;
+        let Ok(name) = entry.name().map(|n| n.into_owned()) else { continue };
+        if entry.is_dir() {
+            continue;
+        }
+        if let Some(rest) = prefixes.iter().find_map(|p| name.strip_prefix(p.as_str())) {
+            out.insert(rest.to_string());
+        }
+    }
+    Ok(())
+}
+
+pub fn mrpack_files(index: &Value, z: &mut mrpack::Archive) -> Result<PackFiles, MrpackError> {
+    let mut out = PackFiles::default();
+    for f in index["files"].as_array().into_iter().flatten() {
+        if f["env"]["client"] == "unsupported" {
+            continue;
+        }
+        if let Some(p) = f["path"].as_str() {
+            out.paths.insert(p.to_string());
+        }
+    }
+    override_paths(z, &["overrides/".to_string(), "client-overrides/".to_string()], &mut out.paths)?;
+    Ok(out)
+}
+
+pub fn cf_files(manifest: &Manifest, names: &HashMap<u64, (String, String)>, z: &mut mrpack::Archive) -> Result<PackFiles, MrpackError> {
+    let mut out = PackFiles::default();
+    for (project, file) in &manifest.files {
+        out.projects.insert(format!("cf:{project}"));
+        if let Some((folder, name)) = names.get(file) {
+            out.paths.insert(format!("{folder}/{name}"));
+        }
+    }
+    override_paths(z, &[format!("{}/", manifest.overrides)], &mut out.paths)?;
+    Ok(out)
+}
+
+/// Apaga `rel` (e a cópia `.disabled`, se `with_disabled`) e devolve se algum apagado era `.disabled`.
+fn delete_one(game_dir: &Path, rel: &str, with_disabled: bool) -> Result<bool, MrpackError> {
+    let mut was_disabled = rel.ends_with(".disabled");
+    let mut targets = vec![mrpack::join(game_dir, rel)?];
+    if with_disabled {
+        targets.push(mrpack::join(game_dir, &format!("{rel}.disabled"))?);
+    }
+    for (i, t) in targets.iter().enumerate() {
+        if t.is_file() {
+            fs::remove_file(t).map_err(io_err)?;
+            was_disabled |= i == 1;
+        }
+    }
+    Ok(was_disabled)
+}
+
+/// Remove do `game_dir` o que é do pack antigo. `owners`: caminho relativo → projeto, dos arquivos que estão lá agora.
+/// Devolve os projetos que estavam desligados (`.disabled`).
+pub fn remove_pack(game_dir: &Path, old: &PackFiles, owners: &HashMap<String, String>) -> Result<HashSet<String>, MrpackError> {
+    let mut disabled = HashSet::new();
+    let mut touched: Vec<&str> = Vec::new();
+    for p in old.paths.iter().filter(|p| !is_kept(p)) {
+        let was_disabled = delete_one(game_dir, p, true)?;
+        touched.push(p);
+        // O dono do `.disabled` pode estar em `owners` sob o nome com ou sem a extensão.
+        if was_disabled {
+            let owner = owners.get(&format!("{p}.disabled")).or_else(|| owners.get(p.as_str()));
+            disabled.extend(owner.cloned());
+        }
+    }
+    for (rel, proj) in owners {
+        if old.projects.contains(proj) && !is_kept(rel) {
+            if delete_one(game_dir, rel, false)? {
+                disabled.insert(proj.clone());
+            }
+            touched.push(rel);
+        }
+    }
+    // Sobe a partir das pastas dos apagados; `remove_dir` só apaga pasta vazia e nunca passa de `game_dir`.
+    for rel in touched {
+        let mut dir = mrpack::join(game_dir, rel)?;
+        while dir.pop() && dir != game_dir && dir.starts_with(game_dir) {
+            if fs::remove_dir(&dir).is_err() {
+                break;
+            }
+        }
+    }
+    Ok(disabled)
+}
+
+/// Desliga (`.disabled`) os arquivos novos cujo projeto estava desligado antes da troca.
+pub fn disable_projects(game_dir: &Path, new_owners: &HashMap<String, String>, disabled: &HashSet<String>) -> Result<(), MrpackError> {
+    for (rel, proj) in new_owners {
+        if disabled.contains(proj) && !rel.ends_with(".disabled") {
+            let from = mrpack::join(game_dir, rel)?;
+            if from.is_file() {
+                fs::rename(&from, mrpack::join(game_dir, &format!("{rel}.disabled"))?).map_err(io_err)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -139,5 +261,116 @@ mod tests {
         assert_eq!((c[1].id.as_str(), c[1].name.as_str(), c[1].loader.as_str(), c[1].release), ("1", "Pack 1", "forge", true));
         let r = versions(&m, &cf, "P1").await.unwrap();
         assert_eq!(r, [PackVersion { id: "m1".into(), name: "1.2".into(), mc_version: "1.20.1".into(), loader: "fabric".into(), date: "2026-12-01".into(), release: true }]);
+    }
+
+    fn touch(root: &std::path::Path, rel: &str) {
+        let f = root.join(rel);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, b"x").unwrap();
+    }
+
+    fn set(items: &[&str]) -> BTreeSet<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn zip_of(dir: &std::path::Path, entries: &[&str]) -> mrpack::Archive {
+        use std::io::Write;
+        let file = dir.join("p.zip");
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+        for e in entries {
+            if e.ends_with('/') {
+                w.add_directory(*e, zip::write::SimpleFileOptions::default()).unwrap();
+            } else {
+                w.start_file(*e, zip::write::SimpleFileOptions::default()).unwrap();
+                w.write_all(b"x").unwrap();
+            }
+        }
+        w.finish().unwrap();
+        mrpack::open(&file).unwrap()
+    }
+
+    #[test]
+    fn remove_pack_keeps_player_mods_and_saves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let g = tmp.path();
+        for f in ["mods/a.jar", "mods/meu.jar", "config/a.toml", "saves/W/level.dat"] {
+            touch(g, f);
+        }
+        let old = PackFiles { paths: set(&["mods/a.jar", "config/a.toml", "saves/W/level.dat"]), projects: HashSet::new() };
+        remove_pack(g, &old, &HashMap::new()).unwrap();
+        assert!(g.join("mods/meu.jar").exists() && g.join("saves/W/level.dat").exists());
+        assert!(!g.join("mods/a.jar").exists() && !g.join("config").exists(), "pasta vazia some");
+    }
+
+    #[test]
+    fn remove_pack_takes_disabled_and_updated_copies() {
+        let tmp = tempfile::tempdir().unwrap();
+        let g = tmp.path();
+        for f in ["mods/a.jar.disabled", "mods/sodium-0.6.jar", "mods/meu.jar"] {
+            touch(g, f);
+        }
+        let old = PackFiles { paths: set(&["mods/a.jar"]), projects: ["P_SODIUM".to_string()].into() };
+        let owners = HashMap::from([
+            ("mods/a.jar.disabled".to_string(), "P_A".to_string()),
+            ("mods/sodium-0.6.jar".to_string(), "P_SODIUM".to_string()),
+        ]);
+        let disabled = remove_pack(g, &old, &owners).unwrap();
+        assert!(!g.join("mods/a.jar.disabled").exists() && !g.join("mods/sodium-0.6.jar").exists());
+        assert!(g.join("mods/meu.jar").exists());
+        assert_eq!(disabled, HashSet::from(["P_A".to_string()]));
+    }
+
+    #[test]
+    fn remove_pack_never_touches_options_or_servers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let g = tmp.path();
+        touch(g, "options.txt");
+        touch(g, "servers.dat");
+        let old = PackFiles { paths: set(&["options.txt", "servers.dat"]), projects: HashSet::new() };
+        remove_pack(g, &old, &HashMap::new()).unwrap();
+        assert!(g.join("options.txt").exists() && g.join("servers.dat").exists());
+    }
+
+    #[test]
+    fn remove_pack_rejects_escaping_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = PackFiles { paths: set(&["../fora.txt"]), projects: HashSet::new() };
+        assert!(matches!(remove_pack(tmp.path(), &old, &HashMap::new()), Err(MrpackError::BadPath(_))));
+    }
+
+    #[test]
+    fn disable_projects_renames_new_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let g = tmp.path();
+        touch(g, "mods/a-2.jar");
+        touch(g, "mods/b.jar");
+        let owners = HashMap::from([("mods/a-2.jar".to_string(), "P_A".to_string()), ("mods/b.jar".to_string(), "P_B".to_string())]);
+        disable_projects(g, &owners, &HashSet::from(["P_A".to_string()])).unwrap();
+        assert!(g.join("mods/a-2.jar.disabled").exists() && !g.join("mods/a-2.jar").exists());
+        assert!(g.join("mods/b.jar").exists());
+    }
+
+    #[test]
+    fn mrpack_files_lists_files_and_overrides() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut z = zip_of(tmp.path(), &["overrides/config/a.txt", "client-overrides/options.txt", "overrides/pasta/", "outro/x"]);
+        let index = json!({ "files": [
+            { "path": "mods/a.jar" },
+            { "path": "mods/b.jar", "env": { "client": "unsupported" } }
+        ] });
+        let f = mrpack_files(&index, &mut z).unwrap();
+        assert_eq!(f.paths, set(&["mods/a.jar", "config/a.txt", "options.txt"]));
+        assert!(f.projects.is_empty());
+    }
+
+    #[test]
+    fn cf_files_lists_files_overrides_and_projects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut z = zip_of(tmp.path(), &["ov/config/a.txt", "x/y"]);
+        let m = Manifest { name: "P".into(), version: "1".into(), mc_version: "1.20.1".into(), loader: "forge".into(), loader_version: None, files: vec![(10, 100), (11, 110)], overrides: "ov".into() };
+        let names = HashMap::from([(100, ("mods".to_string(), "a.jar".to_string())), (110, ("resourcepacks".to_string(), "r.zip".to_string()))]);
+        let f = cf_files(&m, &names, &mut z).unwrap();
+        assert_eq!(f.paths, set(&["mods/a.jar", "resourcepacks/r.zip", "config/a.txt"]));
+        assert_eq!(f.projects, HashSet::from(["cf:10".to_string(), "cf:11".to_string()]));
     }
 }

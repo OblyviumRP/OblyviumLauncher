@@ -302,13 +302,13 @@ impl Modrinth {
         Ok(groups)
     }
 
-    /// Caminho → versão da Modrinth, só dos reconhecidos; cópias com o mesmo conteúdo entram todas.
-    pub async fn identify_files(&self, files: &[PathBuf]) -> Result<HashMap<PathBuf, Version>, ContentError> {
-        let groups = self.group_by_hash(files.iter().map(PathBuf::as_path))?;
+    /// Pergunta à Modrinth só os hashes sem resposta válida no cache (acerto ou "não reconhecido").
+    async fn lookup_hashes(&self, hashes: &[String]) -> Result<(), ContentError> {
         let now = Instant::now();
         let missing: Vec<String> = {
             let c = self.lock();
-            groups.iter().map(|(h, _)| h.clone()).filter(|h| c.versions.get(h).is_none_or(|(until, _)| *until <= now)).collect()
+            let mut seen = HashSet::new();
+            hashes.iter().filter(|h| seen.insert(h.as_str())).filter(|h| c.versions.get(*h).is_none_or(|(until, _)| *until <= now)).cloned().collect()
         };
         if !missing.is_empty() {
             let found = self.post("version_files", &json!({ "hashes": missing, "algorithm": "sha1" })).await?;
@@ -318,6 +318,13 @@ impl Modrinth {
                 c.versions.insert(h.clone(), (now + LOOKUP_TTL, v));
             }
         }
+        Ok(())
+    }
+
+    /// Caminho → versão da Modrinth, só dos reconhecidos; cópias com o mesmo conteúdo entram todas.
+    pub async fn identify_files(&self, files: &[PathBuf]) -> Result<HashMap<PathBuf, Version>, ContentError> {
+        let groups = self.group_by_hash(files.iter().map(PathBuf::as_path))?;
+        self.lookup_hashes(&groups.iter().map(|(h, _)| h.clone()).collect::<Vec<_>>()).await?;
         let c = self.lock();
         let mut out = HashMap::new();
         for (h, paths) in groups {
@@ -328,6 +335,16 @@ impl Modrinth {
             }
         }
         Ok(out)
+    }
+
+    /// sha1 → id do projeto, só dos reconhecidos, com o mesmo cache de `identify_files`.
+    pub async fn projects_by_sha1(&self, sha1: &[String]) -> Result<HashMap<String, String>, ContentError> {
+        self.lookup_hashes(sha1).await?;
+        let c = self.lock();
+        Ok(sha1.iter().filter_map(|h| match c.versions.get(h) {
+            Some((_, Some(v))) => Some((h.clone(), v.project_id.clone())),
+            _ => None,
+        }).collect())
     }
 
     /// Os projetos pedidos, na ordem pedida (repetidos voltam repetidos), 10 minutos no cache.
