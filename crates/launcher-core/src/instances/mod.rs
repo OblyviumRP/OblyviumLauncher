@@ -6,6 +6,7 @@ pub mod install;
 pub mod meta;
 pub mod mrpack;
 pub mod store;
+pub mod switch;
 pub mod view;
 
 #[cfg(test)]

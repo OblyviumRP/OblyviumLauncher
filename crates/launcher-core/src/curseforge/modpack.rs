@@ -134,13 +134,19 @@ impl CurseForge {
         Ok(out)
     }
 
-    /// A versão do modpack a instalar: disponível, release antes, depois a mais nova.
-    pub async fn modpack_file(&self, id: &str) -> Result<Option<CfFile>, ContentError> {
+    /// Arquivos disponíveis do modpack, do mais novo para o mais antigo.
+    pub async fn modpack_files(&self, id: &str) -> Result<Vec<CfFile>, ContentError> {
         let id = mod_id_of(id)?;
         let list = Self::array(self.get_data(&format!("v1/mods/{id}/files"), &[("pageSize", "50".to_string())]).await?, "files")?;
         let mut files: Vec<CfFile> = list.into_iter().filter_map(|f| serde_json::from_value(f).ok()).filter(|f: &CfFile| f.is_available).collect();
-        files.sort_by(|a, b| (a.release_type != RELEASE).cmp(&(b.release_type != RELEASE)).then_with(|| b.file_date.cmp(&a.file_date)));
-        Ok(files.into_iter().next())
+        files.sort_by(|a, b| b.file_date.cmp(&a.file_date));
+        Ok(files)
+    }
+
+    /// A versão do modpack a instalar: disponível, release antes, depois a mais nova.
+    pub async fn modpack_file(&self, id: &str) -> Result<Option<CfFile>, ContentError> {
+        let files = self.modpack_files(id).await?;
+        Ok(files.iter().find(|f| f.release_type == RELEASE).or(files.first()).cloned())
     }
 }
 
@@ -511,5 +517,18 @@ mod tests {
         let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", &AtomicBool::new(false), &ev).await.unwrap();
         cancel_pending(data.path(), &done.instance.id).unwrap();
         assert!(!store::dir(data.path(), &done.instance.id).unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn modpack_files_sorted_newest_first_and_available_only() {
+        let f = |id: u64, date: &str, avail: bool, rel: u64| json!({ "id": id, "modId": 9, "fileName": "a.zip", "displayName": "a", "isAvailable": avail, "releaseType": rel, "fileDate": date });
+        let srv = serve_fn(move |r| match r.path.as_str() {
+            "/api/v1/mods/9/files" => Reply::json(200, &json!({ "data": [f(1, "2026-10-01T00:00:00Z", true, 1), f(2, "2026-12-01T00:00:00Z", true, 2), f(3, "2026-11-01T00:00:00Z", false, 1), f(4, "2026-11-15T00:00:00Z", true, 1)] })),
+            _ => Reply::json(404, &json!({})),
+        });
+        let cf = CurseForge::with_api("test", &format!("{}/api", srv.base), Some(&srv.base)).unwrap();
+        let ids: Vec<u64> = cf.modpack_files("cf:9").await.unwrap().into_iter().map(|f| f.id).collect();
+        assert_eq!(ids, [2, 4, 1]);
+        assert_eq!(cf.modpack_file("cf:9").await.unwrap().unwrap().id, 4, "release mais nova antes do beta");
     }
 }
