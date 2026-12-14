@@ -334,6 +334,9 @@ pub struct Switched {
     pub missing: Vec<Missing>,
 }
 
+/// Conteúdo de `.trocando` depois que o backup desta troca ficou pronto; vazia, nada foi mexido ainda.
+pub(crate) const BACKED_UP: &[u8] = b"backup";
+
 /// Pastas de conteúdo onde arquivos do pack podem estar com outro nome (atualizados ou `.disabled`).
 const CONTENT: [&str; 3] = ["mods", "resourcepacks", "shaderpacks"];
 
@@ -479,7 +482,7 @@ pub async fn switch(
     if current == version_id {
         return Ok(Switched { instance: inst, missing: Vec::new() });
     }
-    let dir = store::dir(data, id)?;
+    let (dir, game_dir) = (store::dir(data, id)?, store::game_dir(data, id)?);
     // `.trocando` desde antes do backup: queda no meio deixa a troca visível ("Cancelar"/"Voltar"), e
     // `create_new` faz a segunda troca simultânea falhar sem mexer em nada.
     let busy = || io_err("O modpack ainda está sendo instalado ou trocado de versão.");
@@ -489,11 +492,12 @@ pub async fn switch(
     let mark = dir.join(SWITCHING);
     fs::OpenOptions::new().write(true).create_new(true).open(&mark).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { busy() } else { io_err(e) })?;
     (events.status)("Fazendo backup do modpack");
-    if let Err(e) = make_backup(data, id) {
+    // Só com a fase gravada o "Cancelar" restaura: queda no meio do backup deixa a marca vazia (nada mexido).
+    if let Err(e) = make_backup(data, id).and_then(|()| fs::write(&mark, BACKED_UP).map_err(io_err)) {
         let _ = fs::remove_file(&mark);
         return Err(e);
     }
-    let (game_dir, work) = (store::game_dir(data, id)?, store::root(data).join(".baixando"));
+    let work = store::root(data).join(".baixando");
     let stage = work.join(format!("troca-{id}"));
     let mut downloaded = Vec::new();
     let result = async {
@@ -1109,11 +1113,39 @@ mod tests {
         let g = store::game_dir(d, &i.id).unwrap();
         std::fs::remove_file(g.join("mods/a.jar")).unwrap();
         store::update(d, &i.id, &json!({ "source": { "kind": "modrinth", "projectId": "P1", "versionId": "v2", "version": "2.0" } })).unwrap();
-        std::fs::write(store::dir(d, &i.id).unwrap().join(SWITCHING), b"").unwrap();
+        std::fs::write(store::dir(d, &i.id).unwrap().join(SWITCHING), b"backup").unwrap();
         cfpack::cancel_pending(d, &i.id).unwrap();
         assert!(g.join("mods/a.jar").exists());
         assert_eq!(source(d, &i.id)["versionId"], "v1");
         assert!(!store::dir(d, &i.id).unwrap().join(SWITCHING).exists());
+    }
+
+    #[test]
+    fn cancel_pending_with_empty_mark_keeps_game_and_ignores_old_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        make_backup(d, &i.id).unwrap();
+        // Queda durante o backup novo: a marca ficou vazia e o backup que existe é o de antes.
+        let g = store::game_dir(d, &i.id).unwrap();
+        touch(&g, "saves/W/progresso.dat");
+        let mark = store::dir(d, &i.id).unwrap().join(SWITCHING);
+        std::fs::write(&mark, b"").unwrap();
+        cfpack::cancel_pending(d, &i.id).unwrap();
+        assert!(g.join("saves/W/progresso.dat").exists(), "o jogo de agora fica");
+        assert!(!mark.exists());
+    }
+
+    #[test]
+    fn cancel_pending_with_empty_mark_and_no_backup_just_clears_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let i = pack(d);
+        let mark = store::dir(d, &i.id).unwrap().join(SWITCHING);
+        std::fs::write(&mark, b"").unwrap();
+        cfpack::cancel_pending(d, &i.id).unwrap();
+        assert!(!mark.exists());
+        assert!(store::game_dir(d, &i.id).unwrap().join("mods/a.jar").exists());
     }
 
     #[tokio::test]

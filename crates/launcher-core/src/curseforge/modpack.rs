@@ -7,6 +7,7 @@ use crate::download::hash::{hex_of, Algo};
 use crate::download::{Asset, Events};
 use crate::instances::mrpack::{self, copy_limited, fetch_icon, io_err, join, MrpackError, MAX_ENTRY, MAX_INDEX};
 use crate::instances::store::{self, Instance, NewInstance, IMPORTING};
+use crate::instances::switch;
 use crate::modrinth::{safe_file_name, Modrinth, SearchPage, PAGE_SIZE};
 use crate::profile_content::{ContentError, Kind};
 use serde::{Deserialize, Serialize};
@@ -406,8 +407,11 @@ pub fn pending_installs(data: &Path) -> Vec<(String, String)> {
 /// "Cancelar" na tela dos que faltam: na instalação o modpack não é criado; na troca ele volta ao backup.
 pub fn cancel_pending(data: &Path, id: &str) -> Result<(), MrpackError> {
     let dir = store::dir(data, id)?;
-    if dir.join(SWITCHING).exists() {
-        return crate::instances::switch::restore_backup(data, id).map(|_| ());
+    // Troca: só restaura se o backup dela ficou pronto; marca vazia é queda antes disso e nada foi mexido.
+    match fs::read(dir.join(SWITCHING)) {
+        Ok(phase) if phase == switch::BACKED_UP => return switch::restore_backup(data, id).map(|_| ()),
+        Ok(_) => return fs::remove_file(dir.join(SWITCHING)).map_err(io_err),
+        Err(_) => {}
     }
     if !dir.join(IMPORTING).exists() {
         return Err(MrpackError::NotFound);
