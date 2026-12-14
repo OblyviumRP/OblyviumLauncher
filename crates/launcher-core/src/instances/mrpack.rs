@@ -364,6 +364,7 @@ pub async fn install_from_modrinth(
     client: &reqwest::Client,
     data: &Path,
     project_id: &str,
+    version_id: Option<&str>,
     url_ok: &(dyn Fn(&str) -> bool + Sync),
     cancel: &AtomicBool,
     events: &Events<'_>,
@@ -372,7 +373,17 @@ pub async fn install_from_modrinth(
     if project.project_type != "modpack" {
         return Err(MrpackError::NotModpack);
     }
-    let ver = m.modpack_version(&project.id).await.map_err(MrpackError::Content)?;
+    let ver = match version_id {
+        None => m.modpack_version(&project.id).await.map_err(MrpackError::Content)?,
+        Some(id) => {
+            let v = m.version(id).await.map_err(MrpackError::Content)?;
+            // A versão tem de ser deste projeto.
+            if v.project_id != project.id {
+                return Err(MrpackError::NotModpack);
+            }
+            Some(v)
+        }
+    };
     let Some(ver) = ver else { return Err(MrpackError::UnsupportedLoader("Quilt".into())) };
     let file = ver.files.iter().find(|f| f.primary).or(ver.files.first()).ok_or(MrpackError::NotModpack)?;
     // O id vira nome de arquivo: só letras e números.
@@ -625,7 +636,13 @@ mod tests {
         let sha512 = hex_of(Algo::Sha512, &mrpack);
         crate::testserver::serve_fn(move |req| {
             let base = format!("http://{}", req.headers.get("host").cloned().unwrap_or_default());
+            let version = |id: &str, project: &str, number: &str| json!({
+                "id": id, "project_id": project, "version_number": number, "version_type": "release", "loaders": ["fabric"],
+                "files": [{ "url": format!("{base}/files/pack.mrpack"), "filename": "pack.mrpack", "primary": true, "hashes": { "sha512": sha512 } }]
+            });
             match req.path.as_str() {
+                "/v2/version/old" => crate::testserver::Reply::json(200, &version("old", "P", "1.0")),
+                "/v2/version/other" => crate::testserver::Reply::json(200, &version("other", "Q", "9.9")),
                 "/v2/project/P" => crate::testserver::Reply::json(200, &json!({ "id": "P", "slug": "pack", "title": "Pack Legal", "project_type": "modpack", "icon_url": format!("{base}/icon.webp") })),
                 "/v2/project/M" => crate::testserver::Reply::json(200, &json!({ "id": "M", "slug": "mod", "title": "Mod", "project_type": "mod" })),
                 "/v2/project/P/version" => crate::testserver::Reply::json(200, &json!([{
@@ -651,7 +668,7 @@ mod tests {
         let status = |s: &str| seen.lock().unwrap().push(s.to_string());
         let progress = |_: crate::download::engine::Progress| {};
         let ev = Events { status: &status, progress: &progress };
-        let inst = install_from_modrinth(&m, &client, &data, "P", &allowed_url, &AtomicBool::new(false), &ev).await.unwrap();
+        let inst = install_from_modrinth(&m, &client, &data, "P", None, &allowed_url, &AtomicBool::new(false), &ev).await.unwrap();
         assert_eq!(inst.name, "Pack Legal");
         let src = inst.source.clone().unwrap();
         assert_eq!((src["kind"].as_str(), src["projectId"].as_str(), src["versionId"].as_str(), src["version"].as_str()), (Some("modrinth"), Some("P"), Some("ver1"), Some("1.2")));
@@ -670,8 +687,37 @@ mod tests {
         let client = crate::download::client("6.0.0").unwrap();
         let (status, progress) = (|_: &str| {}, |_: crate::download::engine::Progress| {});
         let ev = Events { status: &status, progress: &progress };
-        let e = install_from_modrinth(&m, &client, tmp.path(), "M", &allowed_url, &AtomicBool::new(false), &ev).await.unwrap_err();
+        let e = install_from_modrinth(&m, &client, tmp.path(), "M", None, &allowed_url, &AtomicBool::new(false), &ev).await.unwrap_err();
         assert_eq!(e, MrpackError::NotModpack);
+    }
+
+    #[tokio::test]
+    async fn install_from_modrinth_takes_chosen_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("dados");
+        let file = pack(tmp.path(), Some(index(json!([]))), &[]);
+        let srv = modpack_server(fs::read(file).unwrap());
+        let m = Modrinth::with_api("6.0.0", &format!("{}/v2", srv.base)).unwrap();
+        let client = crate::download::client("6.0.0").unwrap();
+        let (status, progress) = (|_: &str| {}, |_: crate::download::engine::Progress| {});
+        let ev = Events { status: &status, progress: &progress };
+        let inst = install_from_modrinth(&m, &client, &data, "P", Some("old"), &allowed_url, &AtomicBool::new(false), &ev).await.unwrap();
+        let src = inst.source.unwrap();
+        assert_eq!((src["versionId"].as_str(), src["version"].as_str()), (Some("old"), Some("1.0")), "a antiga, não a mais nova");
+    }
+
+    #[tokio::test]
+    async fn install_from_modrinth_refuses_version_of_other_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = pack(tmp.path(), Some(index(json!([]))), &[]);
+        let srv = modpack_server(fs::read(file).unwrap());
+        let m = Modrinth::with_api("6.0.0", &format!("{}/v2", srv.base)).unwrap();
+        let client = crate::download::client("6.0.0").unwrap();
+        let (status, progress) = (|_: &str| {}, |_: crate::download::engine::Progress| {});
+        let ev = Events { status: &status, progress: &progress };
+        let e = install_from_modrinth(&m, &client, &tmp.path().join("dados"), "P", Some("other"), &allowed_url, &AtomicBool::new(false), &ev).await.unwrap_err();
+        assert_eq!(e, MrpackError::NotModpack);
+        assert!(store::list(&tmp.path().join("dados")).is_empty());
     }
 
 }

@@ -263,7 +263,7 @@ pub async fn import_mrpack(
 }
 
 #[tauri::command]
-pub async fn install_modpack(app: AppHandle, state: State<'_, AppState>, project_id: String, events: Channel<TaskEvent>) -> Result<(String, DistroView), UserErr> {
+pub async fn install_modpack(app: AppHandle, state: State<'_, AppState>, project_id: String, version_id: Option<String>, events: Channel<TaskEvent>) -> Result<(String, DistroView), UserErr> {
     const TITLE: &str = "Não foi possível instalar o modpack";
     let data = play::data_dir(&state)?;
     let client = download::client(&app.package_info().version.to_string()).map_err(|e| UserErr::new(TITLE, e))?;
@@ -272,9 +272,10 @@ pub async fn install_modpack(app: AppHandle, state: State<'_, AppState>, project
     let cancel = AtomicBool::new(false);
     let id = if launcher_core::curseforge::is_id(&project_id) {
         // Com arquivo bloqueado o modpack fica escondido; a tela pergunta o que falta (`modpack_missing`).
-        cfpack::install(&state.curseforge, &state.modrinth, &client, &data, &project_id, &cancel, &ev).await.map_err(|e| instance_err(TITLE, e))?.instance.id
+        let file_id = version_id.map(|v| v.parse::<u64>()).transpose().map_err(|_| UserErr::new(TITLE, "Versão inválida."))?;
+        cfpack::install(&state.curseforge, &state.modrinth, &client, &data, &project_id, file_id, &cancel, &ev).await.map_err(|e| instance_err(TITLE, e))?.instance.id
     } else {
-        mrpack::install_from_modrinth(&state.modrinth, &client, &data, &project_id, &mrpack::allowed_url, &cancel, &ev).await.map_err(|e| instance_err(TITLE, e))?.id
+        mrpack::install_from_modrinth(&state.modrinth, &client, &data, &project_id, version_id.as_deref(), &mrpack::allowed_url, &cancel, &ev).await.map_err(|e| instance_err(TITLE, e))?.id
     };
     Ok((id, view(&app, &state)?))
 }

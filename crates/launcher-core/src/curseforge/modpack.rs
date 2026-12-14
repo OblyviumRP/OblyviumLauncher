@@ -152,12 +152,14 @@ impl CurseForge {
 
 /// Baixa o zip da versão escolhida, cria o modpack, baixa os arquivos liberados e copia os `overrides`.
 /// Os bloqueados voltam em `missing` e o modpack fica escondido até o jogador trazer todos.
+#[allow(clippy::too_many_arguments)]
 pub async fn install(
     cf: &CurseForge,
     m: &Modrinth,
     client: &reqwest::Client,
     data: &Path,
     project_id: &str,
+    file_id: Option<u64>,
     cancel: &AtomicBool,
     events: &Events<'_>,
 ) -> Result<Installed, MrpackError> {
@@ -165,7 +167,12 @@ pub async fn install(
     if project["classId"].as_u64() != Some(MODPACK_CLASS) {
         return Err(MrpackError::NotModpack);
     }
-    let file = cf.modpack_file(project_id).await.map_err(MrpackError::Content)?.ok_or(MrpackError::NotModpack)?;
+    let file = match file_id {
+        None => cf.modpack_file(project_id).await.map_err(MrpackError::Content)?,
+        // Escolhida: tem de ser deste modpack e estar disponível.
+        Some(id) => cf.files(&[id]).await.map_err(MrpackError::Content)?.into_iter().find(|f| f.id == id && f.is_available && Some(f.mod_id) == project["id"].as_u64()),
+    }
+    .ok_or(MrpackError::NotModpack)?;
     let url = cf.checked_url(&file, &project).map_err(MrpackError::Content)?;
     let (algo, hash) = expected_hash(&file).map_err(MrpackError::Content)?;
     let title = project["name"].as_str().unwrap_or("Modpack").to_string();
@@ -456,6 +463,9 @@ mod tests {
             match (r.method.as_str(), r.path.as_str()) {
                 ("GET", "/api/v1/mods/900") => j(json!({ "id": 900, "name": "Pack Teste", "slug": "pack-teste", "classId": MODPACK_CLASS, "logo": null })),
                 ("GET", "/api/v1/mods/900/files") => j(json!([cf_file(&base, 9000, 900, "pack.zip", &zip, true)])),
+                // Escolha explícita: 9001 é um arquivo antigo do modpack 900; 9100 é de outro mod (901).
+                ("POST", "/api/v1/mods/files") if r.body == r#"{"fileIds":[9001]}"# => j(json!([cf_file(&base, 9001, 900, "pack.zip", &zip, true)])),
+                ("POST", "/api/v1/mods/files") if r.body == r#"{"fileIds":[9100]}"# => j(json!([cf_file(&base, 9100, 901, "pack.zip", &zip, true)])),
                 ("POST", "/api/v1/mods/files") => {
                     seen_files.lock().unwrap().push(r.body.clone());
                     j(json!([cf_file(&base, 10, 1, "lib.jar", LIB, true), cf_file(&base, 20, 2, "fechado.jar", CLOSED, false)]))
@@ -479,7 +489,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let (status, progress) = (|_: &str| {}, |_: engine::Progress| {});
         let ev = Events { status: &status, progress: &progress };
-        let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", &AtomicBool::new(false), &ev).await.unwrap();
+        let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", None, &AtomicBool::new(false), &ev).await.unwrap();
 
         assert_eq!(seen.lock().unwrap().as_slice(), [r#"{"fileIds":[10,20]}"#], "opcional fica de fora; lote num POST só");
         assert_eq!(done.missing.len(), 1);
@@ -514,9 +524,34 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let (status, progress) = (|_: &str| {}, |_: engine::Progress| {});
         let ev = Events { status: &status, progress: &progress };
-        let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", &AtomicBool::new(false), &ev).await.unwrap();
+        let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", None, &AtomicBool::new(false), &ev).await.unwrap();
         cancel_pending(data.path(), &done.instance.id).unwrap();
         assert!(!store::dir(data.path(), &done.instance.id).unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn cf_install_takes_chosen_file() {
+        let srv = server(Default::default());
+        let cf = CurseForge::with_api("test", &format!("{}/api", srv.base), Some(&srv.base)).unwrap();
+        let m = Modrinth::with_api("test", &crate::testserver::dead_base()).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (status, progress) = (|_: &str| {}, |_: engine::Progress| {});
+        let ev = Events { status: &status, progress: &progress };
+        let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", Some(9001), &AtomicBool::new(false), &ev).await.unwrap();
+        assert_eq!(done.instance.source.as_ref().unwrap()["fileId"], 9001);
+    }
+
+    #[tokio::test]
+    async fn cf_install_refuses_file_of_other_mod() {
+        let srv = server(Default::default());
+        let cf = CurseForge::with_api("test", &format!("{}/api", srv.base), Some(&srv.base)).unwrap();
+        let m = Modrinth::with_api("test", &crate::testserver::dead_base()).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (status, progress) = (|_: &str| {}, |_: engine::Progress| {});
+        let ev = Events { status: &status, progress: &progress };
+        let e = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", Some(9100), &AtomicBool::new(false), &ev).await.err().unwrap();
+        assert_eq!(e, MrpackError::NotModpack);
+        assert!(store::list(data.path()).is_empty());
     }
 
     #[tokio::test]
