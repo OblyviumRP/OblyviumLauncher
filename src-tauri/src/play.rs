@@ -735,6 +735,16 @@ fn begin(state: &AppState) -> Option<Arc<AtomicBool>> {
 
 #[tauri::command]
 pub async fn play(app: AppHandle, state: State<'_, AppState>, events: Channel<PlayEvent>) -> Result<bool, UserErr> {
+    // Modpack com arquivo faltando ou troca de versão no meio não abre.
+    if let Some(id) = commands::lock(&state).selected_instance().filter(|i| launcher_core::instances::store::is_id(i)).map(str::to_string) {
+        let data = data_dir(&state)?;
+        if !launcher_core::curseforge::modpack::pending(&data, &id).is_empty() {
+            return Err(UserErr::new("Faltam arquivos", "Baixe os arquivos que faltam do modpack antes de jogar."));
+        }
+        if launcher_core::instances::switch::is_switching(&data, &id) {
+            return Err(UserErr::new("Troca não terminou", "A troca de versão do modpack não terminou. Cancele a troca na página do modpack."));
+        }
+    }
     let Some(cancel) = begin(&state) else { return Ok(false) };
     drop(state.play.bg.lock().await);
     let chosen = commands::lock(&state).selected_instance().map(str::to_string);

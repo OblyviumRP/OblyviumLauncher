@@ -8,6 +8,7 @@ use launcher_core::download::{self, Events};
 use launcher_core::curseforge::modpack as cfpack;
 use launcher_core::instance;
 use launcher_core::instances::mrpack::{self, ImportOptions, MrpackError};
+use launcher_core::instances::switch;
 use launcher_core::instances::store::{self, NewInstance, StoreError};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -278,6 +279,52 @@ pub async fn install_modpack(app: AppHandle, state: State<'_, AppState>, project
         mrpack::install_from_modrinth(&state.modrinth, &client, &data, &project_id, version_id.as_deref(), &mrpack::allowed_url, &cancel, &ev).await.map_err(|e| instance_err(TITLE, e))?.id
     };
     Ok((id, view(&app, &state)?))
+}
+
+/// As versões de um projeto, para a tela do Descobrir.
+#[tauri::command]
+pub async fn modpack_versions(state: State<'_, AppState>, project_id: String) -> Result<Vec<switch::PackVersion>, UserErr> {
+    switch::versions(&state.modrinth, &state.curseforge, &project_id).await.map_err(|e| instance_err("Não foi possível listar as versões", e))
+}
+
+/// Versões, atualização e backup do modpack instalado; sem rede ou sem fonte de projeto não dá erro.
+#[tauri::command]
+pub async fn instance_versions(state: State<'_, AppState>, id: String) -> Result<switch::InstanceVersions, UserErr> {
+    let data = play::data_dir(&state)?;
+    let inst = modpack(&data, &id)?;
+    let project = inst.source.as_ref().and_then(switch::installed_version).map(|(p, _)| p);
+    let list = match &project {
+        Some(p) => switch::versions(&state.modrinth, &state.curseforge, p).await,
+        None => Ok(Vec::new()),
+    };
+    Ok(switch::instance_versions_of(inst.source.as_ref(), list, switch::backup_version(&data, &id), switch::is_switching(&data, &id)))
+}
+
+/// Troca para outra versão da mesma fonte; devolve os arquivos que o jogador ainda precisa baixar.
+#[tauri::command]
+pub async fn switch_modpack(app: AppHandle, state: State<'_, AppState>, id: String, version_id: String, events: Channel<TaskEvent>) -> Result<(Vec<cfpack::Missing>, DistroView), UserErr> {
+    const TITLE: &str = "Não foi possível trocar a versão";
+    let _hold = play::hold(&state, "Feche o jogo antes de trocar a versão do modpack.")?;
+    let data = play::data_dir(&state)?;
+    let client = download::client(&app.package_info().version.to_string()).map_err(|e| UserErr::new(TITLE, e))?;
+    let (status, progress) = task_events(&events);
+    let ev = Events { status: &status, progress: &progress };
+    let cancel = AtomicBool::new(false);
+    let done = switch::switch(&state.modrinth, &state.curseforge, &client, &data, &id, &version_id, &mrpack::allowed_url, &cancel, &ev).await.map_err(|e| instance_err(TITLE, e))?;
+    Ok((done.missing, view(&app, &state)?))
+}
+
+/// Volta para a versão do backup da última troca.
+#[tauri::command]
+pub async fn revert_modpack(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<DistroView, UserErr> {
+    const TITLE: &str = "Não foi possível voltar a versão";
+    let _hold = play::hold(&state, "Feche o jogo antes de voltar a versão do modpack.")?;
+    let data = play::data_dir(&state)?;
+    if switch::backup_version(&data, &id).is_none() {
+        return Err(UserErr::new("Não há versão anterior", "Este modpack não tem uma versão anterior para voltar."));
+    }
+    switch::restore_backup(&data, &id).map_err(|e| instance_err(TITLE, e))?;
+    view(&app, &state)
 }
 
 /// Os arquivos do CurseForge que o jogador ainda precisa baixar no navegador (vazio: nada pendente).

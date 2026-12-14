@@ -328,6 +328,33 @@ pub fn restore_backup(data: &Path, id: &str) -> Result<Instance, MrpackError> {
     store::get(data, id).ok_or_else(|| io_err("modpack não encontrado depois de restaurar"))
 }
 
+/// Há uma troca de versão começada e não terminada (marca `.trocando`).
+pub fn is_switching(data: &Path, id: &str) -> bool {
+    store::dir(data, id).is_ok_and(|d| d.join(SWITCHING).exists())
+}
+
+/// O que a página do modpack mostra sobre versões.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceVersions {
+    pub versions: Vec<PackVersion>,
+    pub installed: String,
+    pub update: Option<PackVersion>,
+    pub backup: Option<String>,
+    pub switching: bool,
+}
+
+/// Monta o resumo: sem fonte de projeto fica vazio; falha ao listar não é erro (só some a lista e a atualização).
+pub fn instance_versions_of<E>(source: Option<&Value>, list: Result<Vec<PackVersion>, E>, backup: Option<String>, switching: bool) -> InstanceVersions {
+    let installed = source.and_then(installed_version).map(|(_, v)| v);
+    let Some(installed) = installed else {
+        return InstanceVersions { versions: Vec::new(), installed: String::new(), update: None, backup, switching };
+    };
+    let versions = list.unwrap_or_default();
+    let update = update_available(&installed, &versions).cloned();
+    InstanceVersions { versions, installed, update, backup, switching }
+}
+
 pub struct Switched {
     pub instance: Instance,
     /// CurseForge: arquivos bloqueados que o jogador baixa no navegador (o modpack fica com `.trocando`).
@@ -565,6 +592,39 @@ mod tests {
     #[test]
     fn update_available_none_when_latest() {
         assert_eq!(update_available("v3", &releases()), None);
+    }
+
+    #[test]
+    fn instance_versions_without_project_source_is_empty() {
+        let r = instance_versions_of(Some(&json!({ "kind": "mrpack" })), Ok::<_, ()>(releases()), None, false);
+        assert!(r.versions.is_empty() && r.installed.is_empty() && r.update.is_none() && r.backup.is_none());
+        let r = instance_versions_of(None, Ok::<_, ()>(releases()), Some("v1".into()), true);
+        assert!(r.versions.is_empty() && r.update.is_none() && r.backup.as_deref() == Some("v1") && r.switching);
+    }
+
+    #[test]
+    fn instance_versions_network_failure_keeps_backup() {
+        let src = json!({ "kind": "modrinth", "projectId": "AB", "versionId": "v2" });
+        let r = instance_versions_of(Some(&src), Err("sem rede"), Some("v1".into()), false);
+        assert!(r.versions.is_empty() && r.update.is_none());
+        assert_eq!((r.installed.as_str(), r.backup.as_deref()), ("v2", Some("v1")));
+    }
+
+    #[test]
+    fn instance_versions_lists_and_offers_update() {
+        let src = json!({ "kind": "modrinth", "projectId": "AB", "versionId": "v2" });
+        let r = instance_versions_of(Some(&src), Ok::<_, ()>(releases()), None, false);
+        assert_eq!((r.versions.len(), r.installed.as_str()), (3, "v2"));
+        assert_eq!(r.update.map(|p| p.id), Some("v3".into()));
+    }
+
+    #[test]
+    fn is_switching_follows_the_mark() {
+        let tmp = tempfile::tempdir().unwrap();
+        let i = pack(tmp.path());
+        assert!(!is_switching(tmp.path(), &i.id));
+        std::fs::write(store::dir(tmp.path(), &i.id).unwrap().join(SWITCHING), b"").unwrap();
+        assert!(is_switching(tmp.path(), &i.id));
     }
 
     #[test]
