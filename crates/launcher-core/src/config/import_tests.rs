@@ -1,8 +1,10 @@
-use launcher_core::config::{self, ram};
+//! Aqui dentro, e não em tests/: só assim o teste usa a chave de teste em vez do cofre de quem roda.
+
+use crate::config::{self, ram};
 use serde_json::Value;
 use std::fs;
 
-const FIXTURE: &str = include_str!("fixtures/config-5x.json");
+const FIXTURE: &str = include_str!("../../tests/fixtures/config-5x.json");
 
 #[test]
 fn imports_a_5x_config_without_losing_anything() {

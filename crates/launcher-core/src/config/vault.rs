@@ -1,11 +1,11 @@
 //! Tokens cifrados no `config.json`. Na memória ficam abertos; só `load` e `save` passam por aqui.
 //! Windows: DPAPI, que só abre na mesma conta do mesmo PC.
-//! shortcut: no macOS e no Linux o arquivo só tem permissão 0600; usar o cofre do sistema quando o app for assinado
-//! (sem assinatura fixa o Keychain pede a senha de novo a cada atualização).
+//! macOS e Linux: AES-256-GCM com uma chave sorteada que fica no cofre do sistema (Keychain, Secret Service).
+//! Sem cofre (Linux sem chaveiro, acesso negado), o token vai aberto num arquivo que só o dono lê.
 
 use serde_json::Value;
 
-const PREFIX: &str = "dpapi:";
+const PREFIX: &str = if cfg!(windows) { "dpapi:" } else { "cofre:" };
 
 /// Os três tokens de cada conta Microsoft.
 fn each_token(config: &mut Value, f: impl Fn(&str) -> Option<String>) -> bool {
@@ -37,7 +37,7 @@ fn expire(acc: &mut Value) {
     }
 }
 
-/// Antes de gravar. Se o Windows não cifrar, o token vai aberto: melhor que perder o login.
+/// Antes de gravar. Se o sistema não cifrar, o token vai aberto: melhor que perder o login.
 pub fn seal(config: &mut Value) {
     each_token(config, |t| {
         if t.is_empty() || t.starts_with(PREFIX) {
@@ -72,13 +72,88 @@ fn opened(data: &str) -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn sealed(_: &str) -> Option<String> {
-    None
+fn sealed(text: &str) -> Option<String> {
+    Some(format!("{PREFIX}{}", aes_seal(&key()?, text)?))
 }
 
 #[cfg(not(windows))]
-fn opened(_: &str) -> Option<String> {
-    None
+fn opened(data: &str) -> Option<String> {
+    aes_open(&key()?, data)
+}
+
+#[cfg(any(not(windows), test))]
+type Key = [u8; 32];
+
+/// `nonce + texto cifrado + etiqueta`, em base64.
+#[cfg(any(not(windows), test))]
+fn aes_seal(key: &Key, text: &str) -> Option<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
+    let nonce: [u8; NONCE_LEN] = random()?;
+    let mut data = text.as_bytes().to_vec();
+    LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?)
+        .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut data)
+        .ok()?;
+    Some(STANDARD.encode([&nonce[..], &data].concat()))
+}
+
+#[cfg(any(not(windows), test))]
+fn aes_open(key: &Key, data: &str) -> Option<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
+    let raw = STANDARD.decode(data).ok()?;
+    let (nonce, data) = raw.split_at_checked(NONCE_LEN)?;
+    let mut data = data.to_vec();
+    let text = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?)
+        .open_in_place(Nonce::try_assume_unique_for_key(nonce).ok()?, Aad::empty(), &mut data)
+        .ok()?;
+    String::from_utf8(text.to_vec()).ok()
+}
+
+#[cfg(any(not(windows), test))]
+fn random<const N: usize>() -> Option<[u8; N]> {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut bytes = [0; N];
+    SystemRandom::new().fill(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// Testes nunca tocam no cofre de quem os roda.
+#[cfg(all(not(windows), test))]
+fn key() -> Option<Key> {
+    Some([7; 32])
+}
+
+/// A chave do cofre, pedida uma vez por execução e só quando há token: o sistema pode abrir um aviso.
+#[cfg(all(not(windows), not(test)))]
+fn key() -> Option<Key> {
+    use std::sync::{mpsc, OnceLock};
+    use std::time::Duration;
+    static KEY: OnceLock<Option<Key>> = OnceLock::new();
+    *KEY.get_or_init(|| {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(stored_key());
+        });
+        // O aviso do sistema segura a abertura do launcher; sem resposta, segue sem cofre.
+        let key = rx.recv_timeout(Duration::from_secs(60)).map_err(|e| e.to_string()).and_then(|k| k);
+        key.map_err(|e| eprintln!("[contas] sem o cofre do sistema: {e}")).ok()
+    })
+}
+
+/// Lê a chave; só a ausência dela sorteia outra. Um cofre trancado é erro, para não trocar uma chave boa.
+#[cfg(all(not(windows), not(test)))]
+fn stored_key() -> Result<Key, String> {
+    let entry = keyring::Entry::new("br.com.oblyvium.launcher", "config-key").map_err(|e| e.to_string())?;
+    match entry.get_secret() {
+        Ok(k) => k.try_into().map_err(|_| "chave com tamanho errado".to_string()),
+        Err(keyring::Error::NoEntry) => {
+            let k: Key = random().ok_or("sem números aleatórios")?;
+            entry.set_secret(&k).map_err(|e| e.to_string())?;
+            Ok(k)
+        }
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 #[cfg(windows)]
@@ -123,10 +198,8 @@ mod tests {
     fn seal_and_open_give_the_same_config() {
         let mut v = config();
         seal(&mut v);
-        if cfg!(windows) {
-            let text = v["authenticationDatabase"]["a"].to_string();
-            assert!(!text.contains("\"MC\"") && !text.contains("\"MS\"") && !text.contains("\"RT\""), "{text}");
-        }
+        let text = v["authenticationDatabase"]["a"].to_string();
+        assert!(!text.contains("\"MC\"") && !text.contains("\"MS\"") && !text.contains("\"RT\""), "{text}");
         assert_eq!(v["authenticationDatabase"]["b"], config()["authenticationDatabase"]["b"]);
         open(&mut v);
         assert_eq!(v, config());
@@ -142,12 +215,23 @@ mod tests {
     #[test]
     fn a_token_that_does_not_open_expires_the_account_and_stays_in_the_file() {
         let mut v = config();
-        v["authenticationDatabase"]["a"]["microsoft"]["refresh_token"] = "dpapi:AAAA".into();
+        v["authenticationDatabase"]["a"]["microsoft"]["refresh_token"] = format!("{PREFIX}AAAA").into();
         open(&mut v);
         seal(&mut v);
         let a = &v["authenticationDatabase"]["a"];
         assert_eq!((&a["expiresAt"], &a["microsoft"]["expires_at"]), (&json!(0), &json!(0)));
-        assert_eq!(a["microsoft"]["refresh_token"], "dpapi:AAAA");
+        assert_eq!(a["microsoft"]["refresh_token"], format!("{PREFIX}AAAA"));
+    }
+
+    #[test]
+    fn aes_only_opens_with_the_same_key_and_untouched_data() {
+        let a = aes_seal(&[1; 32], "token").unwrap();
+        assert_ne!(a, aes_seal(&[1; 32], "token").unwrap(), "o nonce muda a cada vez");
+        assert_eq!(aes_open(&[1; 32], &a).as_deref(), Some("token"));
+        assert_eq!(aes_open(&[2; 32], &a), None);
+        for bad in ["", "AAAA", "não é base64", &a[4..]] {
+            assert_eq!(aes_open(&[1; 32], bad), None, "{bad}");
+        }
     }
 
     #[test]

@@ -10,6 +10,9 @@ pub mod ram;
 pub mod settings;
 mod vault;
 
+#[cfg(test)]
+mod import_tests;
+
 use serde_json::{json, Value};
 use std::fs;
 use std::io;
@@ -307,7 +310,7 @@ mod tests {
             let l = load(&launcher, &sys, true).unwrap();
             assert_eq!(l.config.value()["authenticationDatabase"]["a"], acc);
             let text = fs::read_to_string(launcher.join("config.json")).unwrap();
-            assert_eq!(text.contains("-aberto"), !cfg!(windows));
+            assert!(!text.contains("-aberto"));
         }
         #[cfg(unix)]
         {
