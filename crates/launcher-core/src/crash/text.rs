@@ -26,6 +26,16 @@ impl Redactor {
                 .case_insensitive(true).multi_line(true).crlf(true).build().unwrap(),
             format!("${{1}}{HIDDEN}"),
         ));
+        // IP de jogador ou de servidor, só nas formas de conexão (`/1.2.3.4`, `1.2.3.4:25565`, `1.2.3.4, 25565`): um
+        // número solto com três pontos pode ser a versão de um mod. O do próprio PC fica: ajuda a achar o erro.
+        const IP4: &str = r"(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}";
+        for (pat, to) in [
+            (format!(r"(^|[^\w.])(?:{IP4})(:[0-9]|, [0-9]{{2,5}}\b)"), format!("${{1}}{HIDDEN}${{2}}")),
+            (format!(r"/(?:{IP4})($|[^\w.-])"), format!("/{HIDDEN}${{1}}")),
+            (r"/\[?(?:[0-9a-fA-F]{0,4}:){3,7}[0-9a-fA-F]{0,4}(?:%\w+)?\]?".to_string(), format!("/{HIDDEN}")),
+        ] {
+            rules.push((RegexBuilder::new(&pat).multi_line(true).crlf(true).build().unwrap(), to));
+        }
         if let Some(home) = home.filter(|h| !h.is_empty()) {
             let slash = home.replace('\\', "/");
             let mut homes = vec![home.to_string()];
@@ -225,6 +235,25 @@ mod tests {
         assert_eq!(r.redact("--xuid=2535123 --clientId abc123"), "--xuid=[oculto] --clientId [oculto]");
         // Valor vazio: não engole a flag seguinte.
         assert_eq!(r.redact("--clientId, , --assetIndex, 17"), "--clientId, , --assetIndex, 17");
+    }
+
+    #[test]
+    fn redactor_hides_addresses_but_not_versions() {
+        let r = Redactor::new(&[], None, None);
+        for (input, want) in [
+            ("Connecting to 203.0.113.9, 25565", "Connecting to [oculto], 25565"),
+            ("jogar.x.com/203.0.113.9:25565: timed out", "jogar.x.com/[oculto]:25565: timed out"),
+            ("203.0.113.9:25565", "[oculto]:25565"),
+            ("Steve[/203.0.113.9] entrou", "Steve[/[oculto]] entrou"),
+            ("x/[2804:14c:1:2:3:4:5:6]:25565", "x/[oculto]:25565"),
+            ("/2804:14c::1", "/[oculto]"),
+            // Versões, horas e caminhos continuam.
+            ("fabric-api 0.116.1.0 e mod 1.2.3.4", "fabric-api 0.116.1.0 e mod 1.2.3.4"),
+            ("driver 31.0.15.3623: ok", "driver 31.0.15.3623: ok"),
+            ("libraries/a/1.2.3.4-beta.jar [10:20:30] 1.20.1", "libraries/a/1.2.3.4-beta.jar [10:20:30] 1.20.1"),
+        ] {
+            assert_eq!(r.redact(input), want, "{input}");
+        }
     }
 
     #[test]
