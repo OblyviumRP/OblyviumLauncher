@@ -9,6 +9,7 @@ export const es: Record<string, string> = {
   "A janela some e fica um ícone perto do relógio. Volta quando o jogo fechar.": "La ventana desaparece y queda un icono junto al reloj. Vuelve cuando se cierra el juego.",
   "A janela vai para a barra de tarefas. Volta quando o jogo fechar.": "La ventana va a la barra de tareas. Vuelve cuando se cierra el juego.",
   "A pasta do perfil (mundos, mods, capturas e configs) vai para a lixeira do sistema.": "La carpeta del perfil (mundos, mods, capturas y configuraciones) va a la papelera del sistema.",
+  "A resposta da Microsoft não é deste login. Tente entrar de novo.": "La respuesta de Microsoft no es de este inicio de sesión. Intenta entrar de nuevo.",
   "A sessão de {name} expirou": "La sesión de {name} caducó",
   "A sessão expirou. Entre de novo na conta.": "La sesión caducó. Vuelve a iniciar sesión en la cuenta.",
   "A skin precisa ter 64×64 pixels.": "La skin debe tener 64×64 píxeles.",

@@ -413,7 +413,8 @@ pub fn login_offline(state: State<'_, AppState>, name: String) -> Result<LoginRe
 #[tauri::command]
 pub async fn login_microsoft(app: AppHandle, state: State<'_, AppState>) -> Result<Option<LoginReply>, UserErr> {
     const FAILED: &str = "Não foi possível entrar com a Microsoft";
-    let query = match msft::login(&app).await.map_err(|e| UserErr::new(FAILED, e))? {
+    let request = microsoft::LoginRequest::new()?;
+    let query = match msft::login(&app, &request.url()).await.map_err(|e| UserErr::new(FAILED, e))? {
         msft::Login::NotFinished => return Ok(None),
         msft::Login::AlreadyOpen => {
             return Err(UserErr::new("Login já aberto", "A janela de login da Microsoft já está aberta."))
@@ -427,8 +428,11 @@ pub async fn login_microsoft(app: AppHandle, state: State<'_, AppState>) -> Resu
         let text = query.get("error_description").unwrap_or(error);
         return Err(UserErr::new("Erro no login da Microsoft", strip_tags(text)));
     }
+    if query.get("state") != Some(&request.state) {
+        return Err(UserErr::new(FAILED, "A resposta da Microsoft não é deste login. Tente entrar de novo."));
+    }
     let code = query.get("code").map(String::as_str).unwrap_or_default();
-    let new = auth::login(&microsoft::client()?, &microsoft::Endpoints::live(), code, now_ms()).await?;
+    let new = auth::login(&microsoft::client()?, &microsoft::Endpoints::live(), code, &request.verifier, now_ms()).await?;
     let mut account = None;
     let c = update(&state, |c| {
         account = Some(c.add_microsoft_account(&new));

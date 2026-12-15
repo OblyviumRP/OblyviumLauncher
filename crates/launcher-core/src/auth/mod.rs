@@ -25,8 +25,8 @@ use reqwest::Client;
 use serde_json::Value;
 
 /// addMicrosoftAccount: o código da janela de login vira uma conta nova.
-pub async fn login(client: &Client, ep: &Endpoints, code: &str, now_ms: i64) -> Result<NewAccount, AuthError> {
-    let ms = microsoft::ms_token(client, ep, Grant::Code(code)).await?;
+pub async fn login(client: &Client, ep: &Endpoints, code: &str, verifier: &str, now_ms: i64) -> Result<NewAccount, AuthError> {
+    let ms = microsoft::ms_token(client, ep, Grant::Code { code, verifier }).await?;
     let mc = microsoft::minecraft(client, ep, &ms.access_token).await?;
     Ok(NewAccount {
         uuid: mc.id,
@@ -159,7 +159,7 @@ mod tests {
     #[tokio::test]
     async fn login_builds_the_new_account() {
         let srv = serve(&routes((200, TOKEN), (200, PROFILE)));
-        let a = login(&microsoft::client().unwrap(), &Endpoints::at(&srv.base), "abc", NOW).await.unwrap();
+        let a = login(&microsoft::client().unwrap(), &Endpoints::at(&srv.base), "abc", "segredo", NOW).await.unwrap();
         assert_eq!(a.uuid, "0123abcd");
         assert_eq!(a.name, "Jogador");
         assert_eq!(a.tokens, MicrosoftTokens { mc_access: "MC".into(), mc_expires_at: NOW + 86_390_000, ms_access: "MS".into(), ms_refresh: "RT".into(), ms_expires_at: NOW + 3_590_000 });

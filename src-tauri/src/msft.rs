@@ -2,7 +2,7 @@
 //! Microsoft limpar os cookies dela, que ficam no mesmo armazenamento do webview do launcher.
 //! As janelas carregam páginas de fora e não têm acesso aos comandos: capabilities/default.json só lista "main".
 
-use launcher_core::auth::microsoft::{login_url, LOGOUT_DONE, LOGOUT_URL, REDIRECT_URI};
+use launcher_core::auth::microsoft::{LOGOUT_DONE, LOGOUT_URL, REDIRECT_URI};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -59,7 +59,7 @@ fn external(url: &str) -> Result<WebviewUrl, String> {
     Ok(WebviewUrl::External(url.parse().map_err(|e| format!("endereço inválido: {e}"))?))
 }
 
-pub async fn login(app: &AppHandle) -> Result<Login, String> {
+pub async fn login(app: &AppHandle, url: &str) -> Result<Login, String> {
     if app.get_webview_window(LOGIN).is_some() {
         return Ok(Login::AlreadyOpen);
     }
@@ -78,7 +78,7 @@ pub async fn login(app: &AppHandle) -> Result<Login, String> {
         })
     };
     let (nav, load) = (check.clone(), check);
-    let win = WebviewWindowBuilder::new(app, LOGIN, external(&login_url())?)
+    let win = WebviewWindowBuilder::new(app, LOGIN, external(url)?)
         .title("Login Microsoft")
         .inner_size(520.0, 600.0)
         .background_color(BACKGROUND)

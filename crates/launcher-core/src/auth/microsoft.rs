@@ -1,7 +1,11 @@
 //! Da conta Microsoft à sessão do Minecraft (helios-core MicrosoftAuth.js e authmanager.js da 5.x).
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use reqwest::Client;
+use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 /// Id público do app no Azure, o mesmo da 5.x (ipcconstants.js).
@@ -13,11 +17,30 @@ pub const LOGOUT_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2
 /// Página para onde a Microsoft leva quando terminou de sair.
 pub const LOGOUT_DONE: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/logoutsession";
 
-/// Página que a janela de login abre (index.js da 5.x).
-pub fn login_url() -> String {
-    format!(
-        "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?prompt=select_account&client_id={CLIENT_ID}&response_type=code&scope=XboxLive.signin%20offline_access&redirect_uri={REDIRECT_URI}"
-    )
+/// Um pedido de login: o `state` tem de voltar igual, e o código só vale com o `verifier` (PKCE S256).
+pub struct LoginRequest {
+    pub state: String,
+    pub verifier: String,
+}
+
+impl LoginRequest {
+    pub fn new() -> Result<Self, AuthError> {
+        let random = || {
+            let mut bytes = [0u8; 32];
+            SystemRandom::new().fill(&mut bytes).map_err(|_| AuthError::unknown())?;
+            Ok(URL_SAFE_NO_PAD.encode(bytes))
+        };
+        Ok(LoginRequest { state: random()?, verifier: random()? })
+    }
+
+    /// Página que a janela de login abre (index.js da 5.x, mais `state` e PKCE).
+    pub fn url(&self) -> String {
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&self.verifier));
+        format!(
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?prompt=select_account&client_id={CLIENT_ID}&response_type=code&scope=XboxLive.signin%20offline_access&redirect_uri={REDIRECT_URI}&state={}&code_challenge={challenge}&code_challenge_method=S256",
+            self.state
+        )
+    }
 }
 
 /// Endereços das cinco chamadas.
@@ -116,7 +139,7 @@ pub fn expiry(now_ms: i64, expires_in_s: i64) -> i64 {
 }
 
 pub enum Grant<'a> {
-    Code(&'a str),
+    Code { code: &'a str, verifier: &'a str },
     Refresh(&'a str),
 }
 
@@ -173,10 +196,13 @@ fn seconds(v: &Value, key: &str) -> Result<i64, AuthError> {
 /// Token da Microsoft, pelo código da janela de login ou pelo refresh token.
 pub async fn ms_token(client: &Client, ep: &Endpoints, grant: Grant<'_>) -> Result<MsToken, AuthError> {
     let (key, value, grant_type) = match grant {
-        Grant::Code(c) => ("code", c, "authorization_code"),
+        Grant::Code { code, .. } => ("code", code, "authorization_code"),
         Grant::Refresh(r) => ("refresh_token", r, "refresh_token"),
     };
-    let form = [("client_id", CLIENT_ID), ("scope", SCOPE), ("redirect_uri", REDIRECT_URI), (key, value), ("grant_type", grant_type)];
+    let mut form = vec![("client_id", CLIENT_ID), ("scope", SCOPE), ("redirect_uri", REDIRECT_URI), (key, value), ("grant_type", grant_type)];
+    if let Grant::Code { verifier, .. } = grant {
+        form.push(("code_verifier", verifier));
+    }
     let v = call(client.post(&ep.token).form(&form), Step::Other).await?;
     Ok(MsToken { access_token: text(&v, "access_token")?, refresh_token: text(&v, "refresh_token")?, expires_in: seconds(&v, "expires_in")? })
 }
@@ -236,7 +262,7 @@ pub(crate) mod tests {
         let srv = serve(&routes((200, TOKEN), (200, PROFILE)));
         let ep = Endpoints::at(&srv.base);
         let client = client().unwrap();
-        let ms = ms_token(&client, &ep, Grant::Code("abc")).await.unwrap();
+        let ms = ms_token(&client, &ep, Grant::Code { code: "abc", verifier: "segredo" }).await.unwrap();
         assert_eq!((ms.access_token.as_str(), ms.refresh_token.as_str(), ms.expires_in), ("MS", "RT", 3600));
         let mc = minecraft(&client, &ep, &ms.access_token).await.unwrap();
         assert_eq!((mc.access_token.as_str(), mc.expires_in, mc.id.as_str(), mc.name.as_str()), ("MC", 86400, "0123abcd", "Jogador"));
@@ -244,6 +270,7 @@ pub(crate) mod tests {
         let r = srv.requests();
         assert!(r[0].body.contains("code=abc") && r[0].body.contains("grant_type=authorization_code"), "{}", r[0].body);
         assert!(r[0].body.contains(&format!("client_id={CLIENT_ID}")));
+        assert!(r[0].body.contains("code_verifier=segredo"), "{}", r[0].body);
         assert!(r[0].body.contains("scope=XboxLive.signin+offline_access"), "{}", r[0].body);
         let xbl: Value = serde_json::from_str(&r[1].body).unwrap();
         assert_eq!(xbl["Properties"]["RpsTicket"], "d=MS");
@@ -296,7 +323,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn network_failure_is_unknown_without_status() {
-        let e = ms_token(&client().unwrap(), &Endpoints::at(&dead_base()), Grant::Code("abc")).await.unwrap_err();
+        let e = ms_token(&client().unwrap(), &Endpoints::at(&dead_base()), Grant::Code { code: "abc", verifier: "segredo" }).await.unwrap_err();
         assert_eq!((e.code, e.status), (ErrorCode::Unknown, None));
         assert!(!e.rejected());
     }
@@ -317,10 +344,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn login_url_is_the_one_from_index_js() {
+    fn login_url_is_the_one_from_index_js_with_state_and_pkce() {
+        // Par do RFC 7636, apêndice B.
+        let r = LoginRequest { state: "ST".into(), verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".into() };
         assert_eq!(
-            login_url(),
-            "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?prompt=select_account&client_id=11153cff-935f-46ae-a84c-5481276db0e7&response_type=code&scope=XboxLive.signin%20offline_access&redirect_uri=https://login.microsoftonline.com/common/oauth2/nativeclient"
+            r.url(),
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?prompt=select_account&client_id=11153cff-935f-46ae-a84c-5481276db0e7&response_type=code&scope=XboxLive.signin%20offline_access&redirect_uri=https://login.microsoftonline.com/common/oauth2/nativeclient&state=ST&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
         );
+    }
+
+    #[test]
+    fn each_login_has_its_own_secrets() {
+        let (a, b) = (LoginRequest::new().unwrap(), LoginRequest::new().unwrap());
+        assert_eq!((a.state.len(), a.verifier.len()), (43, 43));
+        assert!(a.state != b.state && a.verifier != b.verifier && a.state != a.verifier);
     }
 }
