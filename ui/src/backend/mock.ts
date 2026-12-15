@@ -473,6 +473,8 @@ export function createMockBackend(): Backend {
     downloadUpdate() {},
     installUpdate() {},
     changelog: async () => null,
+    betaInvite: async () => null,
+    async installBeta() {},
     openExternal(url) {
       window.open(url, '_blank', 'noopener')
     },

@@ -384,6 +384,10 @@ export interface Backend {
   downloadUpdate(): void
   installUpdate(): void | Promise<void>
   changelog(): Promise<ChangelogRelease | null>
+  /** Convite para o launcher 6.0 beta; null quando não há o que oferecer. */
+  betaInvite(): Promise<{ kind: 'install' | 'site'; version: string } | null>
+  /** Baixa, confere e abre o instalador do beta; a 5.x fecha em seguida. Rejeita com a mensagem para o jogador. */
+  installBeta(onProgress: (percent: number) => void): Promise<void>
   openExternal(url: string): void
   /** Manda o log (já sem tokens e sem a pasta do usuário) ao mclo.gs e devolve o link. */
   shareLog(text: string): Promise<string>

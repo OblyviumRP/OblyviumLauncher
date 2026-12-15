@@ -1571,6 +1571,19 @@ export function createElectronBackend(): Backend {
     shareLog: async () => {
       throw new UserError('Não disponível', 'Compartilhar log só existe no launcher 6.0.')
     },
+    betaInvite() {
+      return ipcRenderer.invoke('tauriBeta:check').catch(() => null)
+    },
+    async installBeta(onProgress) {
+      const listener = (_e: unknown, p: number) => onProgress(p)
+      ipcRenderer.on('tauriBeta:progress', listener)
+      try {
+        const res = await ipcRenderer.invoke('tauriBeta:install')
+        if (res?.error) throw new Error(res.error)
+      } finally {
+        ipcRenderer.removeListener('tauriBeta:progress', listener)
+      }
+    },
     openExternal(url) {
       try {
         const u = new URL(url)

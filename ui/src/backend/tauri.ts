@@ -361,6 +361,9 @@ export async function createTauriBackend(): Promise<Backend> {
         return null
       }
     },
+    // O convite é da 5.x: quem está aqui já usa o 6.0.
+    betaInvite: async () => null,
+    async installBeta() {},
     openExternal(url) {
       invoke('open_external', { url }).catch(fail('open_external'))
     },
