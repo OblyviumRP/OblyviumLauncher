@@ -34,5 +34,8 @@ trash = "5"
 url = "2.5.9"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

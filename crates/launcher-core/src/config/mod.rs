@@ -8,6 +8,7 @@ pub mod preset;
 pub mod profiles;
 pub mod ram;
 pub mod settings;
+mod vault;
 
 use serde_json::{json, Value};
 use std::fs;
@@ -136,6 +137,7 @@ pub fn load(launcher_dir: &Path, sys_root: &Path, move_legacy: bool) -> io::Resu
     let value = match serde_json::from_slice::<Value>(&bytes) {
         Ok(mut value) if value.is_object() => {
             validate_key_set(&defaults, &mut value);
+            vault::open(&mut value);
             legacy::migrate_legacy_data_directory(&mut value, sys_root, &data_path);
             value
         }
@@ -195,15 +197,20 @@ impl Config {
         &self.path
     }
 
-    /// Grava num `.tmp` e troca, para uma queda no meio nunca deixar meio arquivo.
+    /// Grava num `.tmp` e troca, para uma queda no meio nunca deixar meio arquivo. Os tokens vão cifrados.
     pub fn save(&self) -> io::Result<()> {
+        let mut value = self.value.clone();
+        vault::seal(&mut value);
         let mut out = Vec::new();
         let formatter = serde_json::ser::PrettyFormatter::with_indent(b"    ");
         let mut ser = serde_json::Serializer::with_formatter(&mut out, formatter);
-        serde::Serialize::serialize(&self.value, &mut ser).map_err(io::Error::other)?;
+        serde::Serialize::serialize(&value, &mut ser).map_err(io::Error::other)?;
         let tmp = self.path.with_extension("json.tmp");
         // sync_all antes do rename: uma queda de energia não pode deixar o config.json vazio.
         let mut f = fs::File::create(&tmp)?;
+        // O arquivo tem os tokens: no macOS e no Linux, só o dono lê.
+        #[cfg(unix)]
+        f.set_permissions(<fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600))?;
         io::Write::write_all(&mut f, &out)?;
         f.sync_all()?;
         drop(f);
@@ -287,6 +294,26 @@ mod tests {
         assert!(!launcher.join("config.json.tmp").exists());
         let text = fs::read_to_string(launcher.join("config.json")).unwrap();
         assert!(text.starts_with("{\n    \"settings\""), "4 espaços, como o JSON.stringify da 5.x");
+    }
+
+    #[test]
+    fn tokens_of_an_older_version_are_sealed_in_the_file_and_open_again() {
+        let (_t, launcher, sys) = dirs();
+        fs::create_dir_all(&launcher).unwrap();
+        let acc = json!({"type": "microsoft", "accessToken": "MC-aberto", "expiresAt": 5, "microsoft": {"access_token": "MS-aberto", "refresh_token": "RT-aberto", "expires_at": 6}});
+        fs::write(launcher.join("config.json"), json!({"authenticationDatabase": {"a": acc}}).to_string()).unwrap();
+        // A segunda volta lê o arquivo já cifrado pela primeira.
+        for _ in 0..2 {
+            let l = load(&launcher, &sys, true).unwrap();
+            assert_eq!(l.config.value()["authenticationDatabase"]["a"], acc);
+            let text = fs::read_to_string(launcher.join("config.json")).unwrap();
+            assert_eq!(text.contains("-aberto"), !cfg!(windows));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(launcher.join("config.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 
     #[test]

@@ -27,9 +27,12 @@ fn imports_a_5x_config_without_losing_anything() {
     // Gravado de volta: tudo que estava no arquivo continua igual; só entram as chaves novas com o padrão.
     let original: Value = serde_json::from_str(FIXTURE).unwrap();
     let saved: Value = serde_json::from_slice(&fs::read(launcher.join("config.json")).unwrap()).unwrap();
-    for key in original.as_object().unwrap().keys().filter(|k| *k != "settings") {
+    for key in original.as_object().unwrap().keys().filter(|k| !["settings", "authenticationDatabase"].contains(&k.as_str())) {
         assert_eq!(saved[key], original[key], "{key}");
     }
+    // No arquivo os tokens vão cifrados; lidos de volta, as contas são as mesmas.
+    let again = config::load(&launcher, &tmp.path().join("sys"), true).unwrap().config;
+    assert_eq!(again.value()["authenticationDatabase"], original["authenticationDatabase"]);
     for (section, values) in original["settings"].as_object().unwrap() {
         for (k, v) in values.as_object().unwrap() {
             assert_eq!(&saved["settings"][section][k], v, "settings.{section}.{k}");
