@@ -53,7 +53,7 @@ pub fn pick_adoptium(list: &Value, major: u64, os: &str, arch: &str) -> Option<J
         url: p["link"].as_str()?.to_string(),
         size: p["size"].as_u64(),
         name: p["name"].as_str()?.to_string(),
-        hash: p["checksum"].as_str().filter(|h| !h.is_empty()).map(|h| (Algo::Sha256, h.to_string())),
+        hash: Some((Algo::Sha256, p["checksum"].as_str().filter(|h| !h.is_empty())?.to_string())),
     })
 }
 

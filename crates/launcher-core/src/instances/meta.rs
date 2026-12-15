@@ -75,6 +75,7 @@ impl Meta {
         let client = reqwest::Client::builder()
             .user_agent("OblyviumRP/OblyviumLauncher")
             .timeout(Duration::from_secs(20))
+            .redirect(crate::download::redirects())
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Meta { client, base: base.trim_end_matches('/').to_string(), cache: Mutex::new(HashMap::new()) })

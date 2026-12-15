@@ -562,6 +562,8 @@ export const en: Record<string, string> = {
   "O arquivo não é um modpack do Modrinth (.mrpack).": "The file is not a Modrinth modpack (.mrpack).",
   "O modpack apareceu na barra lateral.": "The modpack is now in the sidebar.",
   "O modpack pede arquivos de sites não permitidos e foi recusado.": "The modpack asks for files from sites that are not allowed and was refused.",
+  "O modpack tem arquivos demais ou é grande demais e foi recusado.": "The modpack has too many files or is too big and was refused.",
+  "O modpack tem um arquivo que não dá para conferir e foi recusado.": "The modpack has a file that cannot be verified and was refused.",
   "O modpack tem um caminho de arquivo inválido e foi recusado.": "The modpack has an invalid file path and was refused.",
   "Oficiais": "Official",
   "Origem": "Source",

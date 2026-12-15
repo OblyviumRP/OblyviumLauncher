@@ -5,7 +5,7 @@ use super::{expected_hash, fingerprint, kind_of, mod_id_of, to_id, CfFile, Curse
 use crate::download::engine::{self, DlError, Options};
 use crate::download::hash::{hex_of, Algo};
 use crate::download::{Asset, Events};
-use crate::instances::mrpack::{self, copy_limited, fetch_icon, io_err, join, MrpackError, MAX_ENTRY, MAX_INDEX};
+use crate::instances::mrpack::{self, fetch_icon, io_err, join, MrpackError, MAX_FILES, MAX_INDEX};
 use crate::instances::store::{self, Instance, NewInstance, IMPORTING};
 use crate::instances::switch;
 use crate::modrinth::{safe_file_name, Modrinth, SearchPage, PAGE_SIZE};
@@ -235,7 +235,11 @@ pub(crate) fn read_manifest(z: &mut mrpack::Archive) -> Result<Value, MrpackErro
     if raw.len() as u64 > MAX_INDEX {
         return Err(MrpackError::TooBig(MANIFEST.into()));
     }
-    serde_json::from_slice(&raw).map_err(|_| MrpackError::NotModpack)
+    let v: Value = serde_json::from_slice(&raw).map_err(|_| MrpackError::NotModpack)?;
+    if v["files"].as_array().is_some_and(|f| f.len() > MAX_FILES) {
+        return Err(MrpackError::PackTooBig);
+    }
+    Ok(v)
 }
 
 /// Os arquivos e os projetos do manifesto, pelo id.
@@ -271,15 +275,7 @@ pub(crate) async fn fill(cf: &CurseForge, client: &reqwest::Client, game_dir: &P
         e => MrpackError::Download(e.to_string()),
     })?;
     (events.status)("Copiando as configurações do modpack");
-    let prefix = format!("{}/", manifest.overrides);
-    for i in 0..z.len() {
-        let mut entry = z.by_index(i).map_err(io_err)?;
-        let Ok(name) = entry.name().map(|n| n.into_owned()) else { continue };
-        if entry.is_dir() || !name.starts_with(&prefix) {
-            continue;
-        }
-        copy_limited(&mut entry, &join(game_dir, &name[prefix.len()..])?, MAX_ENTRY, &name)?;
-    }
+    mrpack::copy_overrides(z, game_dir, &[&format!("{}/", manifest.overrides)])?;
     Ok(missing)
 }
 

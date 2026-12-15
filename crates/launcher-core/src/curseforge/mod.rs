@@ -226,6 +226,7 @@ impl CurseForge {
         let http = reqwest::Client::builder()
             .user_agent(format!("OblyviumRP/OblyviumLauncher/{version}"))
             .timeout(Duration::from_secs(15))
+            .redirect(crate::download::redirects())
             .build()
             .map_err(|e| e.to_string())?;
         Ok(CurseForge { api: api.trim_end_matches('/').to_string(), http, test_origin: test_origin.map(str::to_string), cache: Mutex::new(Caches::default()) })

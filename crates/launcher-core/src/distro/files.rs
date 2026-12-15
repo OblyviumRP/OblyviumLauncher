@@ -56,7 +56,14 @@ fn walk(modules: &[Module], common: &Path, game_dir: &Path, out: &mut Pack) {
     for m in modules {
         match (&m.artifact, local_path(m, common, game_dir)) {
             (Some(a), Some(path)) => {
-                if m.kind == "File" && settings::is_player_setting(a.path.as_deref().unwrap_or("")) {
+                let setting = m.kind == "File" && settings::is_player_setting(a.path.as_deref().unwrap_or(""));
+                // Só a configuração do jogador (servers.dat) vem sem hash; mod e biblioteca sem hash não entram.
+                if a.md5.is_none() && !setting {
+                    eprintln!("[distro] módulo {} sem hash; ficou de fora", m.id);
+                    walk(&m.sub_modules, common, game_dir, out);
+                    continue;
+                }
+                if setting {
                     out.settings.insert(path.clone());
                 }
                 out.assets.push(Asset { url: a.url.clone(), path, size: a.size, hash: a.md5.clone().map(|h| (Algo::Md5, h)) });
@@ -99,6 +106,8 @@ mod tests {
             { "id": "opt", "type": "File", "artifact": { "url": "u7", "MD5": "ff", "path": "options.txt" } },
             { "id": "menu", "type": "File", "artifact": { "url": "u8", "MD5": "11", "path": "config/fancymenu/a.png" } },
             { "id": "fora", "type": "File", "artifact": { "url": "u9", "MD5": "22", "path": "../fora.txt" } },
+            { "id": "a.b:semhash:1@jar", "type": "FabricMod", "artifact": { "url": "u10" } },
+            { "id": "semhash", "type": "File", "artifact": { "url": "u11", "path": "mods/semhash.jar" } },
             { "id": "sem-arquivo", "type": "File" }
         ]}]}))
         .unwrap();

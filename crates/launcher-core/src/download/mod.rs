@@ -74,12 +74,34 @@ fn windows_safe(name: &str) -> bool {
     !name.contains(':') && !name.chars().any(char::is_control) && !name.ends_with(['.', ' ']) && !device
 }
 
+/// Redirecionamentos de quem baixa arquivo ou lista: depois de um endereço https, só outro https de um site.
+/// O GitHub e o GitLab mandam para outro domínio, então a lista de sites vale só para o primeiro endereço.
+pub fn redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|a| {
+        if a.previous().len() >= 10 {
+            return a.error("redirecionamentos demais");
+        }
+        if a.previous().iter().all(|from| redirect_ok(from, a.url())) {
+            a.follow()
+        } else {
+            a.error("redirecionamento para um endereço não permitido")
+        }
+    })
+}
+
+/// shortcut: não confere o IP de um nome que aponta para a rede local; conferir no DNS se isso virar problema.
+fn redirect_ok(from: &url::Url, to: &url::Url) -> bool {
+    let site = matches!(to.host(), Some(url::Host::Domain(d)) if d != "localhost" && !d.ends_with(".localhost") && !d.ends_with(".local"));
+    from.scheme() != "https" || (to.scheme() == "https" && site)
+}
+
 /// Cliente dos downloads: sem prazo total (arquivos grandes), mas com prazo para conectar e entre pedaços.
 pub fn client(version: &str) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(format!("OblyviumRP/OblyviumLauncher/{version}"))
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))
+        .redirect(redirects())
         .build()
         .map_err(|e| e.to_string())
 }
@@ -88,6 +110,18 @@ pub fn client(version: &str) -> Result<reqwest::Client, String> {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn https_only_redirects_to_another_https_site() {
+        let u = |s: &str| url::Url::parse(s).unwrap();
+        let gh = u("https://github.com/a/b/releases/download/1/x.jar");
+        assert!(redirect_ok(&gh, &u("https://release-assets.githubusercontent.com/x")));
+        for bad in ["http://github.com/x", "https://127.0.0.1/x", "https://192.168.0.1/x", "https://[::1]/x", "https://localhost/x", "https://nas.local/x", "file:///c:/x"] {
+            assert!(!redirect_ok(&gh, &u(bad)), "{bad}");
+        }
+        // Os testes usam http em 127.0.0.1.
+        assert!(redirect_ok(&u("http://127.0.0.1:1/a"), &u("http://127.0.0.1:1/b")));
+    }
 
     #[test]
     fn write_atomic_io_keeps_the_error_kind() {

@@ -208,7 +208,8 @@ pub async fn export_file(m: &Modrinth, game_dir: &Path, server: &ServerTag, dest
         let base = base.strip_suffix(".disabled").unwrap_or(base);
         let link = known.get(&game_dir.join(r)).and_then(|v| v.files.iter().find(|f| f.filename.as_deref() == Some(base)));
         match link {
-            Some(f) if !r.ends_with(".disabled") => {
+            // Sem sha1 o import recusa o link: vai embutido.
+            Some(f) if !r.ends_with(".disabled") && f.hashes.contains_key("sha1") => {
                 let mut e = Map::new();
                 e.insert("path".into(), json!(r));
                 e.insert("url".into(), json!(f.url));
@@ -331,10 +332,10 @@ pub async fn import_file(
                 if !allowed {
                     return Err(AdditionsError::BadUrl(format!("Download fora dos sites permitidos: {rel}")));
                 }
-                let sha1 = f["sha1"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+                let sha1 = f["sha1"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| AdditionsError::Missing(rel.to_string()))?;
                 let size = f["size"].as_u64();
-                if !is_valid(&dest, sha1.as_deref(), size) {
-                    downloads.push(Asset { url: url.to_string(), path: dest, size, hash: sha1.map(|h| (Algo::Sha1, h)) });
+                if !is_valid(&dest, Some(sha1), size) {
+                    downloads.push(Asset { url: url.to_string(), path: dest, size, hash: Some((Algo::Sha1, sha1.to_string())) });
                 }
             }
             None => {
@@ -363,7 +364,7 @@ fn copy_embedded(entry: &mut dyn io::Read, dest: &Path, max: u64, name: &str) ->
     let part = PathBuf::from(part);
     let done = mrpack::copy_limited(entry, &part, max, name)
         .map_err(|e| AdditionsError::Io(io::ErrorKind::Other, format!("{e:?}")))
-        .and_then(|()| fs::rename(&part, dest).map_err(|e| AdditionsError::Io(e.kind(), e.to_string())));
+        .and_then(|_| fs::rename(&part, dest).map_err(|e| AdditionsError::Io(e.kind(), e.to_string())));
     if done.is_err() {
         let _ = fs::remove_file(&part);
     }
@@ -617,14 +618,16 @@ mod tests {
     #[tokio::test]
     async fn links_already_valid_on_disk_are_not_downloaded() {
         let dir = tempfile::tempdir().unwrap();
-        let target = game(&[("mods/sodium.jar", "sodium 1.0"), ("mods/sem-sha1.jar", "1234")]);
+        let target = game(&[("mods/sodium.jar", "sodium 1.0")]);
         let index = json!({ "formato": 1, "servidor": { "id": "a" }, "files": [
-            { "path": "mods/sodium.jar", "url": "https://cdn.modrinth.com/data/A/sodium.jar", "sha1": hex_of(Algo::Sha1, b"sodium 1.0"), "size": 10 },
-            { "path": "mods/sem-sha1.jar", "url": "https://cdn.modrinth.com/data/B/x.jar", "size": 4 }
+            { "path": "mods/sodium.jar", "url": "https://cdn.modrinth.com/data/A/sodium.jar", "sha1": hex_of(Algo::Sha1, b"sodium 1.0"), "size": 10 }
         ] });
         // Nenhum pedido sai: o cliente nem tem para onde ir.
         let got = import_file(&client(), target.path(), &package(dir.path(), &index, &[]), &AtomicBool::new(false), &no_progress).await.unwrap();
-        assert_eq!(got.mods, 2);
+        assert_eq!(got.mods, 1);
+        let no_hash = json!({ "formato": 1, "servidor": { "id": "a" }, "files": [{ "path": "mods/x.jar", "url": "https://cdn.modrinth.com/data/B/x.jar", "size": 4 }] });
+        let e = import_file(&client(), target.path(), &package(dir.path(), &no_hash, &[]), &AtomicBool::new(false), &no_progress).await.unwrap_err();
+        assert_eq!(e, AdditionsError::Missing("mods/x.jar".into()));
     }
 
     #[test]

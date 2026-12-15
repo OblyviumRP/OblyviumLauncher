@@ -244,12 +244,13 @@ impl Modrinth {
     /// `api` muda só nos testes (a 5.x usa `OBLYVIUM_MODRINTH_API`).
     pub fn with_api(version: &str, api: &str) -> Result<Self, String> {
         let ua = format!("OblyviumRP/OblyviumLauncher/{version}");
-        let http = reqwest::Client::builder().user_agent(&ua).timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
+        let http = reqwest::Client::builder().user_agent(&ua).timeout(Duration::from_secs(15)).redirect(crate::download::redirects()).build().map_err(|e| e.to_string())?;
         // Sem prazo total, como o `got.stream` da 5.x: prazo para conectar e para o socket parado.
         let files = reqwest::Client::builder()
             .user_agent(&ua)
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(60))
+            .redirect(crate::download::redirects())
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Modrinth { api: api.trim_end_matches('/').to_string(), http, files, cache: Mutex::new(Caches::default()) })

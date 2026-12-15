@@ -60,6 +60,8 @@ fn instance_err(title: &str, e: MrpackError) -> UserErr {
         MrpackError::BadPath(_) => "O modpack tem um caminho de arquivo inválido e foi recusado.",
         MrpackError::BadUrl(_) => "O modpack pede arquivos de sites não permitidos e foi recusado.",
         MrpackError::TooBig(_) => "Um arquivo do modpack é grande demais e ele foi recusado.",
+        MrpackError::PackTooBig => "O modpack tem arquivos demais ou é grande demais e foi recusado.",
+        MrpackError::NoHash(_) => "O modpack tem um arquivo que não dá para conferir e foi recusado.",
         MrpackError::NotModpack => "Esse projeto não é um modpack.",
         MrpackError::Store(StoreError::IconFormat) => "Use uma imagem PNG, JPG, WEBP ou GIF.",
         MrpackError::Store(StoreError::IconSize) => "A imagem precisa ter até 5 MB.",
@@ -72,12 +74,20 @@ fn store_err(title: &str, e: StoreError) -> UserErr {
     instance_err(title, MrpackError::Store(e))
 }
 
-/// Libera a pasta dos modpacks no protocolo de arquivos (ícones e mundos).
+/// Libera só estas imagens no protocolo de arquivos: a tela não lê o resto da pasta do modpack.
+fn allow_images<'a>(app: &AppHandle, files: impl IntoIterator<Item = &'a Path>) {
+    for f in files {
+        if let Err(e) = app.asset_protocol_scope().allow_file(f) {
+            eprintln!("[modpacks] sem acesso a {}: {e}", f.display());
+        }
+    }
+}
+
+/// Os ícones dos modpacks.
 pub(crate) fn allow_instances(app: &AppHandle, state: &AppState) {
     let Ok(data) = play::data_dir(state) else { return };
-    if let Err(e) = app.asset_protocol_scope().allow_directory(store::root(&data), true) {
-        eprintln!("[modpacks] sem acesso aos ícones: {e}");
-    }
+    let icons: Vec<PathBuf> = store::list(&data).iter().filter_map(|i| store::icon_path(&data, i)).collect();
+    allow_images(app, icons.iter().map(PathBuf::as_path));
 }
 
 fn view(app: &AppHandle, state: &AppState) -> Result<DistroView, UserErr> {
@@ -218,6 +228,7 @@ pub fn pick_image(app: AppHandle, title: String) -> Result<Option<Value>, UserEr
     if size > ICON_MAX {
         return Err(UserErr::new("Imagem grande demais", "A imagem precisa ter até 5 MB."));
     }
+    allow_images(&app, [file.as_path()]);
     Ok(Some(json!({ "path": file })))
 }
 
@@ -454,8 +465,9 @@ fn game_dir(state: &AppState, id: &str) -> Result<PathBuf, UserErr> {
 #[tauri::command(async)]
 pub fn worlds(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Vec<World>, UserErr> {
     let saves = game_dir(&state, &id)?.join("saves");
-    allow_instances(&app, &state);
-    Ok(worlds_in(&saves))
+    let worlds = worlds_in(&saves);
+    allow_images(&app, worlds.iter().filter_map(|w| w.icon.as_deref()));
+    Ok(worlds)
 }
 
 #[tauri::command(async)]

@@ -25,6 +25,10 @@ const CONTENT_DIRS: [&str; 3] = ["mods", "resourcepacks", "shaderpacks"];
 /// Desvio aprovado: a 5.x lia o índice e as entradas sem limite.
 pub(crate) const MAX_INDEX: u64 = 16 * 1024 * 1024;
 pub(crate) const MAX_ENTRY: u64 = 512 * 1024 * 1024;
+/// Bem acima dos maiores modpacks conhecidos: só barram um pacote feito para encher o disco.
+pub(crate) const MAX_FILES: usize = 10_000;
+const MAX_ENTRIES: usize = 100_000;
+const MAX_OVERRIDES: u64 = 10 * 1024 * 1024 * 1024;
 
 #[derive(Debug, PartialEq)]
 pub enum MrpackError {
@@ -32,6 +36,10 @@ pub enum MrpackError {
     BadPath(String),
     BadUrl(String),
     TooBig(String),
+    /// Arquivos demais, ou grande demais na soma.
+    PackTooBig,
+    /// Arquivo do índice sem hash.
+    NoHash(String),
     UnsupportedLoader(String),
     NotModpack,
     NotFound,
@@ -51,6 +59,8 @@ impl MrpackError {
             MrpackError::BadPath(_) => "BAD_PATH",
             MrpackError::BadUrl(_) => "BAD_URL",
             MrpackError::TooBig(_) => "TOO_BIG",
+            MrpackError::PackTooBig => "PACK_TOO_BIG",
+            MrpackError::NoHash(_) => "NO_HASH",
             MrpackError::UnsupportedLoader(_) => "UNSUPPORTED_LOADER",
             MrpackError::NotModpack => "NOT_MODPACK",
             MrpackError::NotFound => "NOT_FOUND",
@@ -72,6 +82,8 @@ impl fmt::Display for MrpackError {
             MrpackError::BadPath(p) => write!(f, "Caminho inválido no modpack: {p}"),
             MrpackError::BadUrl(p) => write!(f, "Download fora dos sites permitidos: {p}"),
             MrpackError::TooBig(p) => write!(f, "Arquivo grande demais no modpack: {p}"),
+            MrpackError::PackTooBig => write!(f, "O modpack tem arquivos demais ou é grande demais."),
+            MrpackError::NoHash(p) => write!(f, "Arquivo sem hash no modpack: {p}"),
             MrpackError::UnsupportedLoader(l) => write!(f, "Modpack de {l}"),
             MrpackError::NotModpack => write!(f, "Esse projeto não é um modpack."),
             MrpackError::NotFound => write!(f, "Modpack não encontrado."),
@@ -125,7 +137,11 @@ pub(crate) type Archive = zip::ZipArchive<fs::File>;
 
 pub(crate) fn open(file: &Path) -> Result<Archive, MrpackError> {
     let f = fs::File::open(file).map_err(io_err)?;
-    zip::ZipArchive::new(f).map_err(io_err)
+    let z = zip::ZipArchive::new(f).map_err(io_err)?;
+    if z.len() > MAX_ENTRIES {
+        return Err(MrpackError::PackTooBig);
+    }
+    Ok(z)
 }
 
 /// `readIndex`.
@@ -139,6 +155,9 @@ pub(crate) fn read_index(z: &mut Archive) -> Result<Value, MrpackError> {
     let index: Value = serde_json::from_slice(&raw).map_err(io_err)?;
     if index["game"] != "minecraft" || !js_truthy(&index["dependencies"]["minecraft"]) {
         return Err(MrpackError::NotMrpack);
+    }
+    if index["files"].as_array().is_some_and(|f| f.len() > MAX_FILES) {
+        return Err(MrpackError::PackTooBig);
     }
     Ok(index)
 }
@@ -176,8 +195,8 @@ pub struct ImportOptions<'a> {
     pub events: &'a Events<'a>,
 }
 
-/// Copia até `max` bytes; passou disso, `TooBig` (sem confiar no tamanho que o zip declara).
-pub(crate) fn copy_limited(src: &mut dyn Read, dest: &Path, max: u64, name: &str) -> Result<(), MrpackError> {
+/// Copia até `max` bytes e devolve quantos; passou disso, `TooBig` (sem confiar no tamanho que o zip declara).
+pub(crate) fn copy_limited(src: &mut dyn Read, dest: &Path, max: u64, name: &str) -> Result<u64, MrpackError> {
     if let Some(dir) = dest.parent() {
         fs::create_dir_all(dir).map_err(io_err)?;
     }
@@ -186,7 +205,32 @@ pub(crate) fn copy_limited(src: &mut dyn Read, dest: &Path, max: u64, name: &str
     if n == max && src.read(&mut [0u8; 1]).map_err(io_err)? > 0 {
         return Err(MrpackError::TooBig(name.to_string()));
     }
-    out.flush().map_err(io_err)
+    out.flush().map_err(io_err)?;
+    Ok(n)
+}
+
+/// Copia as pastas `prefixes` do zip para `game_dir`, com limite por arquivo e na soma.
+pub(crate) fn copy_overrides(z: &mut Archive, game_dir: &Path, prefixes: &[&str]) -> Result<(), MrpackError> {
+    copy_overrides_up_to(z, game_dir, prefixes, MAX_OVERRIDES)
+}
+
+fn copy_overrides_up_to(z: &mut Archive, game_dir: &Path, prefixes: &[&str], mut left: u64) -> Result<(), MrpackError> {
+    for prefix in prefixes {
+        for i in 0..z.len() {
+            let mut entry = z.by_index(i).map_err(io_err)?;
+            // Nome que o zip não consegue ler: pula, como no classpath da 4a.
+            let Ok(name) = entry.name().map(|n| n.into_owned()) else { continue };
+            if entry.is_dir() || !name.starts_with(prefix) {
+                continue;
+            }
+            let dest = join(game_dir, &name[prefix.len()..])?;
+            left -= copy_limited(&mut entry, &dest, MAX_ENTRY.min(left), &name).map_err(|e| match e {
+                MrpackError::TooBig(_) if left < MAX_ENTRY => MrpackError::PackTooBig,
+                e => e,
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// `importFile`: cria o modpack, baixa os arquivos, copia `overrides/` e `client-overrides/`. Qualquer erro apaga
@@ -240,11 +284,14 @@ pub(crate) async fn fill(client: &reqwest::Client, game_dir: &Path, index: &Valu
         let path = text_or_empty(&f["path"]);
         let url = f["downloads"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|u| (o.url_ok)(u));
         let Some(url) = url else { return Err(MrpackError::BadUrl(path)) };
+        // O formato exige os dois; o sha512 vale quando só ele vem.
+        let hash = |key: &str, algo| f["hashes"][key].as_str().filter(|h| !h.is_empty()).map(|h| (algo, h.to_string()));
+        let hash = hash("sha1", Algo::Sha1).or_else(|| hash("sha512", Algo::Sha512));
         items.push(Asset {
             url: url.to_string(),
             path: join(game_dir, &path)?,
             size: f["fileSize"].as_u64(),
-            hash: f["hashes"]["sha1"].as_str().map(|h| (Algo::Sha1, h.to_string())),
+            hash: Some(hash.ok_or(MrpackError::NoHash(path))?),
         });
     }
     engine::download_all(client, &items, &Options::default(), o.cancel, o.events.progress).await.map_err(|e| match e {
@@ -252,19 +299,7 @@ pub(crate) async fn fill(client: &reqwest::Client, game_dir: &Path, index: &Valu
         e => MrpackError::Download(e.to_string()),
     })?;
     (o.events.status)("Copiando as configurações do modpack");
-    for prefix in ["overrides/", "client-overrides/"] {
-        for i in 0..z.len() {
-            let mut entry = z.by_index(i).map_err(io_err)?;
-            // Nome que o zip não consegue ler: pula, como no classpath da 4a.
-            let Ok(name) = entry.name().map(|n| n.into_owned()) else { continue };
-            if entry.is_dir() || !name.starts_with(prefix) {
-                continue;
-            }
-            let dest = join(game_dir, &name[prefix.len()..])?;
-            copy_limited(&mut entry, &dest, MAX_ENTRY, &name)?;
-        }
-    }
-    Ok(())
+    copy_overrides(z, game_dir, &["overrides/", "client-overrides/"])
 }
 
 /// `listFiles`: caminhos relativos com `/`. Em ordem de nome (a 5.x seguia a do disco).
@@ -501,6 +536,29 @@ mod tests {
     }
 
     #[test]
+    fn import_refuses_a_file_without_hash_and_too_many_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("dados");
+        let file = |h: Value| json!({ "path": "mods/a.jar", "hashes": h, "downloads": ["https://cdn.modrinth.com/a.jar"] });
+        for h in [json!({}), json!({ "sha1": "" }), Value::Null] {
+            let (r, _) = run_import(&data, &pack(tmp.path(), Some(index(json!([file(h)]))), &[]), &allowed_url);
+            assert_eq!(r.unwrap_err(), MrpackError::NoHash("mods/a.jar".into()));
+        }
+        let many = vec![json!({}); MAX_FILES + 1];
+        assert_eq!(describe(&pack(tmp.path(), Some(index(json!(many))), &[])).unwrap_err(), MrpackError::PackTooBig);
+        assert!(store::list(&data).is_empty());
+    }
+
+    #[test]
+    fn overrides_have_a_limit_for_the_sum() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = pack(tmp.path(), Some(index(json!([]))), &[("overrides/a", b"12345"), ("overrides/b", b"12345")]);
+        let copy = |limit| copy_overrides_up_to(&mut open(&file).unwrap(), &tmp.path().join("jogo"), &["overrides/"], limit);
+        assert_eq!(copy(10), Ok(()));
+        assert_eq!(copy(9), Err(MrpackError::PackTooBig));
+    }
+
+    #[test]
     fn import_downloads_files_and_copies_overrides() {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("dados");
@@ -562,7 +620,7 @@ mod tests {
         let data = tmp.path().join("dados");
         let srv = serve_routes(vec![Route::bytes("/a", 200, b"a".to_vec())]);
         let files = json!([
-            { "path": "mods/a.jar", "downloads": [format!("{}/a", srv.base)] },
+            { "path": "mods/a.jar", "hashes": { "sha1": "aa" }, "downloads": [format!("{}/a", srv.base)] },
             { "path": "mods/b.jar", "downloads": ["http://cdn.modrinth.com/b"] }
         ]);
         let base = srv.base.clone();
@@ -583,7 +641,7 @@ mod tests {
     fn oversized_entries_stop_at_the_limit() {
         let tmp = tempfile::tempdir().unwrap();
         let dest = tmp.path().join("a").join("b.txt");
-        assert_eq!(copy_limited(&mut &b"0123456789"[..], &dest, 10, "b.txt").unwrap(), ());
+        assert_eq!(copy_limited(&mut &b"0123456789"[..], &dest, 10, "b.txt").unwrap(), 10);
         assert_eq!(fs::read(&dest).unwrap().len(), 10);
         let e = copy_limited(&mut &b"0123456789X"[..], &dest, 10, "b.txt").unwrap_err();
         assert_eq!(e, MrpackError::TooBig("b.txt".into()));

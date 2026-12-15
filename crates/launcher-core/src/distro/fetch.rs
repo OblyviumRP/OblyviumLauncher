@@ -12,7 +12,7 @@ pub const LOAD_ERROR: &str = "Não foi possível carregar a lista de servidores.
 const FILE: &str = "distribution.json";
 
 async fn pull_remote(url: &str) -> Result<Value, String> {
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(crate::download::redirects()).build().map_err(|e| e.to_string())?;
     let res = client.get(url).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
     let bytes = res.bytes().await.map_err(|e| e.to_string())?;
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
