@@ -128,9 +128,26 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// Variáveis de onde a JVM lê opções extras: a 4b tira do ambiente do jogo (`launchEnv` da 5.x).
+/// Variáveis de onde a JVM lê opções extras, mais o `LD_AUDIT`: saem do ambiente do jogo (`launchEnv` da 5.x).
 pub fn blocked_env(key: &str) -> bool {
-    ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"].iter().any(|k| k.eq_ignore_ascii_case(key))
+    ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "LD_AUDIT"].iter().any(|k| k.eq_ignore_ascii_case(key))
+}
+
+/// Prefixos de biblioteca que ficam no `LD_PRELOAD` do jogo: a lista padrão do `preload-nomes` do Vac.
+pub const PRELOAD_ACEITOS: [&str; 6] =
+    ["libMangoHud", "libgamemodeauto", "libgamemode", "gameoverlayrenderer", "libobs_glcapture", "libobs_vkcapture"];
+
+/// O `LD_PRELOAD` do jogo só com as entradas aceitas; `None` quando nenhuma sobra e a variável sai.
+pub fn filtered_preload(value: &str) -> Option<String> {
+    let kept: Vec<&str> = value
+        .split(|c: char| c == ':' || c.is_whitespace())
+        .filter(|e| !e.is_empty())
+        .filter(|e| {
+            let name = e.rsplit('/').next().unwrap_or(e);
+            PRELOAD_ACEITOS.iter().any(|p| name.starts_with(p))
+        })
+        .collect();
+    (!kept.is_empty()).then(|| kept.join(":"))
 }
 
 /// `os.release()` do Node: no Windows `maior.menor.build` (RtlGetVersion, como a libuv); fora dele o `uname -r`.
