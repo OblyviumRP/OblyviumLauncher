@@ -19,6 +19,17 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 const FPS_PROBE: &str = include_str!("fps-probe.js");
 
 /// Pasta do config.json. Até a Fase 7 o launcher em Tauri não usa a pasta da 5.x ("Oblyvium Launcher").
+const WEBVIEW_DEPURACAO: &[&str] = &[
+    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+    "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+    "WEBVIEW2_USER_DATA_FOLDER",
+    "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE",
+    "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER",
+    "WEBKIT_INSPECTOR_SERVER",
+    "WEBKIT_INSPECTOR_HTTP_SERVER",
+    "WEBKIT_INSPECTOR_PIPE",
+];
+
 fn launcher_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("OBLYVIUM_CONFIG_DIR") {
         return dir.into();
@@ -30,6 +41,11 @@ fn main() {
     // A sonda do Vulkan roda neste mesmo executável, num processo à parte: um driver com defeito derruba só ela.
     if std::env::args().nth(1).as_deref() == Some(play::VULKAN_PROBE_ARG) {
         std::process::exit(play::vulkan_probe_exit_code());
+    }
+    if !cfg!(debug_assertions) {
+        for var in WEBVIEW_DEPURACAO {
+            std::env::remove_var(var);
+        }
     }
     tauri::Builder::default()
         // Primeiro plugin: a segunda cópia só traz a janela da primeira para a frente.
@@ -196,3 +212,45 @@ fn main() {
             }
         });
 }
+
+#[cfg(test)]
+mod tests {
+    const FONTES: &[(&str, &str)] = &[
+        ("commands.rs", include_str!("commands.rs")),
+        ("content.rs", include_str!("content.rs")),
+        ("crash.rs", include_str!("crash.rs")),
+        ("instances.rs", include_str!("instances.rs")),
+        ("msft.rs", include_str!("msft.rs")),
+        ("play.rs", include_str!("play.rs")),
+        ("skins.rs", include_str!("skins.rs")),
+        ("update.rs", include_str!("update.rs")),
+    ];
+    const PROIBIDOS: &[&str] = &["ticket", "Ticket", "Saved", "vac", "prove", "Prove", "key", "Key", "[u8; 32]"];
+
+    #[test]
+    fn nenhum_comando_devolve_ticket_chave_ou_prova() {
+        let mut comandos = 0;
+        for (nome, fonte) in FONTES {
+            for (i, _) in fonte.match_indices("#[tauri::command]") {
+                let assinatura = &fonte[i..i + fonte[i..].find('{').expect("corpo do comando")];
+                let retorno = assinatura.split_once("->").map(|(_, r)| r).unwrap_or("");
+                for p in PROIBIDOS {
+                    assert!(!retorno.contains(p), "{nome}: comando devolve {p}: {assinatura}");
+                }
+                comandos += 1;
+            }
+        }
+        assert!(comandos > 40, "achei só {comandos} comandos; faltou um arquivo em FONTES");
+    }
+
+    #[test]
+    fn eventos_do_jogo_sem_ticket_chave_ou_prova() {
+        let play = include_str!("play.rs");
+        let inicio = play.find("pub enum PlayEvent").expect("PlayEvent");
+        let corpo = &play[inicio..inicio + play[inicio..].find("\n}").expect("fim do PlayEvent")];
+        for p in PROIBIDOS {
+            assert!(!corpo.contains(p), "PlayEvent leva {p}");
+        }
+    }
+}
+
