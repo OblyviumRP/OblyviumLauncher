@@ -335,6 +335,16 @@ mod tests {
         assert!(crate::launch::blocked_env("_java_options"));
         assert!(crate::launch::blocked_env("JDK_JAVA_OPTIONS"));
         assert!(!crate::launch::blocked_env("JAVA_HOME"));
+        assert!(crate::launch::blocked_env("LD_AUDIT"));
+    }
+
+    #[test]
+    fn ld_preload_keeps_only_accepted_libraries() {
+        assert_eq!(
+            crate::launch::filtered_preload("/usr/lib/libMangoHud.so:/home/a/cheat.so libgamemodeauto.so.0").as_deref(),
+            Some("/usr/lib/libMangoHud.so:libgamemodeauto.so.0")
+        );
+        assert_eq!(crate::launch::filtered_preload("/home/a/cheat.so"), None);
     }
 
     #[test]

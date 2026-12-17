@@ -296,9 +296,14 @@ pub fn spawn(s: &Spawn, on: Sink) -> io::Result<Game> {
     let c = s.command;
     let mut cmd = std::process::Command::new(&c.program);
     cmd.args(&c.args).current_dir(&c.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    for (key, _) in std::env::vars_os() {
+    for (key, value) in std::env::vars_os() {
         if super::blocked_env(&key.to_string_lossy()) {
             cmd.env_remove(&key);
+        } else if key == "LD_PRELOAD" {
+            match super::filtered_preload(&value.to_string_lossy()) {
+                Some(kept) => cmd.env(&key, kept),
+                None => cmd.env_remove(&key),
+            };
         }
     }
     detach(&mut cmd);
