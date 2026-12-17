@@ -10,6 +10,7 @@ asarUnpack:
 compression: 'maximum'
 
 electronFuses:
+  runAsNode: false
   enableNodeCliInspectArguments: false
   enableNodeOptionsEnvironmentVariable: false
   enableEmbeddedAsarIntegrityValidation: true
