@@ -9,6 +9,7 @@ const os                    = require('os')
 const path                  = require('path')
 
 const ConfigManager            = require('./configmanager')
+const { launchEnv }            = require('./launchenv')
 const Vac                      = require('./vac')
 
 const logger = LoggerUtil.getLogger('ProcessBuilder')
@@ -16,19 +17,6 @@ const logger = LoggerUtil.getLogger('ProcessBuilder')
 /** JVM flags for Java 25 and newer. Fixed in the launcher: players cannot edit them. */
 const JVM_OPTIONS_JAVA_25 = ['-XX:+UseCompactObjectHeaders', '-XX:+DisableAttachMechanism', '-XX:-EnableDynamicAgentLoading']
 
-/**
- * The launcher environment without the variables the JVM reads extra options
- * from, so no flag or agent reaches the game outside the launcher.
- */
-function launchEnv(){
-    const env = { ...process.env }
-    for(const key of Object.keys(env)){
-        if(/^(JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS)$/i.test(key)){
-            delete env[key]
-        }
-    }
-    return env
-}
 
 
 /**
