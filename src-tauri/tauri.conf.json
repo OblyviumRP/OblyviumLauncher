@@ -26,6 +26,7 @@
         "form-action": "'none'"
       },
       "devCsp": null,
+      "dangerousDisableAssetCspModification": ["style-src"],
       "assetProtocol": { "enable": true, "scope": [] }
     }
   },
