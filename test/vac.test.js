@@ -21,14 +21,9 @@ test('falha de ticket vira motivo para o jogador', () => {
     assert.strictEqual(ticketFailure(http(502, undefined)).code, 'HTTP_502')
 })
 
-test('módulo nativo confere com o HMAC da chave gerada', { skip: !require('fs').existsSync(require('../app/assets/js/vac').PROVER_PATH) }, () => {
-    const crypto = require('crypto')
+test('módulo nativo de release não carrega fora do launcher', { skip: !require('fs').existsSync(require('../app/assets/js/vac').PROVER_PATH) }, () => {
     const { PROVER_PATH } = require('../app/assets/js/vac')
-    const { keyFile } = require('../scripts/release-key.cjs')
-    const k = JSON.parse(require('fs').readFileSync(keyFile, 'utf8')).key
-    const data = crypto.randomBytes(100)
-    assert.ok(require(PROVER_PATH).provar(data).equals(crypto.createHmac('sha256', Buffer.from(k, 'base64url')).update(data).digest()))
-    assert.throws(() => require(PROVER_PATH).provar('texto'))
+    assert.throws(() => require(PROVER_PATH), /vac_release fora do launcher/)
 })
 
 test('pacote do VacOblyvium vira dois jars com nome aleatório', () => {
