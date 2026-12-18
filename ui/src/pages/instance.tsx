@@ -23,7 +23,7 @@ import { t } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
 import { lastPlayedLabel, playTimeLabel } from '@/lib/play-time'
 import { cn, formatDate, formatSize } from '@/lib/utils'
-import { isBusy, useLauncher } from '@/store/launcher'
+import { anyBusy, useLauncher } from '@/store/launcher'
 import { ContentTable, kinds, Logs, Screenshots } from './profile'
 
 const PROFILE_ID = 'padrao'
@@ -39,7 +39,7 @@ function Worlds({ id }: { id: string }) {
   const { data, loading, reload } = useAsync(() => backend().worlds(id), [id])
   const confirm = useLauncher((s) => s.confirm)
   const showError = useLauncher((s) => s.showError)
-  const locked = useLauncher((s) => isBusy(s.launch.state))
+  const locked = useLauncher((s) => anyBusy(s))
   const remove = async (folder: string) => {
     const ok = await confirm({ title: t('Excluir o mundo {name}?', { name: folder }), body: t('A pasta do mundo vai para a lixeira do sistema.'), confirm: t('Excluir'), tone: 'danger' })
     if (!ok) return
@@ -189,7 +189,7 @@ function General({ server, onChanged }: { server: ServerInfo; onChanged: () => v
   const [name, setName] = useState(server.name)
   const showError = useLauncher((s) => s.showError)
   const actions = useInstanceActions()
-  const locked = useLauncher((s) => isBusy(s.launch.state))
+  const locked = useLauncher((s) => anyBusy(s))
   const valid = name.trim().length >= 1 && name.trim().length <= 40
 
   const save = async () => {
@@ -251,7 +251,7 @@ function General({ server, onChanged }: { server: ServerInfo; onChanged: () => v
 function VersionCard({ server, onChanged }: { server: ServerInfo; onChanged: () => void }) {
   const s = backend().instanceSettings(server.id)
   const showError = useLauncher((st) => st.showError)
-  const locked = useLauncher((st) => isBusy(st.launch.state))
+  const locked = useLauncher((st) => anyBusy(st))
   const [loader, setLoader] = useState<LoaderId>(s.loader)
   const [mc, setMc] = useState(s.mcVersion)
   const [lv, setLv] = useState(s.loaderVersion ?? '')
@@ -329,7 +329,7 @@ function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: ()
   const switchModpack = useLauncher((s) => s.switchModpack)
   const openMissing = useLauncher((s) => s.openMissing)
   const showError = useLauncher((s) => s.showError)
-  const locked = useLauncher((s) => isBusy(s.launch.state)) || busy
+  const locked = useLauncher((s) => anyBusy(s)) || busy
   // A tela dos que faltam fechou (arquivos chegaram, cancelou ou só fechou): recarrega a faixa e o conteúdo.
   const closed = useLauncher((s) => s.missingClosed)
   const seenClosed = useRef(closed)

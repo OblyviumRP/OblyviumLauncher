@@ -59,6 +59,8 @@ type State = {
   accounts: AccountInfo[]
   accountId: string | null
   launch: { state: LaunchState; status: string; progress: number | null; serverId: string | null; profileId: string | null; startedAt: number | null; crashReport: string | null; code: number | null }
+  /** Jogos abertos pelo alvo (servidor oficial ou modpack do jogador), com a hora em que abriram. */
+  games: Record<string, number>
   logs: LogLine[]
   tasks: Task[]
   notifications: Notice[]
@@ -93,7 +95,8 @@ type State = {
   bumpContent: () => void
   updateLauncher: () => void
   launchGame: () => Promise<void>
-  stopGame: () => void
+  /** Encerra o jogo (ou para a abertura) do alvo; sem alvo, o selecionado. */
+  stopGame: (target?: string | null) => void
   verifyFiles: () => Promise<void>
   addTask: (t: Omit<Task, 'id' | 'startedAt' | 'status'> & { id?: string }) => string
   patchTask: (id: string, p: Partial<Task>) => void
@@ -145,6 +148,7 @@ export const useLauncher = create<State>()(
       accounts: [],
       accountId: null,
       launch: { state: 'idle', status: '', progress: null, serverId: null, profileId: null, startedAt: null, crashReport: null, code: null },
+      games: {},
       logs: [],
       tasks: [],
       notifications: [],
@@ -307,7 +311,7 @@ export const useLauncher = create<State>()(
           toast.error(t('Modpack não disponível'), { description: t('Este pacote é do {name}, que não está no seu launcher.', { name: info.serverName }) })
           return null
         }
-        if (isBusy(get().launch.state)) {
+        if (anyBusy(get())) {
           toast.warning(t('Jogo aberto'), { description: t('Feche o jogo antes de importar as adições.') })
           return null
         }
@@ -367,7 +371,7 @@ export const useLauncher = create<State>()(
 
       selectServer: (id) => {
         if (id === get().serverId) return
-        if (isBusy(get().launch.state)) {
+        if (!canSwitch(get())) {
           toast.warning(t('Jogo aberto'), { description: t('Troque de servidor depois de fechar o jogo.') })
           return
         }
@@ -419,7 +423,8 @@ export const useLauncher = create<State>()(
         try {
           await lastSelect
           const s = get()
-          if (isBusy(s.launch.state)) return
+          // O core decide se outro jogo aberto impede este (a opção de vários jogos); aqui só a abertura em andamento.
+          if (s.launch.state === 'preparing' || (s.serverId != null && s.serverId in s.games)) return
           if (verifying) {
             toast(t('Aguarde'), { description: t('Outra tarefa está em andamento.') })
             return
@@ -467,7 +472,7 @@ export const useLauncher = create<State>()(
             if (!go) return
           }
           cancelPending = false
-          set((st) => ({ launch: { ...st.launch, state: 'preparing', status: t('Procurando atualização do launcher…'), progress: null } }))
+          set((st) => ({ launch: { ...st.launch, serverId: s.serverId, profileId: s.profileId, state: 'preparing', status: t('Procurando atualização do launcher…'), progress: null } }))
           const check = await backend().checkForUpdateNow()
           if (cancelPending) {
             set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
@@ -508,6 +513,8 @@ export const useLauncher = create<State>()(
                   filesDone = true
                   get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Arquivos verificados'), finishedAt: Date.now() })
                 }
+                // O console mostra o último jogo aberto: o log de um jogo mais antigo, aberto junto, fica de fora.
+                if (get().launch.serverId !== s.serverId) return
                 pendingLogs.push(toLogLine(stream, line))
                 if (logFlush == null) {
                   logFlush = window.setTimeout(() => {
@@ -520,14 +527,19 @@ export const useLauncher = create<State>()(
               },
               onStarted: () => {
                 started = true
-                set((st) => ({ launch: { ...st.launch, state: 'running', status: t('Jogando'), progress: null, startedAt: Date.now() } }))
+                const at = Date.now()
+                set((st) => ({
+                  launch: st.launch.serverId === s.serverId ? { ...st.launch, state: 'running', status: t('Jogando'), progress: null, startedAt: at } : st.launch,
+                  games: s.serverId ? { ...st.games, [s.serverId]: at } : st.games,
+                }))
                 toast.success(t('{name} aberto', { name: serv?.name ?? 'Minecraft' }))
               },
               onExit: ({ code, started: wasStarted, crashReport, stoppedByPlayer }) => {
                 const crashed = code !== 0 && code != null && !stoppedByPlayer
                 void get().refreshInstances() // relê o tempo de jogo gravado (modpack ou servidor oficial)
                 set((st) => ({
-                  launch: { ...st.launch, state: crashed ? 'crashed' : 'idle', status: '', progress: null, code, crashReport },
+                  launch: st.launch.serverId === s.serverId ? { ...st.launch, state: crashed ? 'crashed' : 'idle', status: '', progress: null, code, crashReport } : st.launch,
+                  games: Object.fromEntries(Object.entries(st.games).filter(([id]) => id !== s.serverId)),
                   logs: [...st.logs, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: `Processo encerrado com código ${code ?? '?'}` }],
                 }))
                 if (crashed) {
@@ -571,17 +583,19 @@ export const useLauncher = create<State>()(
           launching = false
         }
       },
-      stopGame: () => {
-        if (get().launch.state === 'preparing') {
+      stopGame: (target) => {
+        const id = target ?? get().serverId
+        const { launch } = get()
+        if (launch.state === 'preparing' && launch.serverId === id) {
           cancelPending = true
           if (get().ask) get().closeAsk(false)
         }
-        backend().stop()
+        backend().stop(id ?? undefined)
       },
 
       verifyFiles: async () => {
         // Um Verificar/Reparar por vez: o segundo clique (de outro item da barra, por exemplo) é ignorado.
-        if (verifying || launching || isBusy(get().launch.state)) return
+        if (verifying || launching || anyBusy(get())) return
         verifying = true
         await lastSelect
         const serv = get().servers.find((x) => x.id === get().serverId)
@@ -706,6 +720,31 @@ export function countsText(c: AdditionCounts) {
 export function isBusy(state: LaunchState) {
   return state === 'preparing' || state === 'running'
 }
+
+type RunView = Pick<State, 'launch' | 'games'>
+
+/** Abrindo algo ou com algum jogo aberto. */
+export function anyBusy(s: RunView) {
+  return s.launch.state === 'preparing' || Object.keys(s.games).length > 0
+}
+
+/** O estado do Jogar de um alvo: cada modpack tem o seu com a opção de vários jogos. */
+export function runOf(s: RunView, id: string | null): LaunchState {
+  if (id == null) return 'idle'
+  if (s.launch.state === 'preparing' && s.launch.serverId === id) return 'preparing'
+  if (id in s.games) return 'running'
+  if (s.launch.state === 'crashed' && s.launch.serverId === id) return 'crashed'
+  return 'idle'
+}
+
+/** Trocar de alvo: livre com tudo fechado; com a opção de vários jogos, também com jogo aberto (não abrindo). */
+export function canSwitch(s: RunView) {
+  if (!anyBusy(s)) return true
+  return s.launch.state !== 'preparing' && backend().launcherSettings().allowMultipleGames
+}
+
+/** O Jogar do alvo selecionado. */
+export const useRun = () => useLauncher((s) => runOf(s, s.serverId))
 
 export const useServer = () => useLauncher((s) => s.servers.find((x) => x.id === s.serverId) ?? null)
 export const useProfile = () => useLauncher((s) => s.profiles.find((p) => p.id === s.profileId) ?? s.profiles[0] ?? null)

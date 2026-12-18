@@ -14,6 +14,7 @@ use launcher_core::instances::{args, install, store};
 use launcher_core::{content, instance, mojang, prepare, vac};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -34,10 +35,13 @@ const VULKAN_TIMEOUT: Duration = Duration::from_secs(20);
 #[derive(Default)]
 pub struct PlayState {
     busy: AtomicBool,
+    /// O alvo da abertura em andamento: o Encerrar de outro jogo não cancela esta.
+    preparing: Mutex<Option<String>>,
     /// O Parar marca; cada abertura ganha o seu.
     cancel: Mutex<Arc<AtomicBool>>,
     java_answer: Mutex<Option<oneshot::Sender<bool>>>,
-    game: Mutex<Option<game::Game>>,
+    /// Os jogos abertos, pelo alvo: o id do servidor oficial ou do modpack do jogador.
+    games: Mutex<HashMap<String, game::Game>>,
     /// O jogo é dono do status do Discord (`hasRPC` da 5.x).
     game_rpc: AtomicBool,
     /// A última saída do jogo, para o relatório de queda (`lastExit` da 5.x).
@@ -367,7 +371,7 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
     eprintln!("[jogo] {}", game::loggable(&command.args, account["accessToken"].as_str()).join(" "));
     let player = account["displayName"].as_str().unwrap_or_default();
     // A trava fica até o Discord estar ligado: um jogo que fecha na hora espera aqui e encontra o estado certo.
-    let mut slot = lock(&state.play.game);
+    let mut slot = lock(&state.play.games);
     // O Parar marca o cancel antes de olhar o jogo: ou ele vê o jogo aberto, ou o jogo não abre aqui.
     if cancel.load(SeqCst) {
         let _ = std::fs::remove_dir_all(&natives);
@@ -384,7 +388,7 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
             return Err(failure(e.to_string()));
         }
     };
-    *slot = Some(g);
+    slot.insert(server_id.clone(), g);
     // `startRpc`: o jogo assume o Discord com "Aguardando Cliente..".
     if config.launcher_settings().discord_presence {
         if let Some((id, a)) = discord::activity(&d.raw["discord"], &server.raw["discord"], "Aguardando Cliente..") {
@@ -608,7 +612,7 @@ async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>
         }
         inner(e)
     });
-    let mut slot = lock(&state.play.game);
+    let mut slot = lock(&state.play.games);
     if cancel.load(SeqCst) {
         let _ = std::fs::remove_dir_all(&natives);
         return Ok(false);
@@ -621,7 +625,7 @@ async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>
             return Err(failure(e.to_string()));
         }
     };
-    *slot = Some(g);
+    slot.insert(id.to_string(), g);
     drop(slot);
     let _ = store::update(&data, id, &serde_json::json!({ "lastPlayed": config::profiles::now_iso() }));
     if commands::lock(state).launcher_settings().discord_presence {
@@ -656,7 +660,7 @@ fn sink(app: AppHandle, ev: Channel<PlayEvent>, info: ExitInfo) -> game::Sink {
                 _ => {}
             },
             game::Event::Started => {
-                if rpc && lock(&state.play.game).is_some() {
+                if rpc && lock(&state.play.games).contains_key(&info.server_id) {
                     state.discord.details("Carregando jogo..");
                 }
                 send(&ev, PlayEvent::Started);
@@ -665,7 +669,7 @@ fn sink(app: AppHandle, ev: Channel<PlayEvent>, info: ExitInfo) -> game::Sink {
             game::Event::Joined if rpc => state.discord.details("Explorando o Reino!"),
             game::Event::Joining | game::Event::Joined => {}
             game::Event::Exit(x) => {
-                *lock(&state.play.game) = None;
+                lock(&state.play.games).remove(&info.server_id);
                 *lock(&state.play.last_exit) = Some(LastExit {
                     code: x.code,
                     crash_report: x.crash_report.clone(),
@@ -697,7 +701,7 @@ fn sink(app: AppHandle, ev: Channel<PlayEvent>, info: ExitInfo) -> game::Sink {
 /// `updateLauncherPresence`: "No launcher" no Discord, a não ser que o jogo esteja com ele.
 pub fn launcher_presence(state: &AppState, reset_timer: bool) {
     // Antes da config: nunca segurar as duas travas juntas.
-    let playing = lock(&state.play.game).is_some();
+    let playing = !lock(&state.play.games).is_empty();
     let c = commands::lock(state);
     if !c.launcher_settings().discord_presence {
         state.discord.clear();
@@ -729,13 +733,14 @@ pub(crate) struct Hold<'a>(&'a AppState);
 
 impl Drop for Hold<'_> {
     fn drop(&mut self) {
+        lock(&self.0.play.preparing).take();
         self.0.play.busy.store(false, SeqCst);
     }
 }
 
 /// `Err` com o jogo aberto ou uma abertura em andamento. Diferença da 5.x, que só conferia no começo da importação.
 pub(crate) fn hold<'a>(state: &'a AppState, message: &str) -> Result<Hold<'a>, UserErr> {
-    if lock(&state.play.game).is_some() || state.play.busy.swap(true, SeqCst) {
+    if !lock(&state.play.games).is_empty() || state.play.busy.swap(true, SeqCst) {
         return Err(UserErr::new("Jogo aberto", message));
     }
     lock(&state.play.bg_cancel).store(true, SeqCst);
@@ -744,18 +749,50 @@ pub(crate) fn hold<'a>(state: &'a AppState, message: &str) -> Result<Hold<'a>, U
 
 /// Abertura em andamento e jogo rodando, para o atualizador recusar a instalação.
 pub(crate) fn busy_and_game(state: &AppState) -> (bool, bool) {
-    (state.play.busy.load(SeqCst), lock(&state.play.game).is_some())
+    (state.play.busy.load(SeqCst), !lock(&state.play.games).is_empty())
 }
 
-/// Marca ocupado; `None` se já há uma abertura ou um jogo rodando (a 5.x devolve `false`).
-fn begin(state: &AppState) -> Option<Arc<AtomicBool>> {
-    if lock(&state.play.game).is_some() || state.play.busy.swap(true, SeqCst) {
-        return None;
+pub(crate) const SAME_TARGET: &str = "Esse modpack já está aberto.";
+pub(crate) const OTHER_OFFICIAL: &str = "Já tem um modpack do Oblyvium aberto. Feche ele antes de abrir outro.";
+
+/// Se `target` pode abrir com `open` rodando. `Err(None)`: recusa calada (opção desligada, como antes);
+/// `Err(Some(texto))`: o jogador vê o motivo. Oficiais entram no mesmo servidor com a mesma conta: um por vez.
+fn may_open<'a>(open: impl IntoIterator<Item = &'a str>, target: &str, multiple: bool) -> Result<(), Option<&'static str>> {
+    let open: Vec<&str> = open.into_iter().collect();
+    if open.is_empty() {
+        return Ok(());
+    }
+    if !multiple {
+        return Err(None);
+    }
+    if open.contains(&target) {
+        return Err(Some(SAME_TARGET));
+    }
+    let official = |id: &str| !store::is_id(id);
+    if official(target) && open.iter().any(|id| official(id)) {
+        return Err(Some(OTHER_OFFICIAL));
+    }
+    Ok(())
+}
+
+/// Marca ocupado. `Ok(None)` se já há uma abertura, ou um jogo rodando que impede este (a 5.x devolve `false`).
+/// `target` `None` (o Verificar): nenhum jogo aberto, porque ele reescreve os arquivos.
+fn begin(state: &AppState, target: Option<&str>) -> Result<Option<Arc<AtomicBool>>, UserErr> {
+    let multiple = target.is_some() && commands::lock(state).launcher_settings().allow_multiple_games;
+    {
+        let games = lock(&state.play.games);
+        if let Err(why) = may_open(games.keys().map(String::as_str), target.unwrap_or_default(), multiple) {
+            return why.map_or(Ok(None), |m| Err(UserErr::new("Jogo aberto", m)));
+        }
+    }
+    if state.play.busy.swap(true, SeqCst) {
+        return Ok(None);
     }
     lock(&state.play.bg_cancel).store(true, SeqCst);
+    *lock(&state.play.preparing) = target.map(str::to_string);
     let cancel = Arc::new(AtomicBool::new(false));
     *lock(&state.play.cancel) = cancel.clone();
-    Some(cancel)
+    Ok(Some(cancel))
 }
 
 #[tauri::command]
@@ -770,7 +807,11 @@ pub async fn play(app: AppHandle, state: State<'_, AppState>, events: Channel<Pl
             return Err(UserErr::new("Troca não terminou", "A troca de versão do modpack não terminou. Cancele a troca na página do modpack."));
         }
     }
-    let Some(cancel) = begin(&state) else { return Ok(false) };
+    let target = {
+        let c = commands::lock(&state);
+        c.selected_instance().or(c.selected_server()).map(str::to_string)
+    };
+    let Some(cancel) = begin(&state, Some(target.as_deref().unwrap_or_default()))? else { return Ok(false) };
     let _busy = Hold(&state); // solta o ocupado mesmo num panic
     drop(state.play.bg.lock().await);
     let chosen = commands::lock(&state).selected_instance().map(str::to_string);
@@ -792,7 +833,7 @@ pub async fn play(app: AppHandle, state: State<'_, AppState>, events: Channel<Pl
 /// `verifyOnly`: confere e baixa os arquivos sem abrir o jogo nem mexer no conteúdo.
 #[tauri::command]
 pub async fn verify_files(app: AppHandle, state: State<'_, AppState>, events: Channel<PlayEvent>) -> Result<bool, UserErr> {
-    let Some(cancel) = begin(&state) else { return Ok(false) };
+    let Some(cancel) = begin(&state, None)? else { return Ok(false) };
     let _busy = Hold(&state); // solta o ocupado mesmo num panic
     drop(state.play.bg.lock().await);
     let instance = commands::lock(&state).selected_instance().map(str::to_string);
@@ -824,11 +865,17 @@ pub fn answer_java(state: State<'_, AppState>, accept: bool) {
 
 /// `stop`: cancela a preparação e fecha o jogo.
 #[tauri::command]
-pub fn stop_game(state: State<'_, AppState>) {
-    lock(&state.play.cancel).store(true, SeqCst);
-    lock(&state.play.java_answer).take();
-    if let Some(g) = lock(&state.play.game).as_ref() {
-        g.stop();
+pub fn stop_game(state: State<'_, AppState>, target: Option<String>) {
+    // Com alvo, só a abertura e o jogo dele: os outros jogos seguem abertos. Sem alvo, a abertura em andamento.
+    let preparing = lock(&state.play.preparing).clone();
+    if target.is_none() || preparing == target {
+        lock(&state.play.cancel).store(true, SeqCst);
+        lock(&state.play.java_answer).take();
+    }
+    if let Some(t) = target {
+        if let Some(g) = lock(&state.play.games).get(&t) {
+            g.stop();
+        }
     }
 }
 
@@ -920,6 +967,22 @@ pub async fn vulkan_problem(server_id: String) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_second_game_needs_the_option_and_another_target() {
+        let none: [&str; 0] = [];
+        let official = ["oblyviumvulkan"];
+        let modpack = ["inst-0a1b2c3d"];
+        assert_eq!(super::may_open(none, "oblyviumleve", false), Ok(()));
+        // Desligada: nenhum segundo jogo (a tela não mostra erro, como antes).
+        assert_eq!(super::may_open(official, modpack[0], false), Err(None));
+        // Ligada: outro modpack sim; o mesmo alvo e um segundo oficial não.
+        assert_eq!(super::may_open(official, modpack[0], true), Ok(()));
+        assert_eq!(super::may_open(modpack, "oblyviumleve", true), Ok(()));
+        assert_eq!(super::may_open(modpack, modpack[0], true), Err(Some(super::SAME_TARGET)));
+        assert_eq!(super::may_open(official, "oblyviumvulkan", true), Err(Some(super::SAME_TARGET)));
+        assert_eq!(super::may_open(official, "oblyviumleve", true), Err(Some(super::OTHER_OFFICIAL)));
+    }
+
     use super::*;
 
     #[test]

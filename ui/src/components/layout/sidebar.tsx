@@ -14,7 +14,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { footerNav, isActive, mainNav, type NavItem } from '@/config/navigation'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { isBusy, useLauncher, useServer } from '@/store/launcher'
+import { canSwitch, runOf, useLauncher, useServer } from '@/store/launcher'
 import { AccountSwitcher } from './account-switcher'
 import { SidebarItemMenu } from './sidebar-item-menu'
 
@@ -71,8 +71,8 @@ function OfficialNav({ collapsed, query = '' }: { collapsed: boolean; query?: st
   const serverId = useLauncher((s) => s.serverId)
   const selectServer = useLauncher((s) => s.selectServer)
   const launchGame = useLauncher((s) => s.launchGame)
-  const launch = useLauncher((s) => s.launch)
-  const locked = isBusy(launch.state)
+  const games = useLauncher((s) => s.games)
+  const locked = useLauncher((s) => !canSwitch(s))
   const navigate = useNavigate()
   if (officials.length === 0) return null
 
@@ -85,7 +85,7 @@ function OfficialNav({ collapsed, query = '' }: { collapsed: boolean; query?: st
       )}
       {officials.map((s) => {
         const on = s.id === serverId
-        const playing = on && launch.state === 'running'
+        const playing = s.id in games
         const btn = (
           <button
             type="button"
@@ -121,7 +121,7 @@ function OfficialNav({ collapsed, query = '' }: { collapsed: boolean; query?: st
               <Tooltip content={t('Jogar {name}', { name: s.name })}>
                 <button
                   type="button"
-                  disabled={locked}
+                  disabled={locked || playing}
                   aria-label={t('Jogar {name}', { name: s.name })}
                   onClick={() => {
                     selectServer(s.id)
@@ -144,8 +144,8 @@ function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: s
   const instances = useLauncher(useShallow((s) => s.servers.filter((x) => x.kind === 'instance' && matches(x.name, query))))
   const serverId = useLauncher((s) => s.serverId)
   const selectServer = useLauncher((s) => s.selectServer)
-  const launch = useLauncher((s) => s.launch)
-  const locked = isBusy(launch.state)
+  const games = useLauncher((s) => s.games)
+  const locked = useLauncher((s) => !canSwitch(s))
   const navigate = useNavigate()
   const [creating, setCreating] = useState(false)
   // Modpacks do CurseForge esperando arquivos baixados à mão: ficam fora da lista até terminar, mas aparecem aqui
@@ -185,7 +185,7 @@ function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: s
       <div className={cn('flex flex-col gap-0.5 overflow-y-auto', collapsed && '[scrollbar-width:none]')}>
         {instances.map((s) => {
           const on = s.id === serverId
-          const playing = on && launch.state === 'running'
+          const playing = s.id in games
           const btn = (
             <button
               key={s.id}
@@ -284,8 +284,9 @@ export function Sidebar() {
   const profileId = useLauncher((s) => s.profileId)
   const selectProfile = useLauncher((s) => s.selectProfile)
   const activeTasks = useLauncher((s) => s.tasks.filter((x) => x.status === 'active').length)
-  const launch = useLauncher((s) => s.launch)
-  const locked = isBusy(launch.state)
+  const run = useLauncher((s) => runOf(s, s.serverId))
+  // Perfil do servidor com jogo aberto não troca; com outro jogo aberto, este servidor está livre.
+  const locked = useLauncher((s) => s.launch.state === 'preparing') || run === 'running'
   const [query, setQuery] = useState('')
 
   useEffect(() => {
@@ -364,7 +365,7 @@ export function Sidebar() {
               <div className="flex flex-col gap-0.5 overflow-y-auto">
                 {profiles.map((p) => {
                   const on = p.id === profileId
-                  const playing = on && launch.state === 'running'
+                  const playing = on && run === 'running'
                   return (
                     <button
                       key={p.id}

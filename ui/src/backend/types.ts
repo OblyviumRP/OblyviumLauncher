@@ -125,6 +125,8 @@ export type LauncherSettings = {
   backgroundUpdates: boolean
   /** "Não perguntar de novo" no aviso antes de mandar o log ao mclo.gs. */
   shareLogWarned: boolean
+  /** Jogos de modpacks diferentes abertos juntos (um oficial por vez). */
+  allowMultipleGames: boolean
 }
 
 export type Article = { title: string; link: string | null; date: string | null; author: string; summary: string }
@@ -271,7 +273,8 @@ export interface Backend {
 
   // Jogo
   launch(h: LaunchHandlers): Promise<boolean>
-  stop(): void
+  /** Para a abertura e o jogo do alvo (servidor ou modpack); sem alvo, a abertura em andamento. */
+  stop(target?: string): void
   prepareCrashReport(): Promise<CrashDraft | null>
   prepareLaunchFailureReport(): Promise<CrashDraft | null>
   pendingCrashReport(): Promise<CrashDraft | null>

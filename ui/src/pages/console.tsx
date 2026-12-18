@@ -93,7 +93,7 @@ export function ConsolePage() {
 
   const forceStop = async () => {
     const ok = await confirm({ title: t('Forçar encerramento?'), body: t('O Minecraft fecha na hora, sem salvar o que estiver aberto.'), confirm: t('Encerrar'), tone: 'danger' })
-    if (ok) stop()
+    if (ok) stop(launch.serverId)
   }
 
   return (

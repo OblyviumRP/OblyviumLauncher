@@ -20,6 +20,8 @@ pub struct LauncherSettings {
     pub background_updates: bool,
     /// O jogador marcou "não perguntar de novo" no aviso do mclo.gs.
     pub share_log_warned: bool,
+    /// Jogos de modpacks diferentes abertos juntos (um oficial por vez); desligado por padrão.
+    pub allow_multiple_games: bool,
 }
 
 /// Mesmo formato de `GameSettings` em `ui/src/backend/types.ts`.
@@ -81,13 +83,14 @@ impl Config {
             data_directory: self.read("launcher", "dataDirectory").as_str().unwrap_or_default().to_string(),
             background_updates: self.read("launcher", "backgroundUpdates").as_bool().unwrap_or(true),
             share_log_warned: self.read("launcher", "shareLogWarned").as_bool().unwrap_or(false),
+            allow_multiple_games: self.read("launcher", "allowMultipleGames").as_bool().unwrap_or(false),
         }
     }
 
     /// `dataDirectory` não muda por aqui: a 5.x só mostra a pasta.
     pub fn set_launcher_setting(&mut self, key: &str, value: &Value) -> Result<(), InvalidSetting> {
         match key {
-            "discordPresence" | "allowPrerelease" | "autoConnect" | "backgroundUpdates" | "shareLogWarned" => {
+            "discordPresence" | "allowPrerelease" | "autoConnect" | "backgroundUpdates" | "shareLogWarned" | "allowMultipleGames" => {
                 let on = value.as_bool().ok_or_else(|| invalid(key))?;
                 match key {
                     "autoConnect" => self.write("game", "autoConnectServer", on.into()),
@@ -217,12 +220,22 @@ mod tests {
         let keys = |v: Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
         assert_eq!(
             keys(serde_json::to_value(c.launcher_settings()).unwrap()),
-            ["discordPresence", "allowPrerelease", "autoConnect", "launcherOnPlay", "dataDirectory", "backgroundUpdates", "shareLogWarned"]
+            ["discordPresence", "allowPrerelease", "autoConnect", "launcherOnPlay", "dataDirectory", "backgroundUpdates", "shareLogWarned", "allowMultipleGames"]
         );
         assert_eq!(
             keys(serde_json::to_value(c.game_settings(&[], 16 * ram::GB)).unwrap()),
             ["maxRamGB", "ramMinGB", "ramMaxGB", "ramRecommendedGB", "systemRamGB", "width", "height", "fullscreen", "performancePreset", "suggestedPreset"]
         );
+    }
+
+    #[test]
+    fn multiple_games_default_off_and_on_is_saved() {
+        let mut c = config(json!({}));
+        assert!(!c.launcher_settings().allow_multiple_games);
+        c.set_launcher_setting("allowMultipleGames", &json!(true)).unwrap();
+        assert!(c.launcher_settings().allow_multiple_games);
+        assert_eq!(c.value()["settings"]["launcher"]["allowMultipleGames"], true);
+        assert!(c.set_launcher_setting("allowMultipleGames", &json!("sim")).is_err());
     }
 
     #[test]

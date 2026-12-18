@@ -12,7 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Switch } from '@/components/ui/switch'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { isBusy, useLauncher } from '@/store/launcher'
+import { anyBusy, canSwitch, runOf, useLauncher } from '@/store/launcher'
 
 /** Memória própria e tela cheia de um modpack, sem abrir a página dele. */
 function QuickSettings({ server, onClose }: { server: ServerInfo; onClose: () => void }) {
@@ -67,7 +67,9 @@ function QuickSettings({ server, onClose }: { server: ServerInfo; onClose: () =>
 export function SidebarItemMenu({ server, collapsed, children }: { server: ServerInfo; collapsed: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const [quick, setQuick] = useState(false)
-  const locked = useLauncher((s) => isBusy(s.launch.state))
+  // Mudar conteúdo segue travado com qualquer jogo aberto; jogar outro modpack depende da opção de vários jogos.
+  const locked = useLauncher((s) => anyBusy(s))
+  const playLocked = useLauncher((s) => !canSwitch(s) || runOf(s, server.id) !== 'idle')
   const selectServer = useLauncher((s) => s.selectServer)
   const launchGame = useLauncher((s) => s.launchGame)
   const navigate = useNavigate()
@@ -105,7 +107,7 @@ export function SidebarItemMenu({ server, collapsed, children }: { server: Serve
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="right" align="start">
-          <DropdownMenuItem disabled={locked} onSelect={play}>
+          <DropdownMenuItem disabled={playLocked} onSelect={play}>
             <Play /> {t('Jogar')}
           </DropdownMenuItem>
           {instance && (

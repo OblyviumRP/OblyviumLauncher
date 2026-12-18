@@ -21,7 +21,7 @@ import { t, tn } from '@/i18n'
 import { forgetInstalls } from '@/lib/install'
 import { useAsync } from '@/lib/use-async'
 import { cn } from '@/lib/utils'
-import { countsText, isBusy, useLauncher, useProfile, useServer } from '@/store/launcher'
+import { anyBusy, countsText, useLauncher, useProfile, useServer } from '@/store/launcher'
 import { Checkbox } from '@/components/ui/checkbox'
 import { InstancePage } from './instance'
 
@@ -49,7 +49,7 @@ export function ContentTable({ serverId, profileId, type, loaderless, instance =
   const rev = useLauncher((s) => s.contentRev)
   const showError = useLauncher((s) => s.showError)
   const confirm = useLauncher((s) => s.confirm)
-  const locked = useLauncher((s) => isBusy(s.launch.state))
+  const locked = useLauncher((s) => anyBusy(s))
   const { data, loading, reload } = useAsync(() => backend().listContent(serverId, profileId, type), [serverId, profileId, type, rev])
   const [q, setQ] = useState('')
   const [working, setWorking] = useState<string | null>(null)
@@ -244,7 +244,7 @@ function PackModRow({ mod, depth, parentOn, onToggle, locked }: { mod: PackMod; 
 
 function PackMods({ serverId, profileId }: { serverId: string; profileId: string }) {
   const [rev, setRev] = useState(0)
-  const locked = useLauncher((s) => isBusy(s.launch.state))
+  const locked = useLauncher((s) => anyBusy(s))
   void rev // muda a cada troca para reler do backend
   const mods = backend().packMods(serverId, profileId)
   const optional = (list: PackMod[]): number => list.reduce((n, m) => n + (m.required ? 0 : 1) + optional(m.children), 0)
@@ -385,7 +385,7 @@ function ShareAdditions({ serverId, profileId }: { serverId: string; profileId: 
   const [busy, setBusy] = useState(false)
   const showError = useLauncher((s) => s.showError)
   const importAdditions = useLauncher((s) => s.importAdditions)
-  const locked = useLauncher((s) => isBusy(s.launch.state))
+  const locked = useLauncher((s) => anyBusy(s))
   const any = Object.values(include).some(Boolean)
   const exportNow = async () => {
     setBusy(true)
@@ -521,7 +521,7 @@ function ProfileManage({ serverId, profile }: { serverId: string; profile: Profi
   const verify = useLauncher((s) => s.verifyFiles)
   const confirm = useLauncher((s) => s.confirm)
   const showError = useLauncher((s) => s.showError)
-  const locked = useLauncher((s) => isBusy(s.launch.state))
+  const locked = useLauncher((s) => anyBusy(s))
 
   // Perfis extras só existem para quem os criou em versões antigas; dá para apagar, não para criar.
   const remove = async () => {

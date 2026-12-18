@@ -31,6 +31,8 @@ const patterns = [
 const external = [
   'O modpack tem arquivos demais ou é grande demais e foi recusado.', 'O modpack tem um arquivo que não dá para conferir e foi recusado.',
   'A resposta da Microsoft não é deste login. Tente entrar de novo.',
+  'Esse modpack já está aberto.',
+  'Já tem um modpack do Oblyvium aberto. Feche ele antes de abrir outro.',
   'Aguarde..', 'Verificando informações do sistema..', 'Preparando Download do Java..', 'Extraindo Java', 'Java Instalado!',
   'Carregando informações do servidor..', 'Validando integridade dos arquivos..', 'Baixando arquivos..', 'Preparando para iniciar..',
   'Iniciando o jogo..', 'Erro Durante o Lançamento', 'Tente de novo. Se continuar, envie o relatório para a staff.', 'Erro Fatal',

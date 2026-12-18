@@ -14,7 +14,7 @@ import { t } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
 import { playTimeLabel } from '@/lib/play-time'
 import { cn, formatDate } from '@/lib/utils'
-import { isBusy, useLauncher, useProfile, useServer } from '@/store/launcher'
+import { canSwitch, runOf, useLauncher, useProfile, useServer } from '@/store/launcher'
 
 // Início: a arte do servidor (sem ela, o cenário em camadas do site, com parallax)
 // ocupa a área de conteúdo e se desfaz em desfoque no fundo. O texto fica embaixo à esquerda, a ficha do servidor à direita
@@ -218,7 +218,7 @@ function PlayTimePanel({ className }: { className?: string }) {
   const servers = useLauncher((s) => s.servers)
   const serverId = useLauncher((s) => s.serverId)
   const selectServer = useLauncher((s) => s.selectServer)
-  const locked = useLauncher((s) => isBusy(s.launch.state))
+  const locked = useLauncher((s) => !canSwitch(s))
   const rows = servers
     .map((s) => ({ server: s, ms: backend().playTimeMs(s.id) }))
     .sort((a, b) => Number(b.server.id === serverId) - Number(a.server.id === serverId) || b.ms - a.ms)
@@ -264,7 +264,7 @@ export function HomePage() {
   const profile = useProfile()
   const profiles = useLauncher((s) => s.profiles)
   const selectProfile = useLauncher((s) => s.selectProfile)
-  const locked = useLauncher((s) => isBusy(s.launch.state))
+  const locked = useLauncher((s) => s.launch.state === 'preparing' || runOf(s, s.serverId) === 'running')
   const tasks = useLauncher(useShallow((s) => s.tasks.filter((x) => x.status === 'active')))
   const status = useServerStatus(server)
 

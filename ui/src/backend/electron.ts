@@ -1298,6 +1298,7 @@ export function createElectronBackend(): Backend {
         // A 5.x não baixa em segundo plano.
         backgroundUpdates: false,
         shareLogWarned: false,
+        allowMultipleGames: false,
       }
     },
     setLauncherSetting(key, value) {

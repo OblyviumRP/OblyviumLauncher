@@ -47,7 +47,7 @@ function Row({ title, description, children, htmlFor }: { title: string; descrip
   )
 }
 
-type BoolKey = 'discordPresence' | 'allowPrerelease' | 'autoConnect' | 'backgroundUpdates'
+type BoolKey = 'discordPresence' | 'allowPrerelease' | 'autoConnect' | 'backgroundUpdates' | 'allowMultipleGames'
 
 // Rótulos em português; traduzidos na hora de mostrar.
 const onPlayOptions: { value: LauncherSettings['launcherOnPlay']; label: string; hint: string }[] = [
@@ -331,6 +331,7 @@ export function SettingsPage() {
               />
             </Row>
             <SwitchRow k="autoConnect" title={t('Entrar direto no servidor')} description={t('Ao abrir o jogo, conecta no endereço do servidor selecionado.')} settings={settings} onChange={bump} />
+            <SwitchRow k="allowMultipleGames" title={t('Abrir mais de um jogo ao mesmo tempo')} description={t('Deixa jogar modpacks diferentes juntos. O mesmo modpack abre uma vez só, e os do Oblyvium, um por vez.')} settings={settings} onChange={bump} />
             <SwitchRow k="discordPresence" title={t('Discord Rich Presence')} description={t('Mostra no Discord o servidor em que você está jogando.')} settings={settings} onChange={bump} />
             <SwitchRow k="backgroundUpdates" title={t('Baixar atualizações dos servidores em segundo plano')} description={t('Com o launcher aberto e o jogo fechado, baixa a nova versão dos servidores oficiais para o Jogar ficar mais rápido.')} settings={settings} onChange={bump} />
             <Row title={t('Pasta de dados')} description={<span className="break-all font-mono">{settings.dataDirectory}</span>}>

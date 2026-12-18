@@ -108,6 +108,7 @@ const settings: LauncherSettings = {
   dataDirectory: '~/.oblyviumlauncher',
   backgroundUpdates: true,
   shareLogWarned: false,
+  allowMultipleGames: false,
 }
 const game: GameSettings = { maxRamGB: 6, ramMinGB: 3, ramMaxGB: 12, ramRecommendedGB: 6, systemRamGB: 16, width: 1280, height: 720, fullscreen: false, performancePreset: 'custom', suggestedPreset: 'balanced' }
 const PRESET_RAM_GB = { light: 3, balanced: 4, high: 6 } as const
@@ -185,7 +186,8 @@ const installed = new Set<string>()
 let skin: SkinProfile = { skin: null, capes: [{ id: 'c1', alias: 'Migrator', url: '', active: false }] }
 const library: LibrarySkin[] = []
 
-let running: { stop: () => void } | null = null
+/** Jogos abertos pelo alvo, como o `games` do Rust. */
+const running = new Map<string, () => void>()
 let maximized = false
 const maximizedListeners: ((maximized: boolean) => void)[] = []
 
@@ -261,10 +263,12 @@ export function createMockBackend(): Backend {
     },
 
     async launch(h: LaunchHandlers) {
-      if (running) return false
+      const target = selectedServer
+      if (running.has(target)) throw new UserError('Jogo aberto', 'Esse modpack já está aberto.')
+      if (running.size > 0 && !settings.allowMultipleGames) return false
       if (selectedAccount == null) throw new UserError('Não foi possível abrir o jogo', 'Entre em uma conta antes de jogar.')
       let stopped = false
-      running = { stop: () => (stopped = true) }
+      running.set(target, () => (stopped = true))
       h.onStatus('Verificando arquivos…')
       for (let p = 0; p <= 100; p += 10) {
         await wait(120)
@@ -282,7 +286,7 @@ export function createMockBackend(): Backend {
           await wait(1500)
           if (!stopped) h.onLog({ stream: 'stdout', line: `[Server thread/INFO]: Autosave ${new Date().toLocaleTimeString('pt-BR')}` })
         }
-        running = null
+        running.delete(target)
         h.onExit({ code: 0, started: true, crashReport: null })
       })()
       return true
@@ -316,8 +320,8 @@ export function createMockBackend(): Backend {
     async sendCrashReport() {
       await wait(600)
     },
-    stop() {
-      running?.stop()
+    stop(target) {
+      if (target) running.get(target)?.()
     },
     async verifyFiles(h) {
       h.onStatus('Verificando arquivos…')

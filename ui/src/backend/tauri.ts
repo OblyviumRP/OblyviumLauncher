@@ -375,8 +375,8 @@ export async function createTauriBackend(): Promise<Backend> {
         throw toUserError(e, 'Não foi possível abrir o jogo')
       }
     },
-    stop() {
-      invoke('stop_game').catch(fail('stop_game'))
+    stop(target) {
+      invoke('stop_game', { target: target ?? null }).catch(fail('stop_game'))
     },
     async verifyFiles(h) {
       try {

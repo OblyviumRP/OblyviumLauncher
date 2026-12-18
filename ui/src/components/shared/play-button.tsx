@@ -2,7 +2,7 @@ import { Loader2, Play, Square } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { useLauncher, useServer } from '@/store/launcher'
+import { useLauncher, useRun, useServer } from '@/store/launcher'
 
 /** Botão Jogar do servidor e perfil selecionados: pronto → preparando (progresso no botão) → jogando. */
 export function PlayButton({ size = 'lg', className }: { size?: 'lg' | 'md'; className?: string }) {
@@ -11,7 +11,7 @@ export function PlayButton({ size = 'lg', className }: { size?: 'lg' | 'md'; cla
   const stop = useLauncher((s) => s.stopGame)
   const confirm = useLauncher((s) => s.confirm)
   const server = useServer()
-  const state = launch.state
+  const state = useRun()
   const name = server?.name ?? t('o jogo')
 
   const pct = launch.progress != null ? `${Math.round(launch.progress)}%` : null
