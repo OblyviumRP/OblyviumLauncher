@@ -608,8 +608,13 @@ export function createElectronBackend(): Backend {
     async prepareCrashReport() {
       const e = lastExit
       if (e == null || e.code == null || e.instance) return null
-      const drops: string[] = e.code === 0 ? await CrashReport.sessionDrops(e.gameDir, e.startedAt) : []
-      if (e.code === 0 && drops.length === 0) return null
+      const { drops, kick }: { drops: string[]; kick: string | null } =
+        e.code === 0 ? await CrashReport.sessionDrops(e.gameDir, e.startedAt) : { drops: [], kick: null }
+      if (e.code === 0 && drops.length === 0) {
+        if (kick == null) return null
+        const system = { os: '', java: '', totalRamMb: 0, maxRamMb: 0, mods: [], gpus: [] }
+        return { serverId: e.serverId, code: e.code, files: [], system, kick } as CrashDraft
+      }
       let maxRam: string | null = null
       try {
         maxRam = ConfigManager.getMaxRAM(e.configKey)

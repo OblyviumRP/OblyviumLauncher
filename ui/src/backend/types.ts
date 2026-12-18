@@ -177,6 +177,8 @@ export type CrashDraft = {
   system: { os: string; java: string; totalRamMb: number; maxRamMb: number; mods: string[]; gpus: { name: string; vendor: string; driver: string }[] }
   /** Quedas da conexão na partida ("[hh:mm:ss] motivo"); presente só quando o jogo não fechou com erro. */
   drops?: string[]
+  /** O servidor expulsou ("[hh:mm:ss] motivo"): a tela só mostra o motivo, sem arquivos nem envio. */
+  kick?: string
   update?: { from: string; to: string }
   failure?: { title: string; message: string }
 }
