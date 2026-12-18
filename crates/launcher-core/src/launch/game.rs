@@ -247,7 +247,8 @@ fn detach(cmd: &mut std::process::Command) {
 /// Espera o processo sem segurar a trava, para o `stop` poder matar enquanto isso.
 fn wait(child: &Mutex<Child>) -> Option<i32> {
     loop {
-        match lock(child).try_wait() {
+        let polled = lock(child).try_wait();
+        match polled {
             Ok(Some(status)) => return status.code(),
             Ok(None) => {}
             Err(_) => return None,

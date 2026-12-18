@@ -798,7 +798,9 @@ fn begin(state: &AppState, target: Option<&str>) -> Result<Option<Arc<AtomicBool
 #[tauri::command]
 pub async fn play(app: AppHandle, state: State<'_, AppState>, events: Channel<PlayEvent>) -> Result<bool, UserErr> {
     // Modpack com arquivo faltando ou troca de versão no meio não abre.
-    if let Some(id) = commands::lock(&state).selected_instance().filter(|i| launcher_core::instances::store::is_id(i)).map(str::to_string) {
+    // Fora do `if let`: a trava da config viveria até o fim do bloco e o `data_dir` travaria de novo (deadlock).
+    let selected = commands::lock(&state).selected_instance().filter(|i| launcher_core::instances::store::is_id(i)).map(str::to_string);
+    if let Some(id) = selected {
         let data = data_dir(&state)?;
         if !launcher_core::curseforge::modpack::pending(&data, &id).is_empty() {
             return Err(UserErr::new("Faltam arquivos", "Baixe os arquivos que faltam do modpack antes de jogar."));
