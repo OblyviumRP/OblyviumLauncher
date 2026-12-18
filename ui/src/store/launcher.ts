@@ -63,7 +63,8 @@ type State = {
   launch: { state: LaunchState; status: string; progress: number | null; serverId: string | null; profileId: string | null; startedAt: number | null; crashReport: string | null; code: number | null }
   /** Jogos abertos pelo alvo (servidor oficial ou modpack do jogador), com a hora em que abriram. */
   games: Record<string, number>
-  logs: LogLine[]
+  /** A saída de cada jogo aberto (e do último fechado), pelo alvo, com o perfil em que abriu. */
+  consoles: Record<string, GameConsole>
   tasks: Task[]
   notifications: Notice[]
   update: Update
@@ -144,8 +145,11 @@ function toLogLine(stream: 'stdout' | 'stderr', line: string): LogLine {
 const announcedPacks = new Set<string>()
 let feedTimer: number | null = null
 let cancelPending = false
-let pendingLogs: LogLine[] = []
+let pendingLogs: Record<string, LogLine[]> = {}
 let logFlush: number | null = null
+
+/** A saída de um jogo, guardada pelo alvo: com vários jogos abertos, cada um tem a sua. */
+export type GameConsole = { profile: ProfileInfo | null; lines: LogLine[] }
 
 export const useLauncher = create<State>()(
   persist(
@@ -160,7 +164,7 @@ export const useLauncher = create<State>()(
       accountId: null,
       launch: { state: 'idle', status: '', progress: null, serverId: null, profileId: null, startedAt: null, crashReport: null, code: null },
       games: {},
-      logs: [],
+      consoles: {},
       tasks: [],
       notifications: [],
       update: { state: 'idle' },
@@ -521,10 +525,12 @@ export const useLauncher = create<State>()(
           const serv = s.servers.find((x) => x.id === s.serverId)
           const gameTitle = t('{name} · arquivos do jogo', { name: serv?.name ?? '' })
           const taskId = get().addTask({ title: gameTitle, detail: t('Preparando'), progress: null, kind: 'game' })
-          set({
+          const key = s.serverId ?? ''
+          set((st) => ({
             launch: { state: 'preparing', status: t('Preparando…'), progress: null, serverId: s.serverId, profileId: s.profileId, startedAt: null, crashReport: null, code: null },
-            logs: [],
-          })
+            // Fica a saída dos jogos ainda abertos; a dos já fechados sai.
+            consoles: { ...Object.fromEntries(Object.entries(st.consoles).filter(([id]) => id in st.games)), [key]: { profile: s.profiles.find((p) => p.id === s.profileId) ?? null, lines: [] } },
+          }))
           let started = false
           let filesDone = false
           try {
@@ -549,15 +555,20 @@ export const useLauncher = create<State>()(
                   filesDone = true
                   get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Arquivos verificados'), finishedAt: Date.now() })
                 }
-                // O console mostra o último jogo aberto: o log de um jogo mais antigo, aberto junto, fica de fora.
-                if (get().launch.serverId !== s.serverId) return
-                pendingLogs.push(toLogLine(stream, line))
+                ;(pendingLogs[key] ??= []).push(toLogLine(stream, line))
                 if (logFlush == null) {
                   logFlush = window.setTimeout(() => {
                     const add = pendingLogs
-                    pendingLogs = []
+                    pendingLogs = {}
                     logFlush = null
-                    set((st) => ({ logs: [...st.logs, ...add].slice(-MAX_LOGS) }))
+                    set((st) => {
+                      const consoles = { ...st.consoles }
+                      for (const [id, lines] of Object.entries(add)) {
+                        const c = consoles[id]
+                        if (c) consoles[id] = { ...c, lines: [...c.lines, ...lines].slice(-MAX_LOGS) }
+                      }
+                      return { consoles }
+                    })
                   }, 120)
                 }
               },
@@ -576,7 +587,9 @@ export const useLauncher = create<State>()(
                 set((st) => ({
                   launch: st.launch.serverId === s.serverId ? { ...st.launch, state: crashed ? 'crashed' : 'idle', status: '', progress: null, code, crashReport } : st.launch,
                   games: Object.fromEntries(Object.entries(st.games).filter(([id]) => id !== s.serverId)),
-                  logs: [...st.logs, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: `Processo encerrado com código ${code ?? '?'}` }],
+                  consoles: st.consoles[key]
+                    ? { ...st.consoles, [key]: { ...st.consoles[key], lines: [...st.consoles[key].lines, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: `Processo encerrado com código ${code ?? '?'}` }] } }
+                    : st.consoles,
                 }))
                 if (crashed) {
                   toast.error(wasStarted ? t('O jogo fechou inesperadamente') : t('O jogo não abriu'), { description: t('Veja os detalhes no console.') })

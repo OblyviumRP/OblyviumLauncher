@@ -65,6 +65,31 @@ describe('launchGame', () => {
     await first
     expect(launch).toHaveBeenCalledTimes(1)
   })
+
+  it('keeps each open game log apart, with the profile it opened with', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    vi.stubGlobal('window', globalThis)
+    const handlers: Record<string, { onLog: (l: { stream: 'stdout'; line: string }) => void; onStarted: () => void }> = {}
+    launch.mockImplementation(async (h) => {
+      handlers[useLauncher.getState().serverId!] = h
+      h.onStarted()
+      return true
+    })
+    const profile = (name: string) => [{ id: 'p', name, icon: 'x', isDefault: false }] as never
+    useLauncher.setState({ launch: { ...useLauncher.getState().launch, state: 'idle' }, tasks: [], servers: [], games: {}, consoles: {}, accountId: 'a', serverId: 'a1', profileId: 'p', profiles: profile('Perfil A') })
+    await useLauncher.getState().launchGame()
+    useLauncher.setState({ serverId: 'b1', profiles: profile('Perfil B') })
+    await useLauncher.getState().launchGame()
+    handlers.a1.onLog({ stream: 'stdout', line: 'linha do A' })
+    handlers.b1.onLog({ stream: 'stdout', line: 'linha do B' })
+    vi.runAllTimers()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    const { consoles } = useLauncher.getState()
+    expect(consoles.a1.lines.map((l) => l.msg)).toEqual(['linha do A'])
+    expect(consoles.b1.lines.map((l) => l.msg)).toEqual(['linha do B'])
+    expect(consoles.a1.profile?.name).toBe('Perfil A')
+  })
 })
 
 describe('modpack switch waiting for files', () => {
