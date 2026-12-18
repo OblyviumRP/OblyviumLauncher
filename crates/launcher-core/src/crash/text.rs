@@ -161,7 +161,8 @@ pub fn ram_mb(v: &str) -> u64 {
     if m[2].eq_ignore_ascii_case("g") { n.saturating_mul(1024) } else { n }
 }
 
-pub fn drops_from_log(log: &str) -> Vec<String> {
+/// `[hh:mm:ss]` e o motivo de cada `Client disconnected` do log, menos o que o servidor já sabe (reinício, ban).
+fn disconnects(log: &str) -> impl Iterator<Item = (String, String)> + '_ {
     static LINE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^\[([0-9]{2}:[0-9]{2}:[0-9]{2})\] \[[^\]]*/WARN\]: Client disconnected with reason: (.*)$").unwrap()
     });
@@ -169,16 +170,40 @@ pub fn drops_from_log(log: &str) -> Vec<String> {
     static NOT_A_DROP: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)Server closed|Server is restarting|Proxy shutting down|not whitelisted|banned|banid|Entre pelo Oblyvium Launcher").unwrap()
     });
-    let mut drops: Vec<String> = log
-        .split('\n')
+    log.split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
         .filter_map(|l| LINE.captures(l))
         .filter(|m| !NOT_A_DROP.is_match(&m[2]))
-        .map(|m| format!("[{}] {}", &m[1], take_chars(m[2].trim(), 300)))
-        .collect();
+        .map(|m| (m[1].to_string(), take_chars(m[2].trim(), 300)))
+}
+
+/// A rede caiu: os textos de desconexão do Minecraft 26.3 em en, pt_br e es_es (o log sai no idioma do jogo) ou uma
+/// exceção do Java. O resto é o servidor expulsando, com motivo próprio.
+fn is_network(reason: &str) -> bool {
+    static NET: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)^(Timed out|Tempo esgotado|Tiempo de espera agotado|End of stream|Fim da transmissão|Fin de la conexión",
+            r"|Connection Lost|Conexão perdida|Conexión perdida|Network Protocol Error|Erro no protocolo de rede|Error de protocolo de red",
+            r"|Failed to connect to the server|Falha ao se conectar ao servidor|Error al conectar con el servidor",
+            r"|Connection failed while transferring|A conexão falhou ao transferir|Error de conexión al transferir",
+            r"|Unknown host|Host desconhecido|Anfitrión desconocido|Disconnected|Desconectado)\b",
+            r"|Exception|Connection reset|Connection refused|forcibly closed"
+        ))
+        .unwrap()
+    });
+    NET.is_match(reason)
+}
+
+pub fn drops_from_log(log: &str) -> Vec<String> {
+    let mut drops: Vec<String> = disconnects(log).filter(|(_, r)| is_network(r)).map(|(t, r)| format!("[{t}] {r}")).collect();
     let skip = drops.len().saturating_sub(50);
     drops.drain(..skip);
     drops
+}
+
+/// A última expulsão da partida (`[hh:mm:ss] motivo`): o jogador vê um aviso com o motivo, sem relatório.
+pub fn kick_from_log(log: &str) -> Option<String> {
+    disconnects(log).filter(|(_, r)| !is_network(r)).last().map(|(t, r)| format!("[{t}] {r}"))
 }
 
 pub fn drop_file(drops: &[String]) -> String {
@@ -290,6 +315,21 @@ mod tests {
         let d = drops_from_log(log);
         assert_eq!(d, vec!["[12:00:00] Timed out"]);
         assert_eq!(drop_file(&d), "Description: Queda do servidor\n[12:00:00] Timed out\n");
+    }
+
+    #[test]
+    fn a_kick_is_not_a_drop() {
+        let line = |t: &str, r: &str| format!("[{t}] [Render thread/WARN]: Client disconnected with reason: {r}\n");
+        let kicks = [line("00:30:55", "O Oblyvium precisa das texturas para jogar."), line("00:31:01", "O Oblyvium precisa das texturas para jogar.")].concat();
+        assert!(drops_from_log(&kicks).is_empty());
+        assert_eq!(kick_from_log(&kicks).as_deref(), Some("[00:31:01] O Oblyvium precisa das texturas para jogar."));
+        // A rede caindo, no idioma do jogo do jogador ou como exceção do Java.
+        for r in ["Tempo esgotado", "Tiempo de espera agotado", "Fim da transmissão", "Conexão perdida", "Erro no protocolo de rede", "Desconectado", "java.net.SocketException: Connection reset"] {
+            assert_eq!(drops_from_log(&line("01:00:00", r)), vec![format!("[01:00:00] {r}")], "{r}");
+            assert_eq!(kick_from_log(&line("01:00:00", r)), None, "{r}");
+        }
+        // O que o servidor já sabe não é queda nem aviso.
+        assert_eq!(kick_from_log(&line("02:00:00", "Server closed")), None);
     }
 
     #[test]

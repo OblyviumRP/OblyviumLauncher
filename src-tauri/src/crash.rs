@@ -50,6 +50,9 @@ pub struct CrashDraft {
     pub failure: Option<FailureText>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<UpdateInfo>,
+    /// O servidor expulsou (`[hh:mm:ss] motivo`): a tela só avisa o motivo, sem arquivos nem envio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kick: Option<String>,
 }
 
 /// `relatorios.json`: quando saiu o último relatório de log e os hashes dos logs já enviados.
@@ -164,21 +167,23 @@ fn run_collect(j: Job) -> Report {
 }
 
 fn draft(server_id: String, code: i32, r: Report) -> CrashDraft {
-    CrashDraft { server_id, code, manual: false, log_hash: None, files: r.files, system: r.system, drops: None, failure: None, update: None }
+    CrashDraft { server_id, code, manual: false, log_hash: None, files: r.files, system: r.system, drops: None, failure: None, update: None, kick: None }
 }
 
 #[tauri::command]
 pub async fn prepare_crash_report(app: AppHandle, state: State<'_, AppState>) -> Result<Option<CrashDraft>, ()> {
     let Some(e) = play::lock(&state.play.last_exit).clone() else { return Ok(None) };
     let (Some(code), false) = (e.code, e.instance) else { return Ok(None) };
-    let drops = if code == 0 {
+    let (drops, kick) = if code == 0 {
         let (dir, at) = (e.game_dir.clone(), e.started_at_ms);
         blocking(move || collect::session_drops(&dir, at)).await.unwrap_or_default()
     } else {
-        vec![]
+        (vec![], None)
     };
     if code == 0 && drops.is_empty() {
-        return Ok(None);
+        let Some(kick) = kick else { return Ok(None) };
+        let system = collect::system(String::new(), 0, vec![], vec![]);
+        return Ok(Some(CrashDraft { kick: Some(kick), ..draft(e.server_id, code, Report { files: vec![], system }) }));
     }
     let (redactor, max_ram) = {
         let c = commands::lock(&state);
@@ -374,13 +379,14 @@ mod tests {
             drops: None,
             failure: None,
             update: None,
+            kick: None,
         }
     }
 
     #[test]
     fn crash_draft_json_matches_the_ui() {
         let v = serde_json::to_value(draft()).unwrap();
-        for k in ["drops", "failure", "manual", "logHash"] {
+        for k in ["drops", "failure", "manual", "logHash", "kick"] {
             assert!(v.get(k).is_none(), "{k} não deveria sair: {v}");
         }
         assert_eq!(v["serverId"], "rp");

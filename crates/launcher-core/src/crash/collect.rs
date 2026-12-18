@@ -1,5 +1,5 @@
 //! Coleta dos arquivos do relatório, hs_err pendente, marcador de visto e falhas ao abrir (`collect` e vizinhas da 5.x).
-use super::text::{drops_from_log, head, java_from, mods_from_log, tail_lines, Redactor};
+use super::text::{drops_from_log, head, kick_from_log, java_from, mods_from_log, tail_lines, Redactor};
 use super::{Gpu, Report, ReportFile, System};
 use crate::config::profiles::iso_utc;
 use std::fs;
@@ -160,8 +160,9 @@ pub fn system(java: String, max_ram_mb: u64, mods: Vec<String>, gpus: Vec<Gpu>) 
     }
 }
 
-pub fn session_drops(game_dir: &Path, started_at_ms: i64) -> Vec<String> {
-    read_log(&game_dir.join("logs").join("latest.log"), Some(started_at_ms)).map(|l| drops_from_log(&l)).unwrap_or_default()
+/// As quedas de rede da partida e a última expulsão, do `latest.log` desta sessão.
+pub fn session_drops(game_dir: &Path, started_at_ms: i64) -> (Vec<String>, Option<String>) {
+    read_log(&game_dir.join("logs").join("latest.log"), Some(started_at_ms)).map_or_else(Default::default, |l| (drops_from_log(&l), kick_from_log(&l)))
 }
 
 pub struct Pending {
@@ -379,11 +380,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         write_at(
             &d.path().join("logs/latest.log"),
-            "[10:00:00] [Render thread/WARN]: Client disconnected with reason: Timed out\n",
+            "[10:00:00] [Render thread/WARN]: Client disconnected with reason: Timed out\n[10:05:00] [Render thread/WARN]: Client disconnected with reason: Kicked by an operator\n",
             NOW,
         );
-        assert_eq!(session_drops(d.path(), NOW - 1000), vec!["[10:00:00] Timed out".to_string()]);
-        assert!(session_drops(d.path(), NOW + 60_000).is_empty());
+        assert_eq!(session_drops(d.path(), NOW - 1000), (vec!["[10:00:00] Timed out".to_string()], Some("[10:05:00] Kicked by an operator".to_string())));
+        assert_eq!(session_drops(d.path(), NOW + 60_000), (vec![], None));
     }
 
     #[test]
