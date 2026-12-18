@@ -233,12 +233,7 @@ pub fn open_game_folder(app: AppHandle, state: State<'_, AppState>, server_id: S
 pub fn screenshots(app: AppHandle, state: State<'_, AppState>, server_id: String, profile_id: String) -> Result<Vec<Screenshot>, UserErr> {
     let dir = game_dir_of(&state, &server_id, &profile_id)?.join("screenshots");
     let found = pick_screenshots(&dir);
-    if !found.is_empty() {
-        if let Err(e) = app.asset_protocol_scope().allow_directory(&dir, false) {
-            eprintln!("[conteudo] capturas sem acesso: {e}");
-            return Ok(Vec::new());
-        }
-    }
+    crate::instances::allow_images(&app, found.iter().map(|(_, p)| p.as_path()));
     Ok(found.into_iter().map(|(name, path)| Screenshot { name, path }).collect())
 }
 

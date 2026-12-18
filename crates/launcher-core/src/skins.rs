@@ -138,14 +138,23 @@ fn text(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
+/// A Mojang manda `http://textures.minecraft.net/...`; a CSP da tela só aceita imagens https.
+fn texture_text(v: &Value) -> String {
+    let u = text(v, "url");
+    match u.strip_prefix("http://textures.minecraft.net/") {
+        Some(rest) => format!("https://textures.minecraft.net/{rest}"),
+        None => u,
+    }
+}
+
 fn summarize(p: &Value) -> Profile {
     let active = |v: &&Value| v.get("state").and_then(Value::as_str) == Some("ACTIVE");
     let list = |key: &str| p.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
     Profile {
-        skin: list("skins").iter().find(active).map(|s| ActiveSkin { url: text(s, "url"), variant: variant_of(&text(s, "variant")).into() }),
+        skin: list("skins").iter().find(active).map(|s| ActiveSkin { url: texture_text(s), variant: variant_of(&text(s, "variant")).into() }),
         capes: list("capes")
             .iter()
-            .map(|c| Cape { id: text(c, "id"), alias: text(c, "alias"), url: text(c, "url"), active: active(&c) })
+            .map(|c| Cape { id: text(c, "id"), alias: text(c, "alias"), url: texture_text(c), active: active(&c) })
             .collect(),
     }
 }
@@ -373,6 +382,16 @@ mod tests {
         assert_eq!(validate(&big), Err(SkinError::TooLarge));
         assert_eq!(variant_of("SLIM"), "slim");
         assert_eq!(variant_of("x"), "classic");
+    }
+
+    #[test]
+    fn profile_textures_are_shown_over_https() {
+        let p = summarize(&json!({
+            "skins":[{"state":"ACTIVE","url":"http://textures.minecraft.net/texture/ab","variant":"CLASSIC"}],
+            "capes":[{"id":"c","alias":"A","url":"http://textures.minecraft.net/texture/cd","state":"ACTIVE"}]
+        }));
+        assert_eq!(p.skin.unwrap().url, "https://textures.minecraft.net/texture/ab");
+        assert_eq!(p.capes[0].url, "https://textures.minecraft.net/texture/cd");
     }
 
     #[tokio::test]

@@ -12,6 +12,7 @@ pub fn client(version: &str) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(format!("OblyviumRP/OblyviumLauncher/{version}"))
         .timeout(Duration::from_secs(10))
+        .redirect(crate::download::redirects())
         .build()
         .map_err(|e| e.to_string())
 }

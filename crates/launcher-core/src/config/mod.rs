@@ -211,9 +211,11 @@ impl Config {
         let tmp = self.path.with_extension("json.tmp");
         // sync_all antes do rename: uma queda de energia não pode deixar o config.json vazio.
         let mut f = fs::File::create(&tmp)?;
-        // O arquivo tem os tokens: no macOS e no Linux, só o dono lê.
+        // O arquivo tem os tokens: no macOS e no Linux, só o dono lê. Pasta sem chmod (pendrive FAT) ainda grava.
         #[cfg(unix)]
-        f.set_permissions(<fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600))?;
+        if let Err(e) = f.set_permissions(<fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600)) {
+            eprintln!("[config] sem permissão 0600 em {}: {e}", tmp.display());
+        }
         io::Write::write_all(&mut f, &out)?;
         f.sync_all()?;
         drop(f);

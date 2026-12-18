@@ -130,7 +130,7 @@ impl AuthError {
 /// shortcut: a 5.x não tinha prazo; 30 s só evita esperar para sempre, e falha de rede não derruba a conta.
 /// Sem as duas novas tentativas que o got fazia no GET do perfil: numa rede instável a conta só fica como está.
 pub fn client() -> Result<Client, AuthError> {
-    Client::builder().timeout(Duration::from_secs(30)).build().map_err(|_| AuthError::unknown())
+    Client::builder().timeout(Duration::from_secs(30)).redirect(crate::download::redirects()).build().map_err(|_| AuthError::unknown())
 }
 
 /// authmanager.js calculateExpiryDate: dez segundos de folga.

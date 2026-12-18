@@ -75,7 +75,7 @@ fn store_err(title: &str, e: StoreError) -> UserErr {
 }
 
 /// Libera só estas imagens no protocolo de arquivos: a tela não lê o resto da pasta do modpack.
-fn allow_images<'a>(app: &AppHandle, files: impl IntoIterator<Item = &'a Path>) {
+pub(crate) fn allow_images<'a>(app: &AppHandle, files: impl IntoIterator<Item = &'a Path>) {
     for f in files {
         if let Err(e) = app.asset_protocol_scope().allow_file(f) {
             eprintln!("[modpacks] sem acesso a {}: {e}", f.display());
