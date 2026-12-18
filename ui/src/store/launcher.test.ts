@@ -79,6 +79,18 @@ describe('modpack switch waiting for files', () => {
     expect(useLauncher.getState().missing?.switch).toBe(true)
   })
 
+  it('shows which modpack is switching and clears its update mark at the end', async () => {
+    let finish!: (files: never[]) => void
+    switchModpack.mockReturnValue(new Promise((r) => (finish = r)))
+    useLauncher.setState({ packUpdates: { a: '1.3.0' } })
+    const running = useLauncher.getState().switchModpack('a', 'Pack', 'v2', '1.3.0')
+    expect(useLauncher.getState().packSwitch).toMatchObject({ id: 'a', to: '1.3.0' })
+    finish([])
+    expect(await running).toBe(true)
+    expect(useLauncher.getState().packSwitch).toBeNull()
+    expect(useLauncher.getState().packUpdates).toEqual({})
+  })
+
   it('counts each close so the page can reload what is missing', () => {
     const before = useLauncher.getState().missingClosed
     useLauncher.getState().openMissing({ id: 'a', title: 'Pack', files: [] })

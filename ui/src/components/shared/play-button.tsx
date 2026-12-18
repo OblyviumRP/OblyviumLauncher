@@ -12,6 +12,8 @@ export function PlayButton({ size = 'lg', className }: { size?: 'lg' | 'md'; cla
   const confirm = useLauncher((s) => s.confirm)
   const server = useServer()
   const state = useRun()
+  // O Rust recusa jogar durante a troca de versão; sem isto o clique não faria nada.
+  const updating = useLauncher((s) => s.packSwitch != null && s.packSwitch.id === s.serverId)
   const name = server?.name ?? t('o jogo')
 
   const pct = launch.progress != null ? `${Math.round(launch.progress)}%` : null
@@ -29,14 +31,14 @@ export function PlayButton({ size = 'lg', className }: { size?: 'lg' | 'md'; cla
     <motion.button
       type="button"
       onClick={onClick}
-      disabled={!server}
+      disabled={!server || (updating && state === 'idle')}
       whileHover={{ scale: 1.02 }}
       whileTap={{ scale: 0.97 }}
       aria-label={state === 'preparing' ? t('Parar a abertura de {name}', { name }) + (pct ? `, ${pct}` : '') : `${label} ${name}`}
 
-      title={state === 'preparing' ? `${launch.status} · ${t('Clique para parar')}` : undefined}
+      title={state === 'preparing' ? `${launch.status} · ${t('Clique para parar')}` : updating ? t('Atualizando…') : undefined}
       className={cn(
-        'relative isolate inline-flex cursor-pointer items-center justify-center gap-2.5 overflow-hidden rounded-md font-semibold uppercase tracking-[0.12em] text-white transition-colors disabled:cursor-not-allowed',
+        'relative isolate inline-flex cursor-pointer items-center justify-center gap-2.5 overflow-hidden rounded-md font-semibold uppercase tracking-[0.12em] text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50',
         size === 'lg' ? 'h-12 min-w-44 px-7 text-base' : 'h-9 min-w-28 px-4 text-sm',
         state === 'running' || state === 'preparing' ? 'border border-danger-line bg-danger-soft text-danger-fg' : 'border border-primary/60 bg-primary-fill shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_22%,transparent),inset_0_-3px_0_color-mix(in_srgb,var(--background)_45%,transparent)] hover:bg-primary-hover',
         className,

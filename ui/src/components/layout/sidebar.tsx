@@ -1,4 +1,4 @@
-import { Download, PanelLeftClose, PanelLeftOpen, Play, Plus, Search } from 'lucide-react'
+import { ArrowUp, Download, Loader2, PanelLeftClose, PanelLeftOpen, Play, Plus, Search } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
@@ -145,6 +145,8 @@ function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: s
   const serverId = useLauncher((s) => s.serverId)
   const selectServer = useLauncher((s) => s.selectServer)
   const games = useLauncher((s) => s.games)
+  const updates = useLauncher((s) => s.packUpdates)
+  const switching = useLauncher((s) => s.packSwitch?.id)
   const locked = useLauncher((s) => !canSwitch(s))
   const navigate = useNavigate()
   const [creating, setCreating] = useState(false)
@@ -186,6 +188,7 @@ function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: s
         {instances.map((s) => {
           const on = s.id === serverId
           const playing = s.id in games
+          const note = switching === s.id ? t('Atualizando…') : updates[s.id] ? t('Atualização disponível') : null
           const btn = (
             <button
               key={s.id}
@@ -206,20 +209,29 @@ function InstancesNav({ collapsed, query = '' }: { collapsed: boolean; query?: s
               <span className="relative">
                 <ServerIcon server={s} className="size-8" />
                 {playing && <span className="absolute -bottom-1 -right-1 size-2.5 rounded-full border-2 border-sidebar bg-success-fg" aria-hidden />}
+                {note && (
+                  <span className="absolute -right-1 -top-1 grid size-3.5 place-items-center rounded-full border-2 border-sidebar bg-primary text-white" aria-hidden>
+                    {switching === s.id ? <Loader2 className="size-2 animate-spin" /> : <ArrowUp className="size-2" />}
+                  </span>
+                )}
               </span>
               {!collapsed && (
                 <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
                   <span className="truncate">{s.name}</span>
-                  <span className="truncate font-mono text-2xs text-muted-2">
-                    {s.loader} {s.mcVersion}
-                  </span>
+                  {note ? (
+                    <span className="truncate text-2xs font-medium text-primary">{note}</span>
+                  ) : (
+                    <span className="truncate font-mono text-2xs text-muted-2">
+                      {s.loader} {s.mcVersion}
+                    </span>
+                  )}
                 </span>
               )}
             </button>
           )
           return (
             <SidebarItemMenu key={s.id} server={s} collapsed={collapsed}>
-              {collapsed ? <Tooltip content={`${s.name} · ${s.loader} ${s.mcVersion}`}>{btn}</Tooltip> : btn}
+              {collapsed ? <Tooltip content={`${s.name} · ${note ?? `${s.loader} ${s.mcVersion}`}`}>{btn}</Tooltip> : btn}
             </SidebarItemMenu>
           )
         })}

@@ -35,6 +35,8 @@ export type Notice = {
   at: number
   read: boolean
   href?: string
+  /** Seleciona este servidor ou modpack ao abrir o aviso. */
+  select?: string
   link?: { url: string; label: string } | null
   image?: string | null
   feedId?: string
@@ -78,7 +80,14 @@ type State = {
   refreshInstances: () => Promise<void>
   installModpack: (projectId: string, title: string, versionId?: string) => Promise<string | null>
   /** Troca a versão de um modpack; true se terminou (false: falhou ou faltam arquivos do CurseForge). */
-  switchModpack: (id: string, title: string, versionId: string) => Promise<boolean>
+  /** `versionName` aparece na faixa "Atualizando para…" do modpack. */
+  switchModpack: (id: string, title: string, versionId: string, versionName?: string) => Promise<boolean>
+  /** Modpacks do jogador com versão nova, pelo id: o nome da versão. */
+  packUpdates: Record<string, string>
+  /** A troca de versão em andamento (a tarefa dela tem o progresso). */
+  packSwitch: { id: string; to: string; taskId: string } | null
+  setPackUpdate: (id: string, version: string | null) => void
+  checkPackUpdates: () => Promise<void>
   /** Modpack do CurseForge esperando os arquivos que o jogador baixa no navegador; `switch`: troca de versão. */
   missing: { id: string; title: string; files: MissingFile[]; switch?: boolean } | null
   /** Sobe a cada fechamento da tela dos que faltam: a página do modpack recarrega o que falta. */
@@ -131,6 +140,8 @@ function toLogLine(stream: 'stdout' | 'stderr', line: string): LogLine {
   return { t: clock(), level, msg: line }
 }
 
+/** Versões novas de modpack já avisadas nesta sessão. */
+const announcedPacks = new Set<string>()
 let feedTimer: number | null = null
 let cancelPending = false
 let pendingLogs: LogLine[] = []
@@ -156,6 +167,8 @@ export const useLauncher = create<State>()(
       contentRev: 0,
       ask: null,
       missing: null,
+      packUpdates: {},
+      packSwitch: null,
       missingClosed: 0,
       closeMissing: () => set((s) => ({ missing: null, missingClosed: s.missingClosed + 1 })),
       openMissing: (m) => set({ missing: m }),
@@ -180,6 +193,7 @@ export const useLauncher = create<State>()(
         get().refreshServers()
         get().refreshAccounts()
         set({ boot: { phase: 'ready', firstLaunch: res.firstLaunch } })
+        void get().checkPackUpdates()
         void b
           .pendingCrashReport()
           .then((crash) => crash && !get().crash && set({ crash }))
@@ -274,8 +288,27 @@ export const useLauncher = create<State>()(
           return null
         }
       },
-      switchModpack: async (id, title, versionId) => {
+      setPackUpdate: (id, version) =>
+        set((s) => {
+          const { [id]: _, ...rest } = s.packUpdates
+          return { packUpdates: version ? { ...rest, [id]: version } : rest }
+        }),
+      checkPackUpdates: async () => {
+        // Um por vez: são chamadas ao Modrinth e ao CurseForge.
+        for (const p of get().servers.filter((x) => x.kind === 'instance')) {
+          const v = await backend().instanceVersions(p.id).catch(() => null)
+          if (!v) continue
+          const update = v.update && !v.switching ? v.update.name : null
+          get().setPackUpdate(p.id, update)
+          if (update && !announcedPacks.has(`${p.id}@${update}`)) {
+            announcedPacks.add(`${p.id}@${update}`)
+            get().notify({ title: t('Versão nova de {name}', { name: p.name }), body: t('{version} está disponível. Abra o modpack para atualizar.', { version: update }), tone: 'primary', href: '/', select: p.id })
+          }
+        }
+      },
+      switchModpack: async (id, title, versionId, versionName) => {
         const taskId = get().addTask({ title, detail: t('Preparando'), progress: null, kind: 'content' })
+        set({ packSwitch: { id, to: versionName ?? '', taskId } })
         try {
           const files = await backend().switchModpack(id, versionId, {
             onStatus: (text) => get().patchTask(taskId, { detail: text }),
@@ -288,12 +321,15 @@ export const useLauncher = create<State>()(
             return false
           }
           get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Versão trocada'), finishedAt: Date.now() })
+          get().setPackUpdate(id, null)
           toast.success(t('Versão trocada'))
           return true
         } catch (err) {
           get().patchTask(taskId, { status: 'error', detail: err instanceof UserError ? err.message : t('Falhou'), finishedAt: Date.now() })
           get().showError(err, 'Não foi possível trocar a versão')
           return false
+        } finally {
+          set({ packSwitch: null })
         }
       },
       importAdditions: async (file) => {

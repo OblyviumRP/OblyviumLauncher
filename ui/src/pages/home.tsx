@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, Clock, Download, ExternalLink, Newspaper, Plus, Settings2 } from 'lucide-react'
+import { ArrowRight, ArrowUp, CheckCircle2, Clock, Download, ExternalLink, Loader2, Newspaper, Plus, Settings2 } from 'lucide-react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
 import { Link } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
@@ -267,6 +267,8 @@ export function HomePage() {
   const locked = useLauncher((s) => s.launch.state === 'preparing' || runOf(s, s.serverId) === 'running')
   const tasks = useLauncher(useShallow((s) => s.tasks.filter((x) => x.status === 'active')))
   const status = useServerStatus(server)
+  const packUpdate = useLauncher((s) => (s.serverId ? s.packUpdates[s.serverId] : undefined))
+  const packSwitching = useLauncher((s) => s.packSwitch != null && s.packSwitch.id === s.serverId)
 
   if (!server || !profile) {
     return <p className="p-6 text-sm text-muted-foreground">{t('Nenhum servidor disponível na distribuição.')}</p>
@@ -303,6 +305,14 @@ export function HomePage() {
                 <Button variant="secondary" size="lg" asChild className="h-12 px-5">
                   <Link to="/perfil">{t('Gerenciar')}</Link>
                 </Button>
+                {(packSwitching || packUpdate) && (
+                  <Button variant="secondary" size="lg" asChild className="h-12 border-primary/60 px-5 text-primary">
+                    <Link to="/perfil">
+                      {packSwitching ? <Loader2 className="animate-spin" /> : <ArrowUp />}
+                      {packSwitching ? t('Atualizando…') : t('Atualizar para {version}', { version: packUpdate! })}
+                    </Link>
+                  </Button>
+                )}
                 {server.loader !== 'Vanilla' && (
                   <Button variant="secondary" size="lg" asChild className="h-12 px-5">
                     <Link to="/descobrir?tipo=mod">

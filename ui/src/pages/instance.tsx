@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { Progress } from '@/components/ui/progress'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -329,7 +330,11 @@ function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: ()
   const switchModpack = useLauncher((s) => s.switchModpack)
   const openMissing = useLauncher((s) => s.openMissing)
   const showError = useLauncher((s) => s.showError)
-  const locked = useLauncher((s) => anyBusy(s)) || busy
+  // A troca em andamento (desta página ou de antes de sair dela) e a tarefa com o progresso.
+  const running = useLauncher((s) => (s.packSwitch?.id === server.id ? s.packSwitch : null))
+  const task = useLauncher((s) => s.tasks.find((x) => x.id === running?.taskId))
+  const setPackUpdate = useLauncher((s) => s.setPackUpdate)
+  const locked = useLauncher((s) => anyBusy(s)) || busy || running != null
   // A tela dos que faltam fechou (arquivos chegaram, cancelou ou só fechou): recarrega a faixa e o conteúdo.
   const closed = useLauncher((s) => s.missingClosed)
   const seenClosed = useRef(closed)
@@ -340,6 +345,10 @@ function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: ()
     onChanged()
   }, [closed, onChanged])
   const v = info.data
+  // A barra lateral mostra o mesmo aviso de versão nova que esta página.
+  useEffect(() => {
+    if (v) setPackUpdate(server.id, v.update && !v.switching ? v.update.name : null)
+  }, [v, server.id, setPackUpdate])
   if (!v) return null
   const files = missing.data ?? []
   const refresh = () => {
@@ -352,7 +361,7 @@ function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: ()
     if (!ok) return
     setOpen(false)
     setBusy(true)
-    await switchModpack(server.id, server.name, to.id)
+    await switchModpack(server.id, server.name, to.id, to.name)
     setBusy(false)
     refresh()
   }
@@ -386,6 +395,17 @@ function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: ()
   const bar = 'flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-2.5 text-sm'
   return (
     <>
+      {running && (
+        <div className={`${bar} border-primary/60 bg-primary-soft/40`} role="status">
+          <Loader2 className="size-4 shrink-0 animate-spin text-primary" aria-hidden />
+          <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <span className="font-medium">{running.to ? t('Atualizando para {version}…', { version: running.to }) : t('Trocando de versão…')}</span>
+            <span className="truncate text-xs text-muted-foreground">{task?.detail}</span>
+            <Progress value={task?.progress ?? 0} label={t('Progresso da atualização')} />
+          </span>
+          {task?.progress != null && <span className="font-mono text-xs text-muted-foreground">{Math.round(task.progress)}%</span>}
+        </div>
+      )}
       {files.length > 0 && (
         <div className={bar}>
           <span className="flex-1">{t('Faltam {n} arquivos', { n: files.length })}</span>
@@ -407,8 +427,9 @@ function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: ()
           </Button>
         </div>
       )}
-      {!v.switching && v.update && (
-        <div className={bar}>
+      {!running && !v.switching && v.update && (
+        <div className={`${bar} border-primary/60`}>
+          <ArrowUp className="size-4 shrink-0 text-primary" aria-hidden />
           <span className="flex-1">{t('Versão nova disponível: {version}', { version: v.update.name })}</span>
           <Button size="sm" onClick={() => void change(v.update!, t('Atualizar para {version}?', { version: v.update!.name }))} disabled={locked}>
             {t('Atualizar')}
