@@ -199,6 +199,9 @@ export type LaunchHandlers = {
   askDownloadJava: (o: { major: number }) => Promise<boolean>
 }
 
+/** Um jogo aberto, como o launcher o devolve depois de um reload da janela. */
+export type OpenGame = { target: string; profileId: string | null; startedAtMs: number; started: boolean; lines: { stream: 'stdout' | 'stderr'; line: string }[] }
+
 export type SkinProfile = {
   skin: { url: string; variant: 'classic' | 'slim' } | null
   capes: { id: string; alias: string; url: string; active: boolean }[]
@@ -275,6 +278,10 @@ export interface Backend {
   launch(h: LaunchHandlers): Promise<boolean>
   /** Para a abertura e o jogo do alvo (servidor ou modpack); sem alvo, a abertura em andamento. */
   stop(target?: string): void
+  /** Os alvos dos jogos abertos (para a tela recarregada). */
+  openGames(): Promise<string[]>
+  /** Passa os eventos do jogo aberto para estes handlers e devolve o que a tela perdeu; `null` se já fechou. */
+  reattachGame(target: string, h: Pick<LaunchHandlers, 'onLog' | 'onStarted' | 'onExit'>): Promise<OpenGame | null>
   prepareCrashReport(): Promise<CrashDraft | null>
   prepareLaunchFailureReport(): Promise<CrashDraft | null>
   pendingCrashReport(): Promise<CrashDraft | null>

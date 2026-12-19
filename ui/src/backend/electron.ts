@@ -605,6 +605,13 @@ export function createElectronBackend(): Backend {
     stop() {
       LaunchService.stop()
     },
+    // A 5.x não sobrevive a um reload da janela com o jogo aberto.
+    async openGames() {
+      return []
+    },
+    async reattachGame() {
+      return null
+    },
     async prepareCrashReport() {
       const e = lastExit
       if (e == null || e.code == null || e.instance) return null

@@ -323,6 +323,13 @@ export function createMockBackend(): Backend {
     stop(target) {
       if (target) running.get(target)?.()
     },
+    // O mock some junto com a tela: depois de um reload não há jogo aberto.
+    async openGames() {
+      return []
+    },
+    async reattachGame() {
+      return null
+    },
     async verifyFiles(h) {
       h.onStatus('Verificando arquivos…')
       for (let p = 0; p <= 100; p += 20) {

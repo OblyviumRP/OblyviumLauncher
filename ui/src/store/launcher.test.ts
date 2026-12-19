@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { verifyFiles, switchModpack, toastSuccess, launch } = vi.hoisted(() => ({ verifyFiles: vi.fn(), switchModpack: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn() }))
+const { verifyFiles, switchModpack, toastSuccess, launch, openGames, reattachGame } = vi.hoisted(() => ({ verifyFiles: vi.fn(), switchModpack: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn(), openGames: vi.fn(), reattachGame: vi.fn() }))
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: toastSuccess, error: vi.fn(), warning: vi.fn() }) }))
 vi.mock('@/backend', () => ({
   UserError: class extends Error {},
-  backend: () => ({ verifyFiles, switchModpack, launch, listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null }),
+  backend: () => ({ verifyFiles, switchModpack, launch, openGames, reattachGame, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null }),
 }))
 
-const { useLauncher } = await import('./launcher')
+const { useLauncher, reattachGames } = await import('./launcher')
 
 describe('verifyFiles', () => {
   beforeEach(() => {
@@ -121,5 +121,29 @@ describe('modpack switch waiting for files', () => {
     useLauncher.getState().openMissing({ id: 'a', title: 'Pack', files: [] })
     useLauncher.getState().closeMissing()
     expect(useLauncher.getState().missingClosed).toBe(before + 1)
+  })
+})
+
+describe('reload with a game open', () => {
+  it('brings the open game back with its earlier log and keeps the new lines coming', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    vi.stubGlobal('window', globalThis)
+    let handlers: { onLog: (l: { stream: 'stdout'; line: string }) => void } | null = null
+    openGames.mockResolvedValue(['inst-0a1b2c3d'])
+    reattachGame.mockImplementation(async (_target, h) => {
+      handlers = h
+      return { target: 'inst-0a1b2c3d', profileId: 'p', startedAtMs: 5, started: true, lines: [{ stream: 'stdout', line: 'antes do reload' }] }
+    })
+    useLauncher.setState({ games: {}, consoles: {} })
+    await reattachGames(useLauncher.setState, useLauncher.getState)
+    handlers!.onLog({ stream: 'stdout', line: 'depois do reload' })
+    vi.runAllTimers()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    const st = useLauncher.getState()
+    expect(st.games).toEqual({ 'inst-0a1b2c3d': 5 })
+    expect(st.launch.serverId).toBe('inst-0a1b2c3d')
+    expect(st.consoles['inst-0a1b2c3d'].profile?.name).toBe('Perfil')
+    expect(st.consoles['inst-0a1b2c3d'].lines.map((l) => l.msg)).toEqual(['antes do reload', 'depois do reload'])
   })
 })

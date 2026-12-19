@@ -150,6 +150,8 @@ fn main() {
             play::verify_files,
             play::answer_java,
             play::stop_game,
+            play::open_games,
+            play::reattach_game,
             play::memory_warning,
             play::vulkan_problem,
             content::list_content,

@@ -14,7 +14,7 @@ use launcher_core::instances::{args, install, store};
 use launcher_core::{content, instance, mojang, prepare, vac};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -42,6 +42,8 @@ pub struct PlayState {
     java_answer: Mutex<Option<oneshot::Sender<bool>>>,
     /// Os jogos abertos, pelo alvo: o id do servidor oficial ou do modpack do jogador.
     games: Mutex<HashMap<String, game::Game>>,
+    /// A tela de cada jogo aberto, pelo alvo: um reload da janela pega de volta o log e os eventos.
+    watches: Mutex<HashMap<String, Arc<Watch>>>,
     /// O jogo é dono do status do Discord (`hasRPC` da 5.x).
     game_rpc: AtomicBool,
     /// A última saída do jogo, para o relatório de queda (`lastExit` da 5.x).
@@ -73,6 +75,77 @@ struct ExitInfo {
     server_id: String,
     config_key: Option<String>,
     instance: bool,
+    /// O perfil do servidor oficial; o modpack do jogador não tem.
+    profile_id: Option<String>,
+}
+
+/// Linhas guardadas por jogo para a tela depois de um reload (o `MAX_LOGS` da tela).
+const KEPT_LINES: usize = 5000;
+
+/// O canal da tela de um jogo e as últimas linhas dele. A mesma trava guarda os dois:
+/// trocar o canal e copiar as linhas acontecem entre duas linhas, nenhuma se perde nem repete.
+pub(crate) struct Watch {
+    inner: Mutex<WatchInner>,
+    profile_id: Option<String>,
+    started_at_ms: i64,
+}
+
+struct WatchInner {
+    ev: Channel<PlayEvent>,
+    lines: VecDeque<LogView>,
+    started: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct LogView {
+    stream: &'static str,
+    line: String,
+}
+
+impl Watch {
+    fn send(&self, e: PlayEvent) {
+        let mut w = lock(&self.inner);
+        match &e {
+            PlayEvent::Log { stream, line } => {
+                if w.lines.len() == KEPT_LINES {
+                    w.lines.pop_front();
+                }
+                w.lines.push_back(LogView { stream, line: line.clone() });
+            }
+            PlayEvent::Started => w.started = true,
+            _ => {}
+        }
+        send(&w.ev, e);
+    }
+}
+
+/// Um jogo aberto, como a tela recarregada precisa dele.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenGame {
+    target: String,
+    profile_id: Option<String>,
+    started_at_ms: i64,
+    started: bool,
+    lines: Vec<LogView>,
+}
+
+/// Os alvos dos jogos abertos.
+#[tauri::command]
+pub fn open_games(state: State<'_, AppState>) -> Vec<String> {
+    lock(&state.play.games).keys().cloned().collect()
+}
+
+/// Passa os eventos do jogo de `target` para o canal novo e devolve o que a tela perdeu. `None`: o jogo já fechou.
+#[tauri::command]
+pub fn reattach_game(state: State<'_, AppState>, target: String, events: Channel<PlayEvent>) -> Option<OpenGame> {
+    if !lock(&state.play.games).contains_key(&target) {
+        return None;
+    }
+    let watch = lock(&state.play.watches).get(&target).cloned()?;
+    let mut w = lock(&watch.inner);
+    w.ev = events;
+    Some(OpenGame { target, profile_id: watch.profile_id.clone(), started_at_ms: watch.started_at_ms, started: w.started, lines: w.lines.iter().cloned().collect() })
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -343,7 +416,7 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
     let release = launch::os_release();
     let config = commands::lock(state).clone();
     let started_at = SystemTime::now();
-    let exit_info = ExitInfo { game_dir: game_dir.clone(), started_at_ms: now_ms(), server_id: server_id.clone(), config_key: Some(key.clone()), instance: false };
+    let exit_info = ExitInfo { game_dir: game_dir.clone(), started_at_ms: now_ms(), server_id: server_id.clone(), config_key: Some(key.clone()), instance: false, profile_id: Some(profile.clone()) };
     let built = launch::build(&Inputs {
         server,
         vanilla: &vanilla,
@@ -601,7 +674,7 @@ async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>
     eprintln!("[modpacks] {}", game::loggable(&command.args, account["accessToken"].as_str()).join(" "));
     let player = account["displayName"].as_str().unwrap_or_default();
     let started_at = SystemTime::now();
-    let exit_info = ExitInfo { game_dir: game_dir.clone(), started_at_ms: now_ms(), server_id: id.to_string(), config_key: None, instance: true };
+    let exit_info = ExitInfo { game_dir: game_dir.clone(), started_at_ms: now_ms(), server_id: id.to_string(), config_key: None, instance: true, profile_id: None };
     let inner = sink(app.clone(), ev.clone(), exit_info);
     let (data2, id2) = (data.clone(), id.to_string());
     let on: game::Sink = Arc::new(move |e| {
@@ -640,11 +713,18 @@ async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>
 
 /// Os eventos do jogo viram janela, Discord e tela (`watchGame`).
 fn sink(app: AppHandle, ev: Channel<PlayEvent>, info: ExitInfo) -> game::Sink {
+    let watch = Arc::new(Watch {
+        inner: Mutex::new(WatchInner { ev, lines: VecDeque::new(), started: false }),
+        profile_id: info.profile_id.clone(),
+        started_at_ms: info.started_at_ms,
+    });
+    // Antes do spawn: se ele falhar, o `reattach_game` não acha o jogo em `games` e ignora este.
+    lock(&app.state::<AppState>().play.watches).insert(info.server_id.clone(), watch.clone());
     Arc::new(move |e| {
         let state = app.state::<AppState>();
         let rpc = state.play.game_rpc.load(SeqCst);
         match e {
-            game::Event::Log { stderr, line } => send(&ev, PlayEvent::Log { stream: if stderr { "stderr" } else { "stdout" }, line }),
+            game::Event::Log { stderr, line } => watch.send(PlayEvent::Log { stream: if stderr { "stderr" } else { "stdout" }, line }),
             // `launcherOnPlay` lido na hora, como na 5.x.
             game::Event::Detected => match commands::lock(&state).launcher_settings().launcher_on_play.as_str() {
                 "tray" => {
@@ -663,13 +743,19 @@ fn sink(app: AppHandle, ev: Channel<PlayEvent>, info: ExitInfo) -> game::Sink {
                 if rpc && lock(&state.play.games).contains_key(&info.server_id) {
                     state.discord.details("Carregando jogo..");
                 }
-                send(&ev, PlayEvent::Started);
+                watch.send(PlayEvent::Started);
             }
             game::Event::Joining if rpc => state.discord.details("Entrando no Oblyvium!"),
             game::Event::Joined if rpc => state.discord.details("Explorando o Reino!"),
             game::Event::Joining | game::Event::Joined => {}
             game::Event::Exit(x) => {
                 lock(&state.play.games).remove(&info.server_id);
+                // Só o deste jogo: um novo do mesmo alvo pode já ter posto o seu.
+                let mut watches = lock(&state.play.watches);
+                if watches.get(&info.server_id).is_some_and(|w| Arc::ptr_eq(w, &watch)) {
+                    watches.remove(&info.server_id);
+                }
+                drop(watches);
                 *lock(&state.play.last_exit) = Some(LastExit {
                     code: x.code,
                     crash_report: x.crash_report.clone(),
@@ -684,8 +770,7 @@ fn sink(app: AppHandle, ev: Channel<PlayEvent>, info: ExitInfo) -> game::Sink {
                 if state.play.game_rpc.swap(false, SeqCst) || info.instance {
                     launcher_presence(&state, true);
                 }
-                send(
-                    &ev,
+                watch.send(
                     PlayEvent::Exit {
                         code: x.code,
                         started: x.started,
@@ -969,6 +1054,26 @@ pub async fn vulkan_problem(server_id: String) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reloaded_window_gets_the_last_lines_and_whether_the_game_opened() {
+        let sent = Arc::new(Mutex::new(0usize));
+        let count = sent.clone();
+        let ev = Channel::new(move |_| {
+            *lock(&count) += 1;
+            Ok(())
+        });
+        let w = Watch { inner: Mutex::new(WatchInner { ev, lines: VecDeque::new(), started: false }), profile_id: None, started_at_ms: 0 };
+        for i in 0..=KEPT_LINES {
+            w.send(PlayEvent::Log { stream: "stdout", line: i.to_string() });
+        }
+        w.send(PlayEvent::Started);
+        let inner = lock(&w.inner);
+        assert_eq!(inner.lines.len(), KEPT_LINES, "guarda só as últimas");
+        assert_eq!(inner.lines.front().map(|l| l.line.as_str()), Some("1"));
+        assert!(inner.started);
+        assert_eq!(*lock(&sent), KEPT_LINES + 2, "a tela recebe tudo na hora");
+    }
+
     #[test]
     fn a_second_game_needs_the_option_and_another_target() {
         let none: [&str; 0] = [];

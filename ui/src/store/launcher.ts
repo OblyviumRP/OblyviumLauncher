@@ -1,8 +1,8 @@
 import { toast } from 'sonner'
-import { create } from 'zustand'
+import { create, type StoreApi } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { t, tn } from '@/i18n'
-import { backend, UserError, type AdditionCounts, type AccountInfo, type CrashDraft, type FeedItem, type LogLine, type MissingFile, type ProfileInfo, type ServerInfo } from '@/backend'
+import { backend, UserError, type AdditionCounts, type AccountInfo, type CrashDraft, type FeedItem, type LaunchHandlers, type LogLine, type MissingFile, type ProfileInfo, type ServerInfo } from '@/backend'
 
 // Estado da interface. Tudo que é do launcher (servidores, perfis, contas, config)
 // mora no backend; aqui fica o espelho para a tela e o que só a UI precisa.
@@ -198,6 +198,7 @@ export const useLauncher = create<State>()(
         get().refreshAccounts()
         set({ boot: { phase: 'ready', firstLaunch: res.firstLaunch } })
         void get().checkPackUpdates()
+        void reattachGames(set, get)
         void b
           .pendingCrashReport()
           .then((crash) => crash && !get().crash && set({ crash }))
@@ -526,6 +527,7 @@ export const useLauncher = create<State>()(
           const gameTitle = t('{name} · arquivos do jogo', { name: serv?.name ?? '' })
           const taskId = get().addTask({ title: gameTitle, detail: t('Preparando'), progress: null, kind: 'game' })
           const key = s.serverId ?? ''
+          const game = gameEvents(set, get, key)
           set((st) => ({
             launch: { state: 'preparing', status: t('Preparando…'), progress: null, serverId: s.serverId, profileId: s.profileId, startedAt: null, crashReport: null, code: null },
             // Fica a saída dos jogos ainda abertos; a dos já fechados sai.
@@ -550,63 +552,19 @@ export const useLauncher = create<State>()(
                 get().notify({ title: t('Conteúdo bloqueado pela staff'), body: t('Desativado neste perfil: {names}', { names }), tone: 'warning', href: '/perfil?aba=conteudo' })
               },
               onModsDisabled: (fileNames) => warnModsDisabled(get().notify, fileNames),
-              onLog: ({ stream, line }) => {
+              onLog: (l) => {
                 if (!filesDone) {
                   filesDone = true
                   get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Arquivos verificados'), finishedAt: Date.now() })
                 }
-                ;(pendingLogs[key] ??= []).push(toLogLine(stream, line))
-                if (logFlush == null) {
-                  logFlush = window.setTimeout(() => {
-                    const add = pendingLogs
-                    pendingLogs = {}
-                    logFlush = null
-                    set((st) => {
-                      const consoles = { ...st.consoles }
-                      for (const [id, lines] of Object.entries(add)) {
-                        const c = consoles[id]
-                        if (c) consoles[id] = { ...c, lines: [...c.lines, ...lines].slice(-MAX_LOGS) }
-                      }
-                      return { consoles }
-                    })
-                  }, 120)
-                }
+                game.onLog(l)
               },
               onStarted: () => {
                 started = true
-                const at = Date.now()
-                set((st) => ({
-                  launch: st.launch.serverId === s.serverId ? { ...st.launch, state: 'running', status: t('Jogando'), progress: null, startedAt: at } : st.launch,
-                  games: s.serverId ? { ...st.games, [s.serverId]: at } : st.games,
-                }))
+                game.onStarted(Date.now())
                 toast.success(t('{name} aberto', { name: serv?.name ?? 'Minecraft' }))
               },
-              onExit: ({ code, started: wasStarted, crashReport, stoppedByPlayer }) => {
-                const crashed = code !== 0 && code != null && !stoppedByPlayer
-                void get().refreshInstances() // relê o tempo de jogo gravado (modpack ou servidor oficial)
-                set((st) => ({
-                  launch: st.launch.serverId === s.serverId ? { ...st.launch, state: crashed ? 'crashed' : 'idle', status: '', progress: null, code, crashReport } : st.launch,
-                  games: Object.fromEntries(Object.entries(st.games).filter(([id]) => id !== s.serverId)),
-                  consoles: st.consoles[key]
-                    ? { ...st.consoles, [key]: { ...st.consoles[key], lines: [...st.consoles[key].lines, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: `Processo encerrado com código ${code ?? '?'}` }] } }
-                    : st.consoles,
-                }))
-                if (crashed) {
-                  toast.error(wasStarted ? t('O jogo fechou inesperadamente') : t('O jogo não abriu'), { description: t('Veja os detalhes no console.') })
-                  get().notify({ title: t('O jogo fechou (código {code})', { code: code ?? '?' }), body: crashReport ? t('Um relatório de erro foi gerado.') : t('Veja o console para a causa.'), tone: 'danger', href: '/console' })
-                  if (!stoppedByPlayer) {
-                    void backend()
-                      .prepareCrashReport()
-                      .then((crash) => crash && set({ crash }))
-                      .catch(() => undefined)
-                  }
-                } else if (wasStarted) {
-                  void backend()
-                    .prepareCrashReport()
-                    .then((crash) => crash && set({ crash }))
-                    .catch(() => undefined)
-                }
-              },
+              onExit: game.onExit,
               askDownloadJava: ({ major }) =>
                 get().confirm({
                   title: t('Instalar Java {n}?', { n: major }),
@@ -741,6 +699,82 @@ export const useLauncher = create<State>()(
     },
   ),
 )
+
+/** A saída e o fim de um jogo aberto: o Jogar e a volta depois de um reload da janela usam os mesmos. */
+function gameEvents(set: StoreApi<State>['setState'], get: StoreApi<State>['getState'], key: string): Pick<LaunchHandlers, 'onLog' | 'onExit'> & { onStarted: (at: number) => void } {
+  return {
+    onLog: ({ stream, line }) => {
+      ;(pendingLogs[key] ??= []).push(toLogLine(stream, line))
+      if (logFlush == null) {
+        logFlush = window.setTimeout(() => {
+          const add = pendingLogs
+          pendingLogs = {}
+          logFlush = null
+          set((st) => {
+            const consoles = { ...st.consoles }
+            for (const [id, lines] of Object.entries(add)) {
+              const c = consoles[id]
+              if (c) consoles[id] = { ...c, lines: [...c.lines, ...lines].slice(-MAX_LOGS) }
+            }
+            return { consoles }
+          })
+        }, 120)
+      }
+    },
+    onStarted: (at) =>
+      set((st) => ({
+        launch: st.launch.serverId === key ? { ...st.launch, state: 'running', status: t('Jogando'), progress: null, startedAt: at } : st.launch,
+        games: { ...st.games, [key]: at },
+      })),
+    onExit: ({ code, started: wasStarted, crashReport, stoppedByPlayer }) => {
+      const crashed = code !== 0 && code != null && !stoppedByPlayer
+      void get().refreshInstances() // relê o tempo de jogo gravado (modpack ou servidor oficial)
+      set((st) => ({
+        launch: st.launch.serverId === key ? { ...st.launch, state: crashed ? 'crashed' : 'idle', status: '', progress: null, code, crashReport } : st.launch,
+        games: Object.fromEntries(Object.entries(st.games).filter(([id]) => id !== key)),
+        consoles: st.consoles[key]
+          ? { ...st.consoles, [key]: { ...st.consoles[key], lines: [...st.consoles[key].lines, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: `Processo encerrado com código ${code ?? '?'}` }] } }
+          : st.consoles,
+      }))
+      if (crashed) {
+        toast.error(wasStarted ? t('O jogo fechou inesperadamente') : t('O jogo não abriu'), { description: t('Veja os detalhes no console.') })
+        get().notify({ title: t('O jogo fechou (código {code})', { code: code ?? '?' }), body: crashReport ? t('Um relatório de erro foi gerado.') : t('Veja o console para a causa.'), tone: 'danger', href: '/console' })
+        if (!stoppedByPlayer) {
+          void backend()
+            .prepareCrashReport()
+            .then((crash) => crash && set({ crash }))
+            .catch(() => undefined)
+        }
+      } else if (wasStarted) {
+        void backend()
+          .prepareCrashReport()
+          .then((crash) => crash && set({ crash }))
+          .catch(() => undefined)
+      }
+    },
+  }
+}
+
+/** Depois de um reload da janela: os jogos que seguem abertos voltam para o console e a barra, com o log de antes. */
+export async function reattachGames(set: StoreApi<State>['setState'], get: StoreApi<State>['getState']) {
+  const b = backend()
+  for (const target of await b.openGames().catch(() => [] as string[])) {
+    // O console existe antes: linhas que chegam junto com a resposta não se perdem.
+    set((st) => ({ consoles: { ...st.consoles, [target]: { profile: null, lines: [] } } }))
+    const game = gameEvents(set, get, target)
+    const open = await b.reattachGame(target, { onLog: game.onLog, onExit: game.onExit, onStarted: () => game.onStarted(Date.now()) }).catch(() => null)
+    if (!open) {
+      set((st) => ({ consoles: Object.fromEntries(Object.entries(st.consoles).filter(([id]) => id !== target)) }))
+      continue
+    }
+    const profile = open.profileId ? (b.profiles(target).find((p) => p.id === open.profileId) ?? null) : null
+    set((st) => ({
+      launch: { ...st.launch, state: 'running', status: t('Jogando'), progress: null, serverId: target, profileId: open.profileId, startedAt: open.startedAtMs },
+      games: { ...st.games, [target]: open.startedAtMs },
+      consoles: { ...st.consoles, [target]: { profile, lines: [...open.lines.map((l) => toLogLine(l.stream, l.line)), ...(st.consoles[target]?.lines ?? [])].slice(-MAX_LOGS) } },
+    }))
+  }
+}
 
 function offerFailureReport(set: (p: { crash: CrashDraft }) => void) {
   void backend()
