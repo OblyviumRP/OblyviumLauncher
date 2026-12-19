@@ -166,7 +166,8 @@ pub struct BlockedView {
 pub enum PlayEvent {
     Status { text: String },
     /// `files`: arquivos baixados numa leva, só no aviso final dela (o Reparar soma e mostra).
-    Progress { phase: &'static str, percent: f64, files: u64 },
+    /// `done`/`total` em bytes da leva e `speed` em bytes por segundo.
+    Progress { phase: &'static str, percent: f64, files: u64, done: u64, total: u64, speed: u64 },
     AskJava { major: u64 },
     ModsDisabled { files: Vec<String> },
     /// Itens proibidos pela staff que foram desligados (`onBlocked`).
@@ -234,6 +235,10 @@ fn prepare_error_title(last_status: &str) -> &'static str {
     }
 }
 
+pub(crate) fn progress_event(phase: &'static str, p: &Progress) -> PlayEvent {
+    PlayEvent::Progress { phase, percent: percent(p.done, p.total), files: p.files, done: p.done, total: p.total, speed: p.speed }
+}
+
 fn percent(done: u64, total: u64) -> f64 {
     if total == 0 {
         0.0
@@ -290,7 +295,7 @@ async fn prepare_files(
     };
     let progress = |p: Progress| {
         let phase = phase_of(&lock(&last));
-        send(ev, PlayEvent::Progress { phase, percent: percent(p.done, p.total), files: p.files });
+        send(ev, progress_event(phase, &p));
     };
     let report = prepare::run(&job, &Events { status: &status, progress: &progress })
         .await
@@ -327,7 +332,7 @@ async fn ensure_java(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>,
             }
             let client = download::client(&launcher_version(app)).map_err(|e| UserErr::new(FAILURE, e))?;
             let status = |s: &str| send(ev, PlayEvent::Status { text: s.into() });
-            let progress = |p: Progress| send(ev, PlayEvent::Progress { phase: "java", percent: percent(p.done, p.total), files: p.files });
+            let progress = |p: Progress| send(ev, progress_event("java", &p));
             java::install::install(&client, &remote::Endpoints::default(), &server.java, data, os, arch, cancel, &Events { status: &status, progress: &progress })
                 .await
                 .map_err(|e| UserErr::new("Erro Durante o Download do Java", e))?
@@ -499,7 +504,7 @@ async fn instance_java(app: &AppHandle, ev: &Channel<PlayEvent>, cancel: &Atomic
     let options = JavaOptions { supported, suggested_major: u64::from(major), distribution: if os == "darwin" { "CORRETTO" } else { "TEMURIN" }.into() };
     let client = download::client(&launcher_version(app)).map_err(|e| UserErr::new(FAILURE, e))?;
     let status = |s: &str| send(ev, PlayEvent::Status { text: s.into() });
-    let progress = |p: Progress| send(ev, PlayEvent::Progress { phase: "java", percent: percent(p.done, p.total), files: p.files });
+    let progress = |p: Progress| send(ev, progress_event("java", &p));
     java::install::install(&client, &remote::Endpoints::default(), &options, data, os, arch, cancel, &Events { status: &status, progress: &progress })
         .await
         .map_err(|e| UserErr::new("Erro Durante o Download do Java", e))
@@ -587,7 +592,7 @@ async fn install_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEv
     let status = |s: &str| send(ev, PlayEvent::Status { text: s.into() });
     let progress = |p: Progress| {
         let phase = if p.file.is_empty() { "verify" } else { "download" };
-        send(ev, PlayEvent::Progress { phase, percent: percent(p.done, p.total), files: p.files });
+        send(ev, progress_event(phase, &p));
     };
     let events = Events { status: &status, progress: &progress };
     let java_path = PathBuf::from(&java);
@@ -1127,6 +1132,15 @@ mod tests {
         assert_eq!(prepare_error_title("Baixando o conteúdo do Oblyvium"), FAILURE);
         assert_eq!(percent(0, 0), 0.0);
         assert_eq!(percent(1, 4), 25.0);
+    }
+
+    #[test]
+    fn progress_carries_bytes_and_speed_to_the_screen() {
+        let p = Progress { done: 1024, total: 4096, speed: 512, file: "a.jar".into(), files: 0 };
+        assert_eq!(
+            serde_json::to_value(progress_event("download", &p)).unwrap(),
+            serde_json::json!({"kind": "progress", "phase": "download", "percent": 25.0, "files": 0, "done": 1024, "total": 4096, "speed": 512})
+        );
     }
 
     #[test]

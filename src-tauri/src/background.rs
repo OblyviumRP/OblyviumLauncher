@@ -4,14 +4,16 @@
 use crate::commands::{self, AppState};
 use crate::play;
 use launcher_core::distro::Distribution;
-use launcher_core::download::{self, verify};
+use crate::commands::UserErr;
+use launcher_core::download::{self, engine, verify};
 use launcher_core::{mojang, prepare};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State};
 
 const EVERY: Duration = Duration::from_secs(30 * 60);
 
@@ -43,17 +45,7 @@ fn changed(before: Option<&HashMap<String, Value>>, now: &HashMap<String, Value>
 
 /// `None` quando o ciclo não rodou (desligado, jogo aberto, outra tarefa): o que foi visto continua valendo.
 async fn tick(app: &AppHandle, state: &AppState, seen: Option<&HashMap<String, Value>>) -> Option<HashMap<String, Value>> {
-    if !commands::lock(state).launcher_settings().background_updates {
-        return None;
-    }
-    let Ok(_running) = state.play.bg.try_lock() else { return None };
-    let cancel = Arc::new(AtomicBool::new(false));
-    *play::lock(&state.play.bg_cancel) = cancel.clone();
-    // Só depois de guardar o flag: o `begin` marca ocupado antes de cancelar, então um Jogar no meio não se perde.
-    let (busy, game) = play::busy_and_game(state);
-    if busy || game {
-        return None;
-    }
+    let (_running, cancel) = claim(state)?;
     let before = seen.cloned().or_else(|| commands::distro(state).as_deref().map(servers_of));
     let (d, _) = commands::refresh_distribution(state).await.ok()?;
     let now = servers_of(&d);
@@ -68,19 +60,9 @@ async fn tick(app: &AppHandle, state: &AppState, seen: Option<&HashMap<String, V
         }
         let Some(server) = d.server(&id) else { continue };
         let profile = commands::lock(state).profiles(&id).selected;
-        let job = prepare::Job {
-            client: &client,
-            data: &data,
-            server,
-            profile: &profile,
-            mojang: &endpoints,
-            content: None,
-            sources: None,
-            mode: verify::Mode::Quick,
-            cache: &cache,
-            cancel: &cancel,
-        };
-        match prepare::prefetch(&job).await {
+        let job = prepare::Job { client: &client, data: &data, server, profile: &profile, mojang: &endpoints, content: None, sources: None, mode: verify::Mode::Quick, cache: &cache, cancel: &cancel };
+        let low = engine::Options { concurrency: 3, ..engine::Options::default() };
+        match prepare::prefetch(&job, &low, &|_| {}).await {
             Ok(n) => eprintln!("[segundo plano] {id}: {n} arquivos baixados"),
             Err(e) => {
                 eprintln!("[segundo plano] {id}: {e}");
@@ -93,6 +75,42 @@ async fn tick(app: &AppHandle, state: &AppState, seen: Option<&HashMap<String, V
         return before;
     }
     Some(now)
+}
+
+/// Pega a vez do segundo plano: `None` com a opção desligada, outra tarefa ou jogo aberto.
+fn claim(state: &AppState) -> Option<(tokio::sync::MutexGuard<'_, ()>, Arc<AtomicBool>)> {
+    if !commands::lock(state).launcher_settings().background_updates {
+        return None;
+    }
+    let running = state.play.bg.try_lock().ok()?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    *play::lock(&state.play.bg_cancel) = cancel.clone();
+    // Só depois de guardar o flag: o `begin` marca ocupado antes de cancelar, então um Jogar no meio não se perde.
+    let (busy, game) = play::busy_and_game(state);
+    (!busy && !game).then_some((running, cancel))
+}
+
+/// Logo depois das boas-vindas: baixa o servidor escolhido com a tela mostrando, para o primeiro Jogar só conferir.
+/// `false` quando não rodou (opção desligada, outra tarefa) ou o Jogar cancelou para assumir.
+#[tauri::command]
+pub async fn prefetch_now(app: AppHandle, state: State<'_, AppState>, server_id: String, events: Channel<play::PlayEvent>) -> Result<bool, UserErr> {
+    let Some((_running, cancel)) = claim(&state) else { return Ok(false) };
+    let fail = |e: String| UserErr::new("Erro Durante o Download de Arquivos", e);
+    let d = match commands::distro(&state) {
+        Some(d) => d,
+        None => commands::refresh_distribution(&state).await.map_err(|e| fail(e.to_string()))?.0,
+    };
+    let Some(server) = d.server(&server_id) else { return Ok(false) };
+    let data = play::data_dir(&state)?;
+    let client = download::client(&app.package_info().version.to_string()).map_err(|e| fail(e.to_string()))?;
+    let profile = commands::lock(&state).profiles(&server_id).selected;
+    let (endpoints, cache) = (mojang::Endpoints::default(), data.join("verify-cache.json"));
+    let job = prepare::Job { client: &client, data: &data, server, profile: &profile, mojang: &endpoints, content: None, sources: None, mode: verify::Mode::Quick, cache: &cache, cancel: &cancel };
+    let progress = |p: engine::Progress| {
+        let _ = events.send(play::progress_event("download", &p));
+    };
+    prepare::prefetch(&job, &engine::Options::default(), &progress).await.map_err(fail)?;
+    Ok(!cancel.load(SeqCst))
 }
 
 #[cfg(test)]

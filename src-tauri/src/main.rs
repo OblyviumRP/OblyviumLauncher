@@ -148,6 +148,7 @@ fn main() {
             crash::prepare_log_report,
             play::play,
             play::verify_files,
+            background::prefetch_now,
             play::answer_java,
             play::stop_game,
             play::open_games,

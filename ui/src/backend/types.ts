@@ -186,7 +186,8 @@ export type CrashDraft = {
 }
 
 /** `files`: arquivos baixados numa leva, só no aviso final dela (o Reparar soma). */
-export type LaunchProgress = { phase: 'verify' | 'download' | 'java'; percent: number; files?: number }
+/** `done`/`total` em bytes da leva e `speed` em bytes por segundo, quando o backend mede. */
+export type LaunchProgress = { phase: 'verify' | 'download' | 'java'; percent: number; files?: number; done?: number; total?: number; speed?: number }
 
 export type LaunchHandlers = {
   onStatus: (text: string) => void
@@ -294,6 +295,8 @@ export interface Backend {
   /** Só no Tauri: o drop do HTML não traz o caminho, então a janela avisa. Devolve como parar de ouvir. */
   watchFileDrops?(h: { over: (on: boolean) => void; drop: (paths: string[]) => void }): () => void
   verifyFiles(h: Pick<LaunchHandlers, 'onStatus' | 'onProgress' | 'onModsDisabled'>): Promise<boolean>
+  /** Baixa o servidor antes do primeiro Jogar; `false` se não rodou (opção desligada, outra tarefa) ou o Jogar assumiu. */
+  prefetchServer(serverId: string, onProgress: LaunchHandlers['onProgress']): Promise<boolean>
 
   // Conteúdo do perfil
   listContent(serverId: string, profileId: string, type: ContentType): Promise<ContentFile[]>

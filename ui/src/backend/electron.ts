@@ -612,6 +612,9 @@ export function createElectronBackend(): Backend {
     async reattachGame() {
       return null
     },
+    async prefetchServer() {
+      return false
+    },
     async prepareCrashReport() {
       const e = lastExit
       if (e == null || e.code == null || e.instance) return null

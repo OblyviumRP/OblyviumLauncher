@@ -1,6 +1,6 @@
 import { ArrowLeft, Loader2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { backend } from '@/backend'
@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input'
 import { LANGS, t, type Lang } from '@/i18n'
 import { useLang } from '@/i18n/store'
 import { cn } from '@/lib/utils'
-import { useLauncher } from '@/store/launcher'
+import { lightServer, useLauncher } from '@/store/launcher'
 
 function MicrosoftLogo() {
   return (
@@ -32,11 +32,34 @@ export function OnboardingPage() {
   const servers = useLauncher((s) => s.servers)
   const serverId = useLauncher((s) => s.serverId)
   const selectServer = useLauncher((s) => s.selectServer)
+  const prefetchServer = useLauncher((s) => s.prefetchServer)
   const refreshAccounts = useLauncher((s) => s.refreshAccounts)
   const showError = useLauncher((s) => s.showError)
   const navigate = useNavigate()
 
   const [step, setStep] = useState<'conta' | 'offline' | 'servidor'>('conta')
+  const [noVulkan, setNoVulkan] = useState(false)
+  const light = noVulkan ? lightServer(servers) : undefined
+
+  // Uma checagem ao chegar na escolha: sem Vulkan, o servidor leve vem marcado no lugar de um Vulkan.
+  useEffect(() => {
+    const vulkan = servers.find((x) => x.group === 'Vulkan')
+    if (step !== 'servidor' || !vulkan) return
+    let live = true
+    backend()
+      .vulkanProblem(vulkan.id)
+      .then((bad) => {
+        if (!live || !bad) return
+        setNoVulkan(true)
+        const s = useLauncher.getState()
+        const leve = lightServer(s.servers)
+        if (leve && s.servers.find((x) => x.id === s.serverId)?.group === 'Vulkan') selectServer(leve.id)
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [step, servers, selectServer])
   const [busy, setBusy] = useState(false)
   const [name, setName] = useState('')
   const nameOk = /^[a-zA-Z0-9_]{3,16}$/.test(name)
@@ -177,7 +200,9 @@ export function OnboardingPage() {
             {step === 'servidor' && (
               <>
                 <h1 className="text-lg font-semibold">{t('Onde você quer jogar?')}</h1>
-                <p className="text-sm text-muted-foreground">{t('Dá para trocar a qualquer momento no Início.')}</p>
+                <p className="text-sm text-muted-foreground">
+                  {t('Os Vulkan costumam dar mais FPS em placas de vídeo atuais; os OpenGL rodam em qualquer placa.')} {t('Dá para trocar a qualquer momento no Início.')}
+                </p>
                 <div role="radiogroup" aria-label={t('Servidor')} className="flex flex-col gap-2">
                   {servers.map((sv) => (
                     <button
@@ -193,15 +218,24 @@ export function OnboardingPage() {
                     >
                       <ServerIcon server={sv} className="size-9" />
                       <span className="flex min-w-0 flex-col">
-                        <span className="text-sm font-semibold">{sv.name}</span>
-                        <span className="truncate text-xs text-muted-foreground">
-                          {sv.main ? `${t('Servidor principal')} · ` : ''}Minecraft {sv.mcVersion} · {sv.group}
+                        <span className="flex items-center gap-2 text-sm font-semibold">
+                          {sv.name}
+                          {sv.id === light?.id && <span className="rounded-sm bg-success-soft px-1.5 py-0.5 text-2xs font-medium text-success-fg">{t('Recomendado para o seu PC')}</span>}
+                        </span>
+                        <span className={cn('truncate text-xs', noVulkan && sv.group === 'Vulkan' ? 'text-warning-fg' : 'text-muted-foreground')}>
+                          {noVulkan && sv.group === 'Vulkan' ? t('Sua placa de vídeo não roda Vulkan') : `${sv.main ? `${t('Servidor principal')} · ` : ''}Minecraft ${sv.mcVersion} · ${sv.group}`}
                         </span>
                       </span>
                     </button>
                   ))}
                 </div>
-                <Button size="lg" onClick={() => navigate('/', { replace: true })}>
+                <Button
+                  size="lg"
+                  onClick={() => {
+                    void prefetchServer()
+                    navigate('/', { replace: true })
+                  }}
+                >
                   {t('Começar')}
                 </Button>
               </>

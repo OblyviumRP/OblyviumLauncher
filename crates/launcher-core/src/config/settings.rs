@@ -78,7 +78,7 @@ impl Config {
         LauncherSettings {
             discord_presence: self.read("launcher", "discordPresence").as_bool().unwrap_or(true),
             allow_prerelease: self.read("launcher", "allowPrerelease").as_bool().unwrap_or(false),
-            auto_connect: self.read("game", "autoConnectServer").as_bool().unwrap_or(false),
+            auto_connect: self.read("game", "autoConnectServer").as_bool().unwrap_or(true),
             launcher_on_play: on_play.unwrap_or(if hide { "tray" } else { "keep" }).to_string(),
             data_directory: self.read("launcher", "dataDirectory").as_str().unwrap_or_default().to_string(),
             background_updates: self.read("launcher", "backgroundUpdates").as_bool().unwrap_or(true),
@@ -266,10 +266,12 @@ mod tests {
     }
 
     #[test]
-    fn auto_connect_is_stored_as_auto_connect_server() {
+    fn auto_connect_defaults_on_but_a_saved_off_stays_off() {
         let mut c = config(json!({}));
-        c.set_launcher_setting("autoConnect", &json!(true)).unwrap();
-        assert_eq!(c.value()["settings"]["game"]["autoConnectServer"], true);
+        assert!(c.launcher_settings().auto_connect);
+        c.set_launcher_setting("autoConnect", &json!(false)).unwrap();
+        assert_eq!(c.value()["settings"]["game"]["autoConnectServer"], false);
+        assert!(!config(json!({"settings":{"game":{"autoConnectServer": false}}})).launcher_settings().auto_connect);
     }
 
     #[test]

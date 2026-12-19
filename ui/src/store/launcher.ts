@@ -2,6 +2,7 @@ import { toast } from 'sonner'
 import { create, type StoreApi } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { t, tn } from '@/i18n'
+import { downloadDetail } from '@/lib/download-detail'
 import { backend, UserError, type AdditionCounts, type AccountInfo, type CrashDraft, type FeedItem, type LaunchHandlers, type LogLine, type MissingFile, type ProfileInfo, type ServerInfo } from '@/backend'
 
 // Estado da interface. Tudo que é do launcher (servidores, perfis, contas, config)
@@ -108,6 +109,8 @@ type State = {
   /** Encerra o jogo (ou para a abertura) do alvo; sem alvo, o selecionado. */
   stopGame: (target?: string | null) => void
   verifyFiles: () => Promise<void>
+  /** Baixa o servidor selecionado antes do primeiro Jogar (fim das boas-vindas); o Jogar assume se clicarem no meio. */
+  prefetchServer: () => Promise<void>
   addTask: (t: Omit<Task, 'id' | 'startedAt' | 'status'> & { id?: string }) => string
   patchTask: (id: string, p: Partial<Task>) => void
   clearTasks: () => void
@@ -491,7 +494,7 @@ export const useLauncher = create<State>()(
             return
           }
           if (s.serverId && (await backend().vulkanProblem(s.serverId).catch(() => null))) {
-            const leve = s.servers.find((x) => x.group === 'OpenGL' && x.id.toLowerCase().includes('leve'))
+            const leve = lightServer(s.servers)
             const go = await get().confirm({
               title: t('Sua placa de vídeo não roda Vulkan'),
               body: leve ? t('O Windows não tem o Vulkan instalado para a sua placa de vídeo, então este modpack não abre. Use o {leve}, que roda em OpenGL.', { leve: leve.name }) : t('O Windows não tem o Vulkan instalado para a sua placa de vídeo, então este modpack não abre. Escolha um modpack OpenGL.'),
@@ -541,10 +544,12 @@ export const useLauncher = create<State>()(
                 set((st) => ({ launch: { ...st.launch, status: text } }))
                 if (!filesDone) get().patchTask(taskId, { detail: text })
               },
-              onProgress: ({ phase, percent }) => {
+              onProgress: (p) => {
+                const { phase, percent } = p
+                const detail = downloadDetail(p)
                 set((st) => ({ launch: { ...st.launch, progress: percent } }))
-                if (phase === 'java') get().patchTask(taskId, { title: 'Java', detail: t('Baixando Java'), progress: percent })
-                else if (!filesDone) get().patchTask(taskId, { title: gameTitle, progress: percent })
+                if (phase === 'java') get().patchTask(taskId, { title: 'Java', detail: detail ?? t('Baixando Java'), progress: percent })
+                else if (!filesDone) get().patchTask(taskId, { title: gameTitle, progress: percent, ...(detail ? { detail } : {}) })
               },
               onBlocked: (items) => {
                 const names = items.map((i) => i.title).join(', ')
@@ -631,6 +636,27 @@ export const useLauncher = create<State>()(
           offerFailureReport(set)
         } finally {
           verifying = false
+        }
+      },
+
+      prefetchServer: async () => {
+        await lastSelect
+        const id = get().serverId
+        const serv = get().servers.find((x) => x.id === id)
+        if (!id || !serv) return
+        // A tarefa só aparece se algo for baixado: com tudo no disco, o jogador não vê nada.
+        let taskId: string | null = null
+        const patch = (p: Partial<Task>) => taskId && get().patchTask(taskId, p)
+        try {
+          const ran = await backend().prefetchServer(id, (p) => {
+            taskId ??= get().addTask({ title: t('{name} · download', { name: serv.name }), detail: '', progress: null, kind: 'game' })
+            patch({ progress: p.percent, detail: downloadDetail(p) ?? t('Baixando arquivos') })
+          })
+          patch({ status: 'done', progress: 100, detail: ran ? t('Pronto para jogar') : t('Continua no Jogar'), finishedAt: Date.now() })
+        } catch (err) {
+          // O Jogar baixa de novo o que faltar: o erro fica só na tarefa.
+          console.error('[prefetch]', err)
+          patch({ status: 'error', detail: t('Falhou'), finishedAt: Date.now() })
         }
       },
 
@@ -809,6 +835,11 @@ export function countsText(c: AdditionCounts) {
   ]
     .filter(Boolean)
     .join(', ')
+}
+
+/** O servidor OpenGL "leve": o que roda em PC sem Vulkan. */
+export function lightServer(servers: ServerInfo[]) {
+  return servers.find((x) => x.group === 'OpenGL' && x.id.toLowerCase().includes('leve'))
 }
 
 export function isBusy(state: LaunchState) {

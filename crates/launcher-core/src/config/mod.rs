@@ -56,7 +56,7 @@ pub fn default_config(data_path: &Path) -> Value {
                 "resWidth": 1280,
                 "resHeight": 720,
                 "fullscreen": false,
-                "autoConnectServer": false,
+                "autoConnectServer": true,
                 "hideLauncherWhilePlaying": true,
                 "launcherOnPlay": null,
                 "maxRAM": null

@@ -20,7 +20,7 @@ type LoginReply = { account: AccountInfo; accounts: AccountsView }
 /** Eventos do Jogar e do Verificar (PlayEvent do Rust). */
 type PlayEvent =
   | { kind: 'status'; text: string }
-  | { kind: 'progress'; phase: LaunchProgress['phase']; percent: number; files: number }
+  | { kind: 'progress'; phase: LaunchProgress['phase']; percent: number; files: number; done: number; total: number; speed: number }
   | { kind: 'askJava'; major: number }
   | { kind: 'modsDisabled'; files: string[] }
   | { kind: 'blocked'; items: { title: string; type: ContentType }[] }
@@ -34,7 +34,7 @@ function playChannel(h: Partial<LaunchHandlers>): Channel<PlayEvent> {
   ch.onmessage = (e) => {
     switch (e.kind) {
       case 'status': h.onStatus?.(e.text); break
-      case 'progress': h.onProgress?.({ phase: e.phase, percent: e.percent, files: e.files }); break
+      case 'progress': h.onProgress?.({ phase: e.phase, percent: e.percent, files: e.files, done: e.done, total: e.total, speed: e.speed }); break
       case 'askJava':
         void Promise.resolve(h.askDownloadJava?.({ major: e.major }) ?? false)
           .catch(() => false)
@@ -389,6 +389,13 @@ export async function createTauriBackend(): Promise<Backend> {
         return await invoke<boolean>('verify_files', { events: playChannel(h) })
       } catch (e) {
         throw toUserError(e, 'Erro Durante a Verificação de Arquivos')
+      }
+    },
+    async prefetchServer(serverId, onProgress) {
+      try {
+        return await invoke<boolean>('prefetch_now', { serverId, events: playChannel({ onProgress }) })
+      } catch (e) {
+        throw toUserError(e, 'Erro Durante o Download de Arquivos')
       }
     },
     async memoryWarning(serverId, profileId) {

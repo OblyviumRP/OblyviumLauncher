@@ -72,9 +72,9 @@ pub async fn run(job: &Job<'_>, ev: &Events<'_>) -> Result<Report, String> {
     result
 }
 
-/// Atualizar em segundo plano: baixa o que falta da Mojang e da pasta comum do pack, poucos arquivos por vez,
+/// Atualizar em segundo plano: baixa o que falta da Mojang e da pasta comum do pack, `opts` arquivos por vez,
 /// e grava no mesmo cache de verificação que o Jogar usa. Não mexe na pasta do jogo (mods do perfil, conteúdo).
-pub async fn prefetch(job: &Job<'_>) -> Result<usize, String> {
+pub async fn prefetch(job: &Job<'_>, opts: &engine::Options, progress: &(dyn Fn(engine::Progress) + Sync)) -> Result<usize, String> {
     let common = job.data.join("common");
     let game_dir = instance::game_dir(job.data, job.profile, job.server.id())
         .ok_or_else(|| format!("Pasta inválida para o servidor {} no perfil {}.", job.server.id(), job.profile))?;
@@ -85,8 +85,7 @@ pub async fn prefetch(job: &Job<'_>) -> Result<usize, String> {
     let result = if bad.is_empty() || job.cancel.load(Relaxed) {
         Ok(0)
     } else {
-        let low = engine::Options { concurrency: 3, ..engine::Options::default() };
-        engine::download_all(job.client, &bad, &low, job.cancel, &|_| {}).await.map_err(|e| e.to_string()).map(|_| {
+        engine::download_all(job.client, &bad, opts, job.cancel, progress).await.map_err(|e| e.to_string()).map(|_| {
             verify::remember(&cache, &bad);
             bad.len()
         })
@@ -189,7 +188,7 @@ mod tests {
     }
 
     fn _prefetch_is_send(job: &Job<'_>) {
-        _assert_send(prefetch(job));
+        _assert_send(prefetch(job, &engine::Options::default(), &|_| {}));
     }
 
     // O Jogar roda dentro de um comando async do Tauri: o futuro precisa ser Send.

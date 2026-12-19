@@ -330,6 +330,14 @@ export function createMockBackend(): Backend {
     async reattachGame() {
       return null
     },
+    async prefetchServer(_serverId, onProgress) {
+      const total = 850 * 1024 * 1024
+      for (let p = 0; p <= 100; p += 5) {
+        await wait(300)
+        onProgress({ phase: 'download', percent: p, done: (total * p) / 100, total, speed: 4.2 * 1024 * 1024 })
+      }
+      return true
+    },
     async verifyFiles(h) {
       h.onStatus('Verificando arquivos…')
       for (let p = 0; p <= 100; p += 20) {

@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { verifyFiles, switchModpack, toastSuccess, launch, openGames, reattachGame } = vi.hoisted(() => ({ verifyFiles: vi.fn(), switchModpack: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn(), openGames: vi.fn(), reattachGame: vi.fn() }))
+const { verifyFiles, switchModpack, toastSuccess, launch, openGames, reattachGame, prefetchServer } = vi.hoisted(() => ({ verifyFiles: vi.fn(), switchModpack: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn(), openGames: vi.fn(), reattachGame: vi.fn(), prefetchServer: vi.fn() }))
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: toastSuccess, error: vi.fn(), warning: vi.fn() }) }))
 vi.mock('@/backend', () => ({
   UserError: class extends Error {},
-  backend: () => ({ verifyFiles, switchModpack, launch, openGames, reattachGame, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null }),
+  backend: () => ({ verifyFiles, switchModpack, launch, openGames, reattachGame, prefetchServer, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null }),
 }))
 
 const { useLauncher, reattachGames } = await import('./launcher')
@@ -51,6 +51,42 @@ describe('verifyFiles', () => {
     await first
     expect(verifyFiles).toHaveBeenCalledTimes(1)
     expect(toastSuccess).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('prefetchServer', () => {
+  const MB = 1024 * 1024
+  beforeEach(() => {
+    prefetchServer.mockReset()
+    useLauncher.setState({ tasks: [], servers: [{ id: 'rp', name: 'Oblyvium RP' } as never], serverId: 'rp' })
+  })
+
+  it('shows the download with its size and ends ready to play', async () => {
+    let seen = ''
+    prefetchServer.mockImplementation(async (_id: string, onProgress: (p: object) => void) => {
+      onProgress({ phase: 'download', percent: 14, done: 120 * MB, total: 850 * MB, speed: 4.2 * MB })
+      seen = useLauncher.getState().tasks[0].detail
+      return true
+    })
+    await useLauncher.getState().prefetchServer()
+    expect(prefetchServer).toHaveBeenCalledWith('rp', expect.any(Function))
+    expect(seen).toBe('120 de 850 MB · 4,2 MB/s · 3 min')
+    expect(useLauncher.getState().tasks[0]).toMatchObject({ status: 'done', detail: 'Pronto para jogar' })
+  })
+
+  it('adds no task when there was nothing to download', async () => {
+    prefetchServer.mockResolvedValue(true)
+    await useLauncher.getState().prefetchServer()
+    expect(useLauncher.getState().tasks).toEqual([])
+  })
+
+  it('hands over to Play without an error', async () => {
+    prefetchServer.mockImplementation(async (_id: string, onProgress: (p: object) => void) => {
+      onProgress({ phase: 'download', percent: 10, done: MB, total: 10 * MB, speed: MB })
+      return false
+    })
+    await useLauncher.getState().prefetchServer()
+    expect(useLauncher.getState().tasks[0]).toMatchObject({ status: 'done', detail: 'Continua no Jogar' })
   })
 })
 

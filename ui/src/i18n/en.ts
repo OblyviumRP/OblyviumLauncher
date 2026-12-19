@@ -771,4 +771,12 @@ export const en: Record<string, string> = {
   "Voltar à versão {version}": "Go back to version {version}",
   "beta": "beta",
   "instalada": "installed",
+  "Baixando arquivos": "Downloading files",
+  "Continua no Jogar": "Continues in Play",
+  "Os Vulkan costumam dar mais FPS em placas de vídeo atuais; os OpenGL rodam em qualquer placa.": "Vulkan servers usually give more FPS on current graphics cards; OpenGL ones run on any card.",
+  "Recomendado para o seu PC": "Recommended for your PC",
+  "menos de 1 min": "under 1 min",
+  "{done} de {total} MB": "{done} of {total} MB",
+  "{name} · download": "{name} · download",
+  "{n} min": "{n} min",
 }

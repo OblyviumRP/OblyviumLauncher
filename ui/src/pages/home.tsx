@@ -382,6 +382,7 @@ export function HomePage() {
                     <span className="font-mono text-muted-foreground">{task.progress != null ? `${Math.round(task.progress)}%` : '…'}</span>
                   </div>
                   <Progress value={task.progress ?? 0} label={task.title} />
+                  {task.detail && <span className="truncate text-xs text-muted-foreground">{task.detail}</span>}
                 </div>
               ))
             ) : (
