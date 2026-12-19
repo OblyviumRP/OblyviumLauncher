@@ -146,4 +146,25 @@ describe('reload with a game open', () => {
     expect(st.consoles['inst-0a1b2c3d'].profile?.name).toBe('Perfil')
     expect(st.consoles['inst-0a1b2c3d'].lines.map((l) => l.msg)).toEqual(['antes do reload', 'depois do reload'])
   })
+
+  it('does not bring back a game that closed while it was being picked up', async () => {
+    openGames.mockResolvedValue(['inst-0a1b2c3d'])
+    reattachGame.mockImplementation(async (_target, h) => {
+      h.onExit({ code: 0, started: false, crashReport: null, stoppedByPlayer: true })
+      return { target: 'inst-0a1b2c3d', profileId: null, startedAtMs: 5, started: true, lines: [] }
+    })
+    useLauncher.setState({ refreshInstances: async () => {}, games: {}, consoles: {}, launch: { ...useLauncher.getState().launch, state: 'idle', serverId: null } })
+    await reattachGames(useLauncher.setState, useLauncher.getState)
+    expect(useLauncher.getState().games).toEqual({})
+    expect(useLauncher.getState().launch.state).toBe('idle')
+  })
+
+  it('focuses the game opened last', async () => {
+    openGames.mockResolvedValue(['novo', 'velho'])
+    reattachGame.mockImplementation(async (target) => ({ target, profileId: null, startedAtMs: target === 'novo' ? 20 : 10, started: true, lines: [] }))
+    useLauncher.setState({ games: {}, consoles: {} })
+    await reattachGames(useLauncher.setState, useLauncher.getState)
+    expect(useLauncher.getState().launch.serverId).toBe('novo')
+    expect(useLauncher.getState().games).toEqual({ novo: 20, velho: 10 })
+  })
 })

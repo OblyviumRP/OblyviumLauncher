@@ -758,22 +758,33 @@ function gameEvents(set: StoreApi<State>['setState'], get: StoreApi<State>['getS
 /** Depois de um reload da janela: os jogos que seguem abertos voltam para o console e a barra, com o log de antes. */
 export async function reattachGames(set: StoreApi<State>['setState'], get: StoreApi<State>['getState']) {
   const b = backend()
+  let last: { target: string; profileId: string | null; startedAtMs: number } | null = null
   for (const target of await b.openGames().catch(() => [] as string[])) {
     // O console existe antes: linhas que chegam junto com a resposta não se perdem.
     set((st) => ({ consoles: { ...st.consoles, [target]: { profile: null, lines: [] } } }))
     const game = gameEvents(set, get, target)
-    const open = await b.reattachGame(target, { onLog: game.onLog, onExit: game.onExit, onStarted: () => game.onStarted(Date.now()) }).catch(() => null)
+    // O fim pode chegar antes da resposta: aí o jogo não volta como aberto.
+    let exited = false
+    const onExit: typeof game.onExit = (r) => {
+      exited = true
+      game.onExit(r)
+    }
+    const open = await b.reattachGame(target, { onLog: game.onLog, onExit, onStarted: () => game.onStarted(Date.now()) }).catch(() => null)
     if (!open) {
       set((st) => ({ consoles: Object.fromEntries(Object.entries(st.consoles).filter(([id]) => id !== target)) }))
       continue
     }
     const profile = open.profileId ? (b.profiles(target).find((p) => p.id === open.profileId) ?? null) : null
     set((st) => ({
-      launch: { ...st.launch, state: 'running', status: t('Jogando'), progress: null, serverId: target, profileId: open.profileId, startedAt: open.startedAtMs },
-      games: { ...st.games, [target]: open.startedAtMs },
+      games: exited ? st.games : { ...st.games, [target]: open.startedAtMs },
       consoles: { ...st.consoles, [target]: { profile, lines: [...open.lines.map((l) => toLogLine(l.stream, l.line)), ...(st.consoles[target]?.lines ?? [])].slice(-MAX_LOGS) } },
     }))
+    if (!exited && (!last || open.startedAtMs > last.startedAtMs)) last = open
   }
+  // O console e a barra focam o último aberto, como antes do reload.
+  const focus = last
+  if (focus && focus.target in get().games)
+    set((st) => ({ launch: { ...st.launch, state: 'running', status: t('Jogando'), progress: null, serverId: focus.target, profileId: focus.profileId, startedAt: focus.startedAtMs } }))
 }
 
 function offerFailureReport(set: (p: { crash: CrashDraft }) => void) {
