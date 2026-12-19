@@ -181,6 +181,10 @@ export type CrashDraft = {
   drops?: string[]
   /** O servidor expulsou ("[hh:mm:ss] motivo"): a tela só mostra o motivo, sem arquivos nem envio. */
   kick?: string
+  /** O que fazer com essa expulsão, pelo `kickHelp` da distribuição. */
+  kickHelp?: { text: string; label?: string; url?: string }
+  /** Causa provável da queda, lida no log: a tela diz o que fazer. Modpack do jogador vem só com ela, sem arquivos. */
+  cause?: 'memory' | 'java' | 'missingMod' | 'driver'
   update?: { from: string; to: string }
   failure?: { title: string; message: string }
 }
@@ -235,9 +239,12 @@ export type ChangelogRelease = { version: string; title: string; blocks: ({ type
 /** Erro para mostrar ao jogador. Título e mensagem são escritos em português e traduzidos aqui. */
 export class UserError extends Error {
   title: string
-  constructor(title: string, message: string, vars?: Record<string, string | number>) {
+  /** Qual erro foi, quando o backend diz (o login da Microsoft: `noProfile`, `under18`...). */
+  code?: string
+  constructor(title: string, message: string, vars?: Record<string, string | number>, code?: string) {
     super(t(message, vars))
     this.title = t(title, vars)
+    this.code = code
   }
 }
 
@@ -297,6 +304,8 @@ export interface Backend {
   verifyFiles(h: Pick<LaunchHandlers, 'onStatus' | 'onProgress' | 'onModsDisabled'>): Promise<boolean>
   /** Baixa o servidor antes do primeiro Jogar; `false` se não rodou (opção desligada, outra tarefa) ou o Jogar assumiu. */
   prefetchServer(serverId: string, onProgress: LaunchHandlers['onProgress']): Promise<boolean>
+  /** Bytes da Mojang e da pasta comum que ainda faltam no disco (sem os mods do perfil). */
+  missingDownload(serverId: string): Promise<number>
 
   // Conteúdo do perfil
   listContent(serverId: string, profileId: string, type: ContentType): Promise<ContentFile[]>
@@ -404,6 +413,8 @@ export interface Backend {
   /** Baixa, confere e abre o instalador do beta; a 5.x fecha em seguida. Rejeita com a mensagem para o jogador. */
   installBeta(onProgress: (percent: number) => void): Promise<void>
   openExternal(url: string): void
+  /** O convite do Discord da distribuição, para o "Precisa de ajuda?" dos erros; `null` sem convite. */
+  helpLink(): Promise<string | null>
   /** Manda o log (já sem tokens e sem a pasta do usuário) ao mclo.gs e devolve o link. */
   shareLog(text: string): Promise<string>
   showFile(path: string): void

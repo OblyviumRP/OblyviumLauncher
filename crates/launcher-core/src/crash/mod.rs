@@ -1,6 +1,7 @@
 //! Texto do relatório de falha (porta de `app/assets/js/crashreport.js`).
 use serde::{Deserialize, Serialize};
 
+pub mod cause;
 pub mod collect;
 pub mod net;
 pub mod text;

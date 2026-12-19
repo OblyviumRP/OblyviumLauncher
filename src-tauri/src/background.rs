@@ -113,6 +113,20 @@ pub async fn prefetch_now(app: AppHandle, state: State<'_, AppState>, server_id:
     Ok(!cancel.load(SeqCst))
 }
 
+/// O "Falta baixar" do Início: bytes da Mojang e da pasta comum que ainda não estão no disco. Não baixa nada.
+#[tauri::command]
+pub async fn missing_download(app: AppHandle, state: State<'_, AppState>, server_id: String) -> Result<u64, UserErr> {
+    let fail = |e: String| UserErr::new("Erro Durante a Verificação de Arquivos", e);
+    let Some(d) = commands::distro(&state) else { return Ok(0) };
+    let Some(server) = d.server(&server_id) else { return Ok(0) };
+    let data = play::data_dir(&state)?;
+    let client = download::client(&app.package_info().version.to_string()).map_err(|e| fail(e.to_string()))?;
+    let profile = commands::lock(&state).profiles(&server_id).selected;
+    let (endpoints, cache, cancel) = (mojang::Endpoints::default(), data.join("verify-cache.json"), AtomicBool::new(false));
+    let job = prepare::Job { client: &client, data: &data, server, profile: &profile, mojang: &endpoints, content: None, sources: None, mode: verify::Mode::Quick, cache: &cache, cancel: &cancel };
+    prepare::missing_bytes(&job).await.map_err(fail)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

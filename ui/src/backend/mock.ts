@@ -20,6 +20,8 @@ import {
 } from './types'
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** O download depois das boas-vindas já rodou: o Início para de mostrar "Falta baixar". */
+let prefetched = false
 const uid = () => Math.random().toString(16).slice(2, 10)
 
 const servers: ServerInfo[] = [
@@ -336,7 +338,11 @@ export function createMockBackend(): Backend {
         await wait(300)
         onProgress({ phase: 'download', percent: p, done: (total * p) / 100, total, speed: 4.2 * 1024 * 1024 })
       }
+      prefetched = true
       return true
+    },
+    async missingDownload() {
+      return prefetched ? 0 : 850 * 1024 * 1024
     },
     async verifyFiles(h) {
       h.onStatus('Verificando arquivos…')
@@ -494,6 +500,9 @@ export function createMockBackend(): Backend {
     changelog: async () => null,
     betaInvite: async () => null,
     async installBeta() {},
+    async helpLink() {
+      return 'https://discord.gg/oblyvium'
+    },
     openExternal(url) {
       window.open(url, '_blank', 'noopener')
     },

@@ -165,6 +165,13 @@ pub fn session_drops(game_dir: &Path, started_at_ms: i64) -> (Vec<String>, Optio
     read_log(&game_dir.join("logs").join("latest.log"), Some(started_at_ms)).map_or_else(Default::default, |l| (drops_from_log(&l), kick_from_log(&l)))
 }
 
+/// A causa provável da queda (`cause::probable_cause`) no `latest.log` desta sessão e no crash report.
+pub fn session_cause(game_dir: &Path, crash_report: Option<&Path>, started_at_ms: i64) -> Option<&'static str> {
+    let log = read_log(&game_dir.join("logs").join("latest.log"), Some(started_at_ms)).unwrap_or_default();
+    let report = crash_report.and_then(|p| fs::read_to_string(p).ok()).unwrap_or_default();
+    super::cause::probable_cause(&format!("{report}\n{log}"))
+}
+
 pub struct Pending {
     pub game_dir: PathBuf,
     pub server_id: String,
@@ -326,6 +333,17 @@ mod tests {
         });
         assert_eq!(r.files.len(), 1);
         assert_eq!(r.files[0].name, "hs_err_pid9.log");
+    }
+
+    #[test]
+    fn session_cause_reads_the_log_and_the_crash_report() {
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir_all(d.path().join("logs")).unwrap();
+        fs::write(d.path().join("logs/latest.log"), "[10:00:00] [main/INFO]: ok\n").unwrap();
+        assert_eq!(session_cause(d.path(), None, 0), None);
+        let report = d.path().join("crash.txt");
+        fs::write(&report, "java.lang.OutOfMemoryError: Java heap space").unwrap();
+        assert_eq!(session_cause(d.path(), Some(&report), 0), Some("memory"));
     }
 
     #[test]

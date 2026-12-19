@@ -730,20 +730,23 @@ fn sink(app: AppHandle, ev: Channel<PlayEvent>, info: ExitInfo) -> game::Sink {
         let rpc = state.play.game_rpc.load(SeqCst);
         match e {
             game::Event::Log { stderr, line } => watch.send(PlayEvent::Log { stream: if stderr { "stderr" } else { "stdout" }, line }),
-            // `launcherOnPlay` lido na hora, como na 5.x.
-            game::Event::Detected => match commands::lock(&state).launcher_settings().launcher_on_play.as_str() {
-                "tray" => {
-                    if let Err(e) = tray::hide_to_tray(app.clone()) {
-                        eprintln!("[jogo] não escondeu o launcher: {e}");
+            // `launcherOnPlay` lido na hora, como na 5.x; a trava da config solta antes de esconder a janela.
+            game::Event::Detected => {
+                let on_play = commands::lock(&state).launcher_settings().launcher_on_play;
+                match on_play.as_str() {
+                    "tray" => {
+                        if let Err(e) = tray::hide_to_tray(app.clone()) {
+                            eprintln!("[jogo] não escondeu o launcher: {e}");
+                        }
                     }
-                }
-                "minimize" => {
-                    if let Some(w) = app.get_webview_window("main") {
-                        let _ = w.minimize();
+                    "minimize" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.minimize();
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             game::Event::Started => {
                 if rpc && lock(&state.play.games).contains_key(&info.server_id) {
                     state.discord.details("Carregando jogo..");
@@ -950,7 +953,8 @@ pub async fn verify_files(app: AppHandle, state: State<'_, AppState>, events: Ch
 
 #[tauri::command]
 pub fn answer_java(state: State<'_, AppState>, accept: bool) {
-    if let Some(tx) = lock(&state.play.java_answer).take() {
+    let tx = lock(&state.play.java_answer).take();
+    if let Some(tx) = tx {
         let _ = tx.send(accept);
     }
 }

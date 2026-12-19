@@ -136,7 +136,7 @@ function setAvailability(mods: PackMod[], parentActive: boolean) {
 function toUserError(e: unknown, title: string): UserError {
   if (e && typeof e === 'object' && 'title' in e && 'message' in e) {
     const vars = 'vars' in e ? (e.vars as Record<string, string>) : undefined
-    return new UserError(String(e.title), String(e.message), vars)
+    return new UserError(String(e.title), String(e.message), vars, 'code' in e ? String(e.code) : undefined)
   }
   return new UserError(title, String(e))
 }
@@ -364,6 +364,9 @@ export async function createTauriBackend(): Promise<Backend> {
     // O convite é da 5.x: quem está aqui já usa o 6.0.
     betaInvite: async () => null,
     async installBeta() {},
+    async helpLink() {
+      return invoke<string | null>('help_link').catch(() => null)
+    },
     openExternal(url) {
       invoke('open_external', { url }).catch(fail('open_external'))
     },
@@ -397,6 +400,9 @@ export async function createTauriBackend(): Promise<Backend> {
       } catch (e) {
         throw toUserError(e, 'Erro Durante o Download de Arquivos')
       }
+    },
+    missingDownload(serverId) {
+      return invoke<number>('missing_download', { serverId })
     },
     async memoryWarning(serverId, profileId) {
       try {

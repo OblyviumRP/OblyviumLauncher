@@ -709,12 +709,10 @@ export const useLauncher = create<State>()(
         }
       },
       showError: (err, fallbackTitle = 'Algo deu errado') => {
-        if (err instanceof UserError) toast.error(err.title, { description: err.message })
-        else {
-          console.error(err)
-          toast.error(t(fallbackTitle), { description: err instanceof Error && err.message ? err.message : t('Tente de novo; se continuar, envie o relatório para a staff.') })
-
-        }
+        if (!(err instanceof UserError)) console.error(err)
+        const title = err instanceof UserError ? err.title : t(fallbackTitle)
+        const description = err instanceof Error && err.message ? err.message : t('Tente de novo; se continuar, envie o relatório para a staff.')
+        toast.error(title, { description, action: { label: t('Precisa de ajuda?'), onClick: () => void askForHelp(title, description) } })
       },
     }),
     {
@@ -840,6 +838,15 @@ export function countsText(c: AdditionCounts) {
 /** O servidor OpenGL "leve": o que roda em PC sem Vulkan. */
 export function lightServer(servers: ServerInfo[]) {
   return servers.find((x) => x.group === 'OpenGL' && x.id.toLowerCase().includes('leve'))
+}
+
+/** Copia o erro (com a versão do launcher) e abre o Discord da distribuição, para o jogador colar no canal de ajuda. */
+export async function askForHelp(title: string, message: string) {
+  const b = backend()
+  await navigator.clipboard.writeText(`${title}: ${message} (Oblyvium Launcher ${b.appVersion})`).catch(() => undefined)
+  const link = await b.helpLink()
+  if (link) b.openExternal(link)
+  toast.success(t('Erro copiado'), { description: link ? t('Cole no canal de ajuda do Discord.') : t('Cole quando pedir ajuda para a staff.') })
 }
 
 export function isBusy(state: LaunchState) {

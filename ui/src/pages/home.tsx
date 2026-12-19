@@ -10,7 +10,7 @@ import jormungandr from '@/assets/scene/jormungandr.webp'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Tooltip } from '@/components/ui/tooltip'
-import { t } from '@/i18n'
+import { locale, t } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
 import { playTimeLabel } from '@/lib/play-time'
 import { cn, formatDate } from '@/lib/utils'
@@ -267,6 +267,11 @@ export function HomePage() {
   const locked = useLauncher((s) => s.launch.state === 'preparing' || runOf(s, s.serverId) === 'running')
   const tasks = useLauncher(useShallow((s) => s.tasks.filter((x) => x.status === 'active')))
   const status = useServerStatus(server)
+  // Só com nada baixando: durante o download o painel já mostra o andamento.
+  const missing = useAsync(
+    () => (server?.kind === 'official' && tasks.length === 0 ? backend().missingDownload(server.id).catch(() => 0) : Promise.resolve(0)),
+    [server?.id, tasks.length],
+  ).data
   const packUpdate = useLauncher((s) => (s.serverId ? s.packUpdates[s.serverId] : undefined))
   const packSwitching = useLauncher((s) => s.packSwitch != null && s.packSwitch.id === s.serverId)
 
@@ -364,8 +369,8 @@ export function HomePage() {
           {server.kind === 'instance' ? <InstanceSheet key={server.id} server={server} /> : <ServerSheet key={server.address ?? server.id} server={server} status={status} />}
 
           <Panel
-            title={tasks.length ? t('Downloads') : t('Pronto para jogar')}
-            icon={tasks.length ? <Download /> : <CheckCircle2 />}
+            title={tasks.length ? t('Downloads') : missing ? t('Falta baixar') : t('Pronto para jogar')}
+            icon={tasks.length || missing ? <Download /> : <CheckCircle2 />}
             action={
               tasks.length > 0 && (
                 <Link to="/downloads" className="flex items-center gap-1 text-xs text-primary-light hover:underline">
@@ -388,10 +393,10 @@ export function HomePage() {
             ) : (
               <div className="flex flex-col gap-2 text-sm">
                 <span className="flex items-center gap-2.5">
-                  <span aria-hidden className="size-2 rounded-full bg-success-fg" />
-                  {t('Nada baixando agora')}
+                  <span aria-hidden className={cn('size-2 rounded-full', missing ? 'bg-warning-fg' : 'bg-success-fg')} />
+                  {missing ? t('Cerca de {n} MB do jogo', { n: Math.ceil(missing / 1024 / 1024).toLocaleString(locale()) }) : t('Nada baixando agora')}
                 </span>
-                <p className="text-muted-foreground">{t('Os arquivos do servidor são conferidos sempre que você joga.')}</p>
+                <p className="text-muted-foreground">{missing ? t('Baixa sozinho quando você clicar em Jogar.') : t('Os arquivos do servidor são conferidos sempre que você joga.')}</p>
               </div>
             )}
           </Panel>

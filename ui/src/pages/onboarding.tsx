@@ -1,9 +1,9 @@
-import { ArrowLeft, Loader2 } from 'lucide-react'
+import { ArrowLeft, ExternalLink, Loader2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import { backend } from '@/backend'
+import { backend, UserError } from '@/backend'
 import { OblyviumMark } from '@/components/shared/oblyvium-mark'
 import { PixelScene } from '@/components/shared/pixel-scene'
 import { artNotice, ServerIcon } from '@/components/shared/server-art'
@@ -25,6 +25,13 @@ function MicrosoftLogo() {
   )
 }
 
+/** O que fazer em cada recusa da Microsoft: o link certo; sem link, só jogar offline. */
+const LOGIN_FIX: Record<string, { label: string; url: string }> = {
+  noProfile: { label: 'Criar o perfil no Minecraft.net', url: 'https://www.minecraft.net/msaprofile/mygames/editprofile' },
+  noXboxAccount: { label: 'Criar o perfil Xbox', url: 'https://account.xbox.com/' },
+  under18: { label: 'Abrir a Família Microsoft', url: 'https://account.microsoft.com/family' },
+}
+
 export function OnboardingPage() {
   const [params] = useSearchParams()
   const adding = params.get('adicionar') === '1'
@@ -39,7 +46,10 @@ export function OnboardingPage() {
 
   const [step, setStep] = useState<'conta' | 'offline' | 'servidor'>('conta')
   const [noVulkan, setNoVulkan] = useState(false)
-  const light = noVulkan ? lightServer(servers) : undefined
+  // A memória do jogo vale para todos os servidores: PC abaixo do recomendado também leva ao leve.
+  const [ram] = useState(() => backend().gameSettings())
+  const lowRam = ram.systemRamGB > 0 && ram.systemRamGB < ram.ramRecommendedGB
+  const light = noVulkan || lowRam ? lightServer(servers) : undefined
 
   // Uma checagem ao chegar na escolha: sem Vulkan, o servidor leve vem marcado no lugar de um Vulkan.
   useEffect(() => {
@@ -61,6 +71,7 @@ export function OnboardingPage() {
     }
   }, [step, servers, selectServer])
   const [busy, setBusy] = useState(false)
+  const [loginError, setLoginError] = useState<UserError | null>(null)
   const [name, setName] = useState('')
   const nameOk = /^[a-zA-Z0-9_]{3,16}$/.test(name)
 
@@ -73,11 +84,14 @@ export function OnboardingPage() {
 
   const microsoft = async () => {
     setBusy(true)
+    setLoginError(null)
     try {
       const acc = await backend().loginMicrosoft()
       if (acc) done(acc.name)
     } catch (err) {
-      showError(err, t('Não foi possível entrar com a Microsoft'))
+      // A recusa da Microsoft fica na tela com o que fazer; o resto (rede, janela) segue no aviso.
+      if (err instanceof UserError && err.code) setLoginError(err)
+      else showError(err, t('Não foi possível entrar com a Microsoft'))
     } finally {
       setBusy(false)
     }
@@ -165,6 +179,18 @@ export function OnboardingPage() {
               <>
                 <h1 className="text-lg font-semibold">{adding ? t('Adicionar conta') : t('Entre na sua conta')}</h1>
                 <p className="text-sm text-muted-foreground">{t('Use a conta Microsoft que tem o Minecraft: Java Edition. A senha é digitada na janela da Microsoft, nunca aqui.')}</p>
+                {loginError && (
+                  <div role="alert" className="flex flex-col gap-2 rounded-md border border-danger-line bg-danger-soft p-3 text-sm">
+                    <span className="font-semibold">{loginError.title}</span>
+                    <span className="text-muted-foreground">{loginError.message}</span>
+                    {loginError.code && LOGIN_FIX[loginError.code] && (
+                      <Button size="sm" variant="secondary" className="self-start" onClick={() => backend().openExternal(LOGIN_FIX[loginError.code!].url)}>
+                        {t(LOGIN_FIX[loginError.code].label)} <ExternalLink />
+                      </Button>
+                    )}
+                    <span className="text-xs text-muted-foreground">{t('Enquanto isso, dá para entrar com Jogar offline nos servidores que aceitam.')}</span>
+                  </div>
+                )}
                 <Button size="xl" onClick={microsoft} disabled={busy}>
                   {busy ? <Loader2 className="animate-spin" /> : <MicrosoftLogo />} {busy ? t('Aguardando a Microsoft…') : t('Entrar com Microsoft')}
                 </Button>
@@ -203,6 +229,11 @@ export function OnboardingPage() {
                 <p className="text-sm text-muted-foreground">
                   {t('Os Vulkan costumam dar mais FPS em placas de vídeo atuais; os OpenGL rodam em qualquer placa.')} {t('Dá para trocar a qualquer momento no Início.')}
                 </p>
+                {lowRam && (
+                  <p className="text-sm text-warning-fg">
+                    {t('Seu PC tem {pc} GB de memória, abaixo dos {rec} GB recomendados. Feche programas pesados antes de jogar.', { pc: ram.systemRamGB, rec: ram.ramRecommendedGB })}
+                  </p>
+                )}
                 <div role="radiogroup" aria-label={t('Servidor')} className="flex flex-col gap-2">
                   {servers.map((sv) => (
                     <button

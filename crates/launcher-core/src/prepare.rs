@@ -75,11 +75,7 @@ pub async fn run(job: &Job<'_>, ev: &Events<'_>) -> Result<Report, String> {
 /// Atualizar em segundo plano: baixa o que falta da Mojang e da pasta comum do pack, `opts` arquivos por vez,
 /// e grava no mesmo cache de verificação que o Jogar usa. Não mexe na pasta do jogo (mods do perfil, conteúdo).
 pub async fn prefetch(job: &Job<'_>, opts: &engine::Options, progress: &(dyn Fn(engine::Progress) + Sync)) -> Result<usize, String> {
-    let common = job.data.join("common");
-    let game_dir = instance::game_dir(job.data, job.profile, job.server.id())
-        .ok_or_else(|| format!("Pasta inválida para o servidor {} no perfil {}.", job.server.id(), job.profile))?;
-    let mut targets = mojang::assets(job.client, job.mojang, &common, job.server.mc_version(), mojang::os(), mojang::node_arch()).await?;
-    targets.extend(only_under(files::pack(job.server, &common, &game_dir).assets, &common));
+    let targets = shared_files(job).await?;
     let cache = Mutex::new(VerifyCache::load(job.cache));
     let bad = blocking(|| verify::invalid_until(&targets, verify::Mode::Quick, &cache, &|_, _| {}, job.cancel));
     let result = if bad.is_empty() || job.cancel.load(Relaxed) {
@@ -94,6 +90,25 @@ pub async fn prefetch(job: &Job<'_>, opts: &engine::Options, progress: &(dyn Fn(
         eprintln!("[prepare] não gravou o cache de verificação: {e}");
     }
     result
+}
+
+/// Bytes que o `prefetch` baixaria agora (sem baixar nem gravar o cache): o "Falta baixar" do Início.
+/// Não conta os mods do perfil, que só o Jogar confere.
+pub async fn missing_bytes(job: &Job<'_>) -> Result<u64, String> {
+    let targets = shared_files(job).await?;
+    let cache = Mutex::new(VerifyCache::load(job.cache));
+    let bad = blocking(|| verify::invalid_until(&targets, verify::Mode::Quick, &cache, &|_, _| {}, job.cancel));
+    Ok(bad.iter().filter_map(|a| a.size).sum())
+}
+
+/// Os arquivos da Mojang e da pasta comum do pack: os que o segundo plano pode baixar sem tocar na pasta do jogo.
+async fn shared_files(job: &Job<'_>) -> Result<Vec<Asset>, String> {
+    let common = job.data.join("common");
+    let game_dir = instance::game_dir(job.data, job.profile, job.server.id())
+        .ok_or_else(|| format!("Pasta inválida para o servidor {} no perfil {}.", job.server.id(), job.profile))?;
+    let mut targets = mojang::assets(job.client, job.mojang, &common, job.server.mc_version(), mojang::os(), mojang::node_arch()).await?;
+    targets.extend(only_under(files::pack(job.server, &common, &game_dir).assets, &common));
+    Ok(targets)
 }
 
 /// Só os arquivos dentro de `dir` (a pasta comum): o resto é da pasta do jogo.
@@ -189,6 +204,7 @@ mod tests {
 
     fn _prefetch_is_send(job: &Job<'_>) {
         _assert_send(prefetch(job, &engine::Options::default(), &|_| {}));
+        _assert_send(missing_bytes(job));
     }
 
     // O Jogar roda dentro de um comando async do Tauri: o futuro precisa ser Send.

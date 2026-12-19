@@ -615,6 +615,9 @@ export function createElectronBackend(): Backend {
     async prefetchServer() {
       return false
     },
+    async missingDownload() {
+      return 0
+    },
     async prepareCrashReport() {
       const e = lastExit
       if (e == null || e.code == null || e.instance) return null
@@ -1599,6 +1602,9 @@ export function createElectronBackend(): Backend {
       } finally {
         ipcRenderer.removeListener('tauriBeta:progress', listener)
       }
+    },
+    async helpLink() {
+      return null
     },
     openExternal(url) {
       try {

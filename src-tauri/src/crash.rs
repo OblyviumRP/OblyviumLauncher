@@ -53,6 +53,35 @@ pub struct CrashDraft {
     /// O servidor expulsou (`[hh:mm:ss] motivo`): a tela só avisa o motivo, sem arquivos nem envio.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kick: Option<String>,
+    /// O que fazer com essa expulsão, pelo `kickHelp` da distribuição (a staff muda sem release do launcher).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kick_help: Option<KickHelp>,
+    /// A causa provável da queda (`memory`, `java`, `missingMod`, `driver`): a tela diz o que fazer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct KickHelp {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// A primeira regra do `kickHelp` (`[{match, text, label?, url?}]`) cujo `match` aparece no motivo, sem maiúsculas.
+/// Link só https; regra sem `match` ou `text` é ignorada.
+fn kick_help(rules: &Value, kick: &str) -> Option<KickHelp> {
+    let kick = kick.to_lowercase();
+    rules.as_array()?.iter().find_map(|r| {
+        let needle = r["match"].as_str().filter(|m| !m.is_empty())?.to_lowercase();
+        let text = r["text"].as_str()?;
+        kick.contains(&needle).then(|| {
+            let url = r["url"].as_str().filter(|u| u.starts_with("https://")).map(str::to_string);
+            KickHelp { text: text.into(), label: url.as_ref().and(r["label"].as_str()).map(str::to_string), url }
+        })
+    })
 }
 
 /// `relatorios.json`: quando saiu o último relatório de log e os hashes dos logs já enviados.
@@ -167,13 +196,23 @@ fn run_collect(j: Job) -> Report {
 }
 
 fn draft(server_id: String, code: i32, r: Report) -> CrashDraft {
-    CrashDraft { server_id, code, manual: false, log_hash: None, files: r.files, system: r.system, drops: None, failure: None, update: None, kick: None }
+    CrashDraft { server_id, code, manual: false, log_hash: None, files: r.files, system: r.system, drops: None, failure: None, update: None, kick: None, kick_help: None, cause: None }
 }
 
 #[tauri::command]
 pub async fn prepare_crash_report(app: AppHandle, state: State<'_, AppState>) -> Result<Option<CrashDraft>, ()> {
     let Some(e) = play::lock(&state.play.last_exit).clone() else { return Ok(None) };
-    let (Some(code), false) = (e.code, e.instance) else { return Ok(None) };
+    let Some(code) = e.code else { return Ok(None) };
+    // Modpack do jogador: a staff não ajuda ali, então sem relatório; só a causa provável, quando dá para ver.
+    if e.instance {
+        if code == 0 {
+            return Ok(None);
+        }
+        let (dir, report, at) = (e.game_dir.clone(), e.crash_report.clone(), e.started_at_ms);
+        let Some(cause) = blocking(move || collect::session_cause(&dir, report.as_deref(), at)).await.flatten() else { return Ok(None) };
+        let system = collect::system(String::new(), 0, vec![], vec![]);
+        return Ok(Some(CrashDraft { cause: Some(cause.into()), ..draft(e.server_id, code, Report { files: vec![], system }) }));
+    }
     let (drops, kick) = if code == 0 {
         let (dir, at) = (e.game_dir.clone(), e.started_at_ms);
         blocking(move || collect::session_drops(&dir, at)).await.unwrap_or_default()
@@ -183,7 +222,8 @@ pub async fn prepare_crash_report(app: AppHandle, state: State<'_, AppState>) ->
     if code == 0 && drops.is_empty() {
         let Some(kick) = kick else { return Ok(None) };
         let system = collect::system(String::new(), 0, vec![], vec![]);
-        return Ok(Some(CrashDraft { kick: Some(kick), ..draft(e.server_id, code, Report { files: vec![], system }) }));
+        let help = commands::distro(&state).and_then(|d| kick_help(&d.raw["kickHelp"], &kick));
+        return Ok(Some(CrashDraft { kick: Some(kick), kick_help: help, ..draft(e.server_id, code, Report { files: vec![], system }) }));
     }
     let (redactor, max_ram) = {
         let c = commands::lock(&state);
@@ -214,8 +254,11 @@ pub async fn prepare_crash_report(app: AppHandle, state: State<'_, AppState>) ->
     if !drops.is_empty() {
         report.files.insert(0, ReportFile { name: "queda.txt".into(), content: drop_file(&drops) });
     }
+    let (dir, crash_file, at) = (e.game_dir.clone(), e.crash_report.clone(), e.started_at_ms);
+    let cause = if drops.is_empty() { blocking(move || collect::session_cause(&dir, crash_file.as_deref(), at)).await.flatten() } else { None };
     let mut d = draft(e.server_id, code, report);
     d.drops = (!drops.is_empty()).then_some(drops);
+    d.cause = cause.map(str::to_string);
     Ok(Some(d))
 }
 
@@ -380,13 +423,29 @@ mod tests {
             failure: None,
             update: None,
             kick: None,
+            kick_help: None,
+            cause: None,
         }
+    }
+
+    #[test]
+    fn kick_help_picks_the_first_rule_that_matches_and_only_https_links() {
+        let rules = serde_json::json!([
+            { "match": "", "text": "vazia" },
+            { "match": "WHITELIST", "text": "Peça acesso no site.", "label": "Abrir o site", "url": "https://oblyvium.com.br/whitelist" },
+            { "match": "banido", "text": "Abra um recurso.", "label": "Recurso", "url": "http://inseguro" },
+        ]);
+        let h = kick_help(&rules, "[10:00:00] You are not whitelisted").unwrap();
+        assert_eq!(h, KickHelp { text: "Peça acesso no site.".into(), label: Some("Abrir o site".into()), url: Some("https://oblyvium.com.br/whitelist".into()) });
+        assert_eq!(kick_help(&rules, "Você foi banido"), Some(KickHelp { text: "Abra um recurso.".into(), label: None, url: None }));
+        assert_eq!(kick_help(&rules, "Servidor reiniciando"), None);
+        assert_eq!(kick_help(&serde_json::Value::Null, "x"), None);
     }
 
     #[test]
     fn crash_draft_json_matches_the_ui() {
         let v = serde_json::to_value(draft()).unwrap();
-        for k in ["drops", "failure", "manual", "logHash", "kick"] {
+        for k in ["drops", "failure", "manual", "logHash", "kick", "kickHelp", "cause"] {
             assert!(v.get(k).is_none(), "{k} não deveria sair: {v}");
         }
         assert_eq!(v["serverId"], "rp");

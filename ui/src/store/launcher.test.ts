@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { verifyFiles, switchModpack, toastSuccess, launch, openGames, reattachGame, prefetchServer } = vi.hoisted(() => ({ verifyFiles: vi.fn(), switchModpack: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn(), openGames: vi.fn(), reattachGame: vi.fn(), prefetchServer: vi.fn() }))
+const { verifyFiles, switchModpack, toastSuccess, launch, openGames, reattachGame, prefetchServer, openExternal, helpLink } = vi.hoisted(() => ({ verifyFiles: vi.fn(), switchModpack: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn(), openGames: vi.fn(), reattachGame: vi.fn(), prefetchServer: vi.fn(), openExternal: vi.fn(), helpLink: vi.fn() }))
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: toastSuccess, error: vi.fn(), warning: vi.fn() }) }))
 vi.mock('@/backend', () => ({
   UserError: class extends Error {},
-  backend: () => ({ verifyFiles, switchModpack, launch, openGames, reattachGame, prefetchServer, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null }),
+  backend: () => ({ appVersion: '6.0.0', openExternal, helpLink, verifyFiles, switchModpack, launch, openGames, reattachGame, prefetchServer, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null }),
 }))
 
-const { useLauncher, reattachGames } = await import('./launcher')
+const { useLauncher, reattachGames, askForHelp } = await import('./launcher')
 
 describe('verifyFiles', () => {
   beforeEach(() => {
@@ -51,6 +51,29 @@ describe('verifyFiles', () => {
     await first
     expect(verifyFiles).toHaveBeenCalledTimes(1)
     expect(toastSuccess).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('askForHelp', () => {
+  it('copies the error with the launcher version and opens the Discord invite', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    helpLink.mockResolvedValue('https://discord.gg/x')
+    await askForHelp('Erro ao abrir', 'Java não encontrado')
+    expect(writeText).toHaveBeenCalledWith('Erro ao abrir: Java não encontrado (Oblyvium Launcher 6.0.0)')
+    expect(openExternal).toHaveBeenCalledWith('https://discord.gg/x')
+    vi.unstubAllGlobals()
+  })
+
+  it('still copies when there is no invite', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    openExternal.mockReset()
+    helpLink.mockResolvedValue(null)
+    await askForHelp('a', 'b')
+    expect(writeText).toHaveBeenCalled()
+    expect(openExternal).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
 })
 

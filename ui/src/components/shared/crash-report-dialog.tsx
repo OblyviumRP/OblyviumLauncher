@@ -1,12 +1,38 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router'
 import { Dialog as DialogPrimitive } from 'radix-ui'
+import { backend, type CrashDraft } from '@/backend'
 import { Button } from '@/components/ui/button'
 import { DialogContent } from '@/components/ui/dialog'
 import { t } from '@/i18n'
-import { useLauncher } from '@/store/launcher'
+import { lightServer, useLauncher } from '@/store/launcher'
 
 function size(chars: number) {
   return chars >= 1024 ? `${Math.round(chars / 1024)} KB` : `${chars} B`
+}
+
+/** O que fazer em cada causa provável, e para onde o botão leva. */
+const CAUSES: Record<NonNullable<CrashDraft['cause']>, { hint: string; action?: { label: string; to: string } }> = {
+  memory: { hint: 'Faltou memória para o jogo. Feche programas pesados ou ajuste a memória do jogo nas configurações.', action: { label: 'Abrir configurações', to: '/configuracoes' } },
+  java: { hint: 'Este Minecraft precisa de outro Java. Nas configurações, deixe o launcher escolher o Java sozinho.', action: { label: 'Abrir configurações', to: '/configuracoes' } },
+  missingMod: { hint: 'Um mod precisa de outro que não está instalado. O log mostra qual falta; adicione ele em Mods.', action: { label: 'Ver o log', to: '/console' } },
+  driver: { hint: 'O driver da placa de vídeo derrubou o jogo. Atualize o driver no site da NVIDIA, AMD ou Intel.' },
+}
+
+function CauseHint({ cause, onGo }: { cause: NonNullable<CrashDraft['cause']>; onGo: (to: string) => void }) {
+  const c = CAUSES[cause]
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-sm border border-warning-fg/40 bg-sidebar p-2.5 text-sm">
+      <span>
+        <span className="font-semibold">{t('Causa provável:')}</span> {t(c.hint)}
+      </span>
+      {c.action && (
+        <Button variant="secondary" onClick={() => onGo(c.action!.to)}>
+          {t(c.action.label)}
+        </Button>
+      )}
+    </div>
+  )
 }
 
 export function CrashReportDialog() {
@@ -17,6 +43,11 @@ export function CrashReportDialog() {
   const selectServer = useLauncher((s) => s.selectServer)
   const [description, setDescription] = useState('')
   const [sending, setSending] = useState(false)
+  const navigate = useNavigate()
+  const go = (to: string) => {
+    close()
+    navigate(to)
+  }
 
   async function submit() {
     setSending(true)
@@ -25,7 +56,7 @@ export function CrashReportDialog() {
     if (ok) setDescription('')
   }
 
-  const leve = servers.find((x) => x.group === 'OpenGL' && x.id.toLowerCase().includes('leve'))
+  const leve = lightServer(servers)
   const drops = crash?.drops ?? []
   const update = crash?.update
   const failure = crash?.failure
@@ -37,7 +68,29 @@ export function CrashReportDialog() {
       <DialogPrimitive.Root open onOpenChange={(open) => !open && close()}>
         <DialogContent className="max-w-xl" title={t('O servidor te desconectou')} description={t('A sua conexão não caiu: o servidor encerrou a partida e disse o motivo.')}>
           <p className="rounded-sm border border-border-2 bg-sidebar p-2.5 font-mono text-xs">{crash.kick}</p>
-          {textures && <p className="text-sm">{t('Quando o jogo perguntar sobre o pacote de texturas do servidor, clique em Sim. Sem ele não dá para jogar.')}</p>}
+          {textures && !crash.kickHelp && <p className="text-sm">{t('Quando o jogo perguntar sobre o pacote de texturas do servidor, clique em Sim. Sem ele não dá para jogar.')}</p>}
+          {crash.kickHelp && <p className="text-sm">{crash.kickHelp.text}</p>}
+          <div className="flex justify-end gap-2">
+            {crash.kickHelp?.url && (
+              <Button variant="secondary" onClick={() => backend().openExternal(crash.kickHelp!.url!)}>
+                {crash.kickHelp.label ?? t('Abrir')}
+              </Button>
+            )}
+            <Button onClick={close} autoFocus>
+              {t('Entendi')}
+            </Button>
+          </div>
+        </DialogContent>
+      </DialogPrimitive.Root>
+    )
+  }
+
+  // Modpack do jogador: sem relatório para a staff, só a causa provável.
+  if (crash?.cause && crash.files.length === 0) {
+    return (
+      <DialogPrimitive.Root open onOpenChange={(open) => !open && close()}>
+        <DialogContent className="max-w-xl" title={t('O jogo fechou com erro')} description={t('Pelo log, dá para ver o que aconteceu.')}>
+          <CauseHint cause={crash.cause} onGo={go} />
           <div className="flex justify-end">
             <Button onClick={close} autoFocus>
               {t('Entendi')}
@@ -73,7 +126,8 @@ export function CrashReportDialog() {
               ))}
             </ul>
           )}
-          {suggestLeve && (
+          {crash.cause && <CauseHint cause={crash.cause} onGo={go} />}
+          {suggestLeve && crash.cause !== 'missingMod' && (
             <div className="flex items-center justify-between gap-3 rounded-sm border border-border-2 bg-sidebar p-2.5 text-sm">
               <span>{t('Se o jogo fecha sempre, o seu PC pode não aguentar este modpack. O {leve} pesa menos e costuma abrir onde os outros fecham.', { leve: leve.name })}</span>
               <Button variant="secondary" disabled={sending} onClick={() => selectServer(leve.id)}>

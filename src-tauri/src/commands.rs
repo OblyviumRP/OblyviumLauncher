@@ -307,11 +307,14 @@ pub struct UserErr {
     /// Valores que a tela põe no texto depois de traduzir (`{title}`).
     #[serde(skip_serializing_if = "Option::is_none")]
     vars: Option<std::collections::BTreeMap<&'static str, String>>,
+    /// Qual erro foi, para a tela mostrar o que fazer (hoje só no login da Microsoft).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 impl UserErr {
     pub(crate) fn new(title: &str, message: impl Into<String>) -> Self {
-        UserErr { title: title.into(), message: message.into(), vars: None }
+        UserErr { title: title.into(), message: message.into(), vars: None, code: None }
     }
 
     pub(crate) fn title(&self) -> &str {
@@ -335,7 +338,14 @@ impl UserErr {
 
 impl From<microsoft::AuthError> for UserErr {
     fn from(e: microsoft::AuthError) -> Self {
-        UserErr::new(e.title(), e.description())
+        let code = match e.code {
+            microsoft::ErrorCode::NoProfile => "noProfile",
+            microsoft::ErrorCode::NoXboxAccount => "noXboxAccount",
+            microsoft::ErrorCode::XblBanned => "xblBanned",
+            microsoft::ErrorCode::Under18 => "under18",
+            microsoft::ErrorCode::Unknown => "unknown",
+        };
+        UserErr { code: Some(code), ..UserErr::new(e.title(), e.description()) }
     }
 }
 
@@ -493,6 +503,13 @@ fn env_url(var: &str, default: &str) -> String {
     std::env::var(var).unwrap_or_else(|_| default.to_string())
 }
 
+/// O convite do Discord da distribuição (`discord.inviteUrl`, só https): o "Precisa de ajuda?" dos erros.
+#[tauri::command]
+pub fn help_link(state: State<'_, AppState>) -> Option<String> {
+    let d = distro(&state)?;
+    d.raw["discord"]["inviteUrl"].as_str().filter(|u| u.starts_with("https://")).map(str::to_string)
+}
+
 #[tauri::command]
 pub async fn server_status(state: State<'_, AppState>, server_id: String) -> Result<Option<status::Status>, String> {
     let address = distro(&state).and_then(|d| d.server(&server_id).and_then(|s| s.raw["address"].as_str().map(str::to_string)));
@@ -623,6 +640,14 @@ mod tests {
         migrate_server_ids(&mut c, &d);
         assert!(data.join("instances/oblyvium/saves/Mundo").is_dir());
         assert!(!data.join("instances/oblyvium-26.3").exists());
+    }
+
+    #[test]
+    fn a_microsoft_error_tells_the_screen_which_one_it_was() {
+        let e = launcher_core::auth::microsoft::AuthError { code: launcher_core::auth::microsoft::ErrorCode::Under18, status: Some(400) };
+        let v = serde_json::to_value(super::UserErr::from(e)).unwrap();
+        assert_eq!(v["code"], "under18");
+        assert!(serde_json::to_value(super::UserErr::new("a", "b")).unwrap().get("code").is_none());
     }
 
     #[test]

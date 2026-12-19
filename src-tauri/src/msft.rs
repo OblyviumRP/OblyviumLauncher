@@ -39,7 +39,8 @@ impl<T> Reply<T> {
     }
 
     fn send(&self, v: T) {
-        if let Some(tx) = self.0.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        let tx = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(tx) = tx {
             let _ = tx.send(v);
         }
     }
