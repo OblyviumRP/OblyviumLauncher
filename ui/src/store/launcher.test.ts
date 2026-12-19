@@ -1,0 +1,149 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { verifyFiles, switchModpack, toastSuccess, launch, openGames, reattachGame } = vi.hoisted(() => ({ verifyFiles: vi.fn(), switchModpack: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn(), openGames: vi.fn(), reattachGame: vi.fn() }))
+
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: toastSuccess, error: vi.fn(), warning: vi.fn() }) }))
+vi.mock('@/backend', () => ({
+  UserError: class extends Error {},
+  backend: () => ({ verifyFiles, switchModpack, launch, openGames, reattachGame, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null }),
+}))
+
+const { useLauncher, reattachGames } = await import('./launcher')
+
+describe('verifyFiles', () => {
+  beforeEach(() => {
+    verifyFiles.mockReset()
+    toastSuccess.mockReset()
+    useLauncher.setState({ tasks: [], servers: [], serverId: null })
+  })
+
+  it('does not claim success when the backend did not run it', async () => {
+    verifyFiles.mockResolvedValue(false)
+    await useLauncher.getState().verifyFiles()
+    expect(toastSuccess).not.toHaveBeenCalled()
+    expect(useLauncher.getState().tasks[0].detail).not.toBe('Arquivos verificados')
+  })
+
+  it('says how many files the repair fixed', async () => {
+    verifyFiles.mockImplementation(async (h) => {
+      h.onProgress({ phase: 'download', percent: 50, files: 0 })
+      h.onProgress({ phase: 'download', percent: 100, files: 2 })
+      h.onProgress({ phase: 'java', percent: 100, files: 1 })
+      return true
+    })
+    await useLauncher.getState().verifyFiles()
+    expect(toastSuccess).toHaveBeenCalledWith('3 arquivos corrigidos', expect.anything())
+    expect(useLauncher.getState().tasks[0].detail).toBe('3 arquivos corrigidos')
+  })
+
+  it('says everything is fine when nothing was downloaded', async () => {
+    verifyFiles.mockResolvedValue(true)
+    await useLauncher.getState().verifyFiles()
+    expect(toastSuccess).toHaveBeenCalledWith('Tudo certo', expect.anything())
+  })
+
+  it('ignores a second click while one is running', async () => {
+    let finish: (v: boolean) => void = () => {}
+    verifyFiles.mockReturnValue(new Promise<boolean>((r) => (finish = r)))
+    const first = useLauncher.getState().verifyFiles()
+    await useLauncher.getState().verifyFiles()
+    finish(true)
+    await first
+    expect(verifyFiles).toHaveBeenCalledTimes(1)
+    expect(toastSuccess).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('launchGame', () => {
+  it('starts one launch when Play is clicked twice', async () => {
+    let finish: (v: boolean) => void = () => {}
+    launch.mockReturnValue(new Promise<boolean>((r) => (finish = r)))
+    useLauncher.setState({ tasks: [], servers: [], serverId: 's', accountId: 'a' })
+    const first = useLauncher.getState().launchGame()
+    await useLauncher.getState().launchGame()
+    finish(true)
+    await first
+    expect(launch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps each open game log apart, with the profile it opened with', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    vi.stubGlobal('window', globalThis)
+    const handlers: Record<string, { onLog: (l: { stream: 'stdout'; line: string }) => void; onStarted: () => void }> = {}
+    launch.mockImplementation(async (h) => {
+      handlers[useLauncher.getState().serverId!] = h
+      h.onStarted()
+      return true
+    })
+    const profile = (name: string) => [{ id: 'p', name, icon: 'x', isDefault: false }] as never
+    useLauncher.setState({ launch: { ...useLauncher.getState().launch, state: 'idle' }, tasks: [], servers: [], games: {}, consoles: {}, accountId: 'a', serverId: 'a1', profileId: 'p', profiles: profile('Perfil A') })
+    await useLauncher.getState().launchGame()
+    useLauncher.setState({ serverId: 'b1', profiles: profile('Perfil B') })
+    await useLauncher.getState().launchGame()
+    handlers.a1.onLog({ stream: 'stdout', line: 'linha do A' })
+    handlers.b1.onLog({ stream: 'stdout', line: 'linha do B' })
+    vi.runAllTimers()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    const { consoles } = useLauncher.getState()
+    expect(consoles.a1.lines.map((l) => l.msg)).toEqual(['linha do A'])
+    expect(consoles.b1.lines.map((l) => l.msg)).toEqual(['linha do B'])
+    expect(consoles.a1.profile?.name).toBe('Perfil A')
+  })
+})
+
+describe('modpack switch waiting for files', () => {
+  beforeEach(() => {
+    useLauncher.setState({ tasks: [], missing: null })
+    useLauncher.setState({ refreshServers: () => {} })
+  })
+
+  it('marks the files dialog as a switch, not an install', async () => {
+    switchModpack.mockResolvedValue([{ project: 'Fechado', fileName: 'f.jar', pageUrl: '', folder: 'mods', fingerprint: 1, hash: '' }])
+    expect(await useLauncher.getState().switchModpack('a', 'Pack', 'v2')).toBe(false)
+    expect(useLauncher.getState().missing?.switch).toBe(true)
+  })
+
+  it('shows which modpack is switching and clears its update mark at the end', async () => {
+    let finish!: (files: never[]) => void
+    switchModpack.mockReturnValue(new Promise((r) => (finish = r)))
+    useLauncher.setState({ packUpdates: { a: '1.3.0' } })
+    const running = useLauncher.getState().switchModpack('a', 'Pack', 'v2', '1.3.0')
+    expect(useLauncher.getState().packSwitch).toMatchObject({ id: 'a', to: '1.3.0' })
+    finish([])
+    expect(await running).toBe(true)
+    expect(useLauncher.getState().packSwitch).toBeNull()
+    expect(useLauncher.getState().packUpdates).toEqual({})
+  })
+
+  it('counts each close so the page can reload what is missing', () => {
+    const before = useLauncher.getState().missingClosed
+    useLauncher.getState().openMissing({ id: 'a', title: 'Pack', files: [] })
+    useLauncher.getState().closeMissing()
+    expect(useLauncher.getState().missingClosed).toBe(before + 1)
+  })
+})
+
+describe('reload with a game open', () => {
+  it('brings the open game back with its earlier log and keeps the new lines coming', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    vi.stubGlobal('window', globalThis)
+    let handlers: { onLog: (l: { stream: 'stdout'; line: string }) => void } | null = null
+    openGames.mockResolvedValue(['inst-0a1b2c3d'])
+    reattachGame.mockImplementation(async (_target, h) => {
+      handlers = h
+      return { target: 'inst-0a1b2c3d', profileId: 'p', startedAtMs: 5, started: true, lines: [{ stream: 'stdout', line: 'antes do reload' }] }
+    })
+    useLauncher.setState({ games: {}, consoles: {} })
+    await reattachGames(useLauncher.setState, useLauncher.getState)
+    handlers!.onLog({ stream: 'stdout', line: 'depois do reload' })
+    vi.runAllTimers()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    const st = useLauncher.getState()
+    expect(st.games).toEqual({ 'inst-0a1b2c3d': 5 })
+    expect(st.launch.serverId).toBe('inst-0a1b2c3d')
+    expect(st.consoles['inst-0a1b2c3d'].profile?.name).toBe('Perfil')
+    expect(st.consoles['inst-0a1b2c3d'].lines.map((l) => l.msg)).toEqual(['antes do reload', 'depois do reload'])
+  })
+})

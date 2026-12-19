@@ -131,7 +131,7 @@ function inst(id: string) {
   return i
 }
 
-const LOADER_LABEL: Record<string, string> = { vanilla: 'Vanilla', fabric: 'Fabric', forge: 'Forge' }
+const LOADER_LABEL: Record<string, string> = { vanilla: 'Vanilla', fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge' }
 
 function iconUrl(i: any): string | null {
   const p = Instancias.iconPath(dataDir(), i)
@@ -605,11 +605,23 @@ export function createElectronBackend(): Backend {
     stop() {
       LaunchService.stop()
     },
+    // A 5.x não sobrevive a um reload da janela com o jogo aberto.
+    async openGames() {
+      return []
+    },
+    async reattachGame() {
+      return null
+    },
     async prepareCrashReport() {
       const e = lastExit
       if (e == null || e.code == null || e.instance) return null
-      const drops: string[] = e.code === 0 ? await CrashReport.sessionDrops(e.gameDir, e.startedAt) : []
-      if (e.code === 0 && drops.length === 0) return null
+      const { drops, kick }: { drops: string[]; kick: string | null } =
+        e.code === 0 ? await CrashReport.sessionDrops(e.gameDir, e.startedAt) : { drops: [], kick: null }
+      if (e.code === 0 && drops.length === 0) {
+        if (kick == null) return null
+        const system = { os: '', java: '', totalRamMb: 0, maxRamMb: 0, mods: [], gpus: [] }
+        return { serverId: e.serverId, code: e.code, files: [], system, kick } as CrashDraft
+      }
       let maxRam: string | null = null
       try {
         maxRam = ConfigManager.getMaxRAM(e.configKey)
@@ -1045,7 +1057,7 @@ export function createElectronBackend(): Backend {
       })
       return res.canceled || res.filePaths.length === 0 ? null : (res.filePaths[0] as string)
     },
-    describeAdditions(file) {
+    async describeAdditions(file) {
       try {
         const d = Adicoes.describe(file)
         const target = distro?.getServerById(d.server.id)
@@ -1150,6 +1162,19 @@ export function createElectronBackend(): Backend {
         throw instanceError(err, 'Não foi possível instalar o modpack')
       }
     },
+    // A 5.x não instala modpack do CurseForge: nada fica pendente.
+    modpackVersions: async () => [],
+    instanceVersions: async () => ({ versions: [], installed: '', update: null, backup: null, switching: false }),
+    switchModpack: async () => {
+      throw new UserError('Não foi possível trocar a versão', 'Disponível só no 6.0')
+    },
+    revertModpack: async () => {
+      throw new UserError('Não foi possível trocar a versão', 'Disponível só no 6.0')
+    },
+    modpackMissing: async () => [],
+    takeDownloads: async () => [],
+    cancelModpack: async () => undefined,
+    pendingModpacks: async () => [],
     async exportMrpack(id, versionId) {
       const i = inst(id)
       const res = await remote.dialog.showSaveDialog(remote.getCurrentWindow(), {
@@ -1168,6 +1193,8 @@ export function createElectronBackend(): Backend {
     instanceSettings(id) {
       return mapInstanceSettings(inst(id))
     },
+    // A 5.x não conta o tempo dos servidores oficiais.
+    playTimeMs: (id) => (instCache.some((x) => x.id === id) ? mapInstanceSettings(inst(id)).playTimeMs : 0),
     async updateInstance(id, patch) {
       if ((patch.mcVersion !== undefined || patch.loader !== undefined || patch.loaderVersion !== undefined) && selectedInstance === id && (LaunchService.isBusy() || LaunchService.isRunning())) {
         throw new UserError('Jogo aberto', 'Feche o jogo antes de trocar a versão.')
@@ -1275,6 +1302,10 @@ export function createElectronBackend(): Backend {
         autoConnect: ConfigManager.getAutoConnect(),
         launcherOnPlay: ConfigManager.getLauncherOnPlay(),
         dataDirectory: ConfigManager.getDataDirectory(),
+        // A 5.x não baixa em segundo plano.
+        backgroundUpdates: false,
+        shareLogWarned: false,
+        allowMultipleGames: false,
       }
     },
     setLauncherSetting(key, value) {
@@ -1314,7 +1345,13 @@ export function createElectronBackend(): Backend {
         width: ConfigManager.getGameWidth(),
         height: ConfigManager.getGameHeight(),
         fullscreen: ConfigManager.getFullscreen(),
+        // A 5.x não tem predefinições: tudo é Personalizado.
+        performancePreset: 'custom',
+        suggestedPreset: 'custom',
       }
+    },
+    async setPerformancePreset() {
+      return this.gameSettings()
     },
     setGameSetting(key, value) {
       if (key === 'maxRamGB') ConfigManager.setGlobalMaxRAM(Number(value))
@@ -1543,6 +1580,9 @@ export function createElectronBackend(): Backend {
       } catch {
         return null
       }
+    },
+    shareLog: async () => {
+      throw new UserError('Não disponível', 'Compartilhar log só existe no launcher 6.0.')
     },
     betaInvite() {
       return ipcRenderer.invoke('tauriBeta:check').catch(() => null)

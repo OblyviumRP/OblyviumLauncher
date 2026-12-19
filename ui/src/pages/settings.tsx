@@ -8,6 +8,7 @@ import { logoutAccount } from '@/components/layout/account-switcher'
 import { Avatar } from '@/components/shared/avatar'
 import { OblyviumMark } from '@/components/shared/oblyvium-mark'
 import { Card } from '@/components/shared/page'
+import { PresetPicker } from '@/components/shared/preset-picker'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -46,7 +47,7 @@ function Row({ title, description, children, htmlFor }: { title: string; descrip
   )
 }
 
-type BoolKey = 'discordPresence' | 'allowPrerelease' | 'autoConnect'
+type BoolKey = 'discordPresence' | 'allowPrerelease' | 'autoConnect' | 'backgroundUpdates' | 'allowMultipleGames'
 
 // Rótulos em português; traduzidos na hora de mostrar.
 const onPlayOptions: { value: LauncherSettings['launcherOnPlay']; label: string; hint: string }[] = [
@@ -91,6 +92,19 @@ function GameSettingsSection() {
     <div className="flex flex-col">
       <p className="border-b border-border py-3.5 text-sm text-muted-foreground">{t('Estas opções valem para todos os servidores. O Java fica por servidor, em Gerenciar → Configurações.')}</p>
       <div className="flex flex-col gap-3 border-b border-border py-4">
+        <span className="text-sm font-medium">{t('Desempenho')}</span>
+        <PresetPicker
+          value={g.performancePreset}
+          suggested={g.suggestedPreset}
+          systemGb={g.systemRamGB}
+          onPick={async (id) => {
+            const next = await backend().setPerformancePreset(id)
+            setRam(next.maxRamGB)
+            setRev((r) => r + 1)
+          }}
+        />
+      </div>
+      <div className="flex flex-col gap-3 border-b border-border py-4">
         <div className="flex items-baseline justify-between">
           <span className="text-sm font-medium">{t('Memória máxima')}</span>
           <motion.span key={ram} initial={{ y: -6, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="font-mono text-base text-primary-fg">
@@ -111,12 +125,12 @@ function GameSettingsSection() {
         <div className="flex flex-wrap items-end gap-2">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             {t('Largura')}
-            <Input inputMode="numeric" value={w} onChange={(e) => setW(e.target.value.replace(/\D/g, ''))} onBlur={() => set('width', Number(w))} className="w-24 font-mono" disabled={g.fullscreen} />
+            <Input inputMode="numeric" value={w} onChange={(e) => setW(e.target.value.replace(/\D/g, ''))} onBlur={() => (Number(w) > 0 ? set('width', Number(w)) : setW(String(g.width)))} className="w-24 font-mono" disabled={g.fullscreen} />
           </label>
           <span className="pb-2 text-muted-2">×</span>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             {t('Altura')}
-            <Input inputMode="numeric" value={h} onChange={(e) => setH(e.target.value.replace(/\D/g, ''))} onBlur={() => set('height', Number(h))} className="w-24 font-mono" disabled={g.fullscreen} />
+            <Input inputMode="numeric" value={h} onChange={(e) => setH(e.target.value.replace(/\D/g, ''))} onBlur={() => (Number(h) > 0 ? set('height', Number(h)) : setH(String(g.height)))} className="w-24 font-mono" disabled={g.fullscreen} />
           </label>
           <label className="ml-auto flex items-center gap-2 pb-1.5 text-sm">
             {t('Abrir o jogo em tela cheia')} <Switch checked={g.fullscreen} onCheckedChange={(v) => set('fullscreen', v)} />
@@ -317,7 +331,9 @@ export function SettingsPage() {
               />
             </Row>
             <SwitchRow k="autoConnect" title={t('Entrar direto no servidor')} description={t('Ao abrir o jogo, conecta no endereço do servidor selecionado.')} settings={settings} onChange={bump} />
+            <SwitchRow k="allowMultipleGames" title={t('Abrir mais de um jogo ao mesmo tempo')} description={t('Deixa jogar modpacks diferentes juntos. O mesmo modpack abre uma vez só, e os do Oblyvium, um por vez.')} settings={settings} onChange={bump} />
             <SwitchRow k="discordPresence" title={t('Discord Rich Presence')} description={t('Mostra no Discord o servidor em que você está jogando.')} settings={settings} onChange={bump} />
+            <SwitchRow k="backgroundUpdates" title={t('Baixar atualizações dos servidores em segundo plano')} description={t('Com o launcher aberto e o jogo fechado, baixa a nova versão dos servidores oficiais para o Jogar ficar mais rápido.')} settings={settings} onChange={bump} />
             <Row title={t('Pasta de dados')} description={<span className="break-all font-mono">{settings.dataDirectory}</span>}>
               <Button variant="secondary" onClick={() => backend().openDataFolder()}>
                 <FolderOpen /> {t('Abrir')}

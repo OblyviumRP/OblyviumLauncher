@@ -191,6 +191,20 @@ test('dropsFromLog pega só as quedas, sem reinício, whitelist nem saída pelo 
     assert.deepStrictEqual(CrashReport.dropsFromLog(null), [])
 })
 
+test('expulsão do servidor não é queda: vira o aviso com o motivo', () => {
+    const line = (t, r) => `[${t}] [Render thread/WARN]: Client disconnected with reason: ${r}`
+    const kicks = [line('00:30:55', 'O Oblyvium precisa das texturas para jogar.'), line('00:31:01', 'O Oblyvium precisa das texturas para jogar.')].join('\n')
+    assert.deepStrictEqual(CrashReport.dropsFromLog(kicks), [])
+    assert.strictEqual(CrashReport.kickFromLog(kicks), '[00:31:01] O Oblyvium precisa das texturas para jogar.')
+    // A rede caindo, no idioma do jogo do jogador ou como exceção do Java.
+    for(const r of ['Tempo esgotado', 'Tiempo de espera agotado', 'Fim da transmissão', 'Conexão perdida', 'Erro no protocolo de rede', 'Desconectado', 'java.net.SocketException: Connection reset']){
+        assert.deepStrictEqual(CrashReport.dropsFromLog(line('01:00:00', r)), [`[01:00:00] ${r}`], r)
+        assert.strictEqual(CrashReport.kickFromLog(line('01:00:00', r)), null, r)
+    }
+    assert.strictEqual(CrashReport.kickFromLog(line('02:00:00', 'Server closed')), null)
+    assert.strictEqual(CrashReport.kickFromLog(null), null)
+})
+
 test('dropFile começa com Description para o site usar como título', () => {
     assert.strictEqual(CrashReport.dropFile(['[23:40:10] Timed out']), 'Description: Queda do servidor\n[23:40:10] Timed out\n')
 })
@@ -198,8 +212,8 @@ test('dropFile começa com Description para o site usar como título', () => {
 test('sessionDrops ignora latest.log de antes da partida', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'queda-'))
     await fs.outputFile(path.join(dir, 'logs', 'latest.log'), '[10:00:00] [Render thread/WARN]: Client disconnected with reason: Timed out\n')
-    assert.deepStrictEqual(await CrashReport.sessionDrops(dir, Date.now() - 60_000), ['[10:00:00] Timed out'])
-    assert.deepStrictEqual(await CrashReport.sessionDrops(dir, Date.now() + 60_000), [])
+    assert.deepStrictEqual(await CrashReport.sessionDrops(dir, Date.now() - 60_000), { drops: ['[10:00:00] Timed out'], kick: null })
+    assert.deepStrictEqual(await CrashReport.sessionDrops(dir, Date.now() + 60_000), { drops: [], kick: null })
     await fs.remove(dir)
 })
 

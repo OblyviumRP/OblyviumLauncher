@@ -31,6 +31,23 @@ export function CrashReportDialog() {
   const failure = crash?.failure
   const suggestLeve = crash != null && !crash.manual && update == null && failure == null && drops.length === 0 && leve != null && !crash.serverId.toLowerCase().includes('leve')
 
+  if (crash?.kick != null) {
+    const textures = /precisa das texturas/i.test(crash.kick)
+    return (
+      <DialogPrimitive.Root open onOpenChange={(open) => !open && close()}>
+        <DialogContent className="max-w-xl" title={t('O servidor te desconectou')} description={t('A sua conexão não caiu: o servidor encerrou a partida e disse o motivo.')}>
+          <p className="rounded-sm border border-border-2 bg-sidebar p-2.5 font-mono text-xs">{crash.kick}</p>
+          {textures && <p className="text-sm">{t('Quando o jogo perguntar sobre o pacote de texturas do servidor, clique em Sim. Sem ele não dá para jogar.')}</p>}
+          <div className="flex justify-end">
+            <Button onClick={close} autoFocus>
+              {t('Entendi')}
+            </Button>
+          </div>
+        </DialogContent>
+      </DialogPrimitive.Root>
+    )
+  }
+
   return (
     <DialogPrimitive.Root open={crash != null} onOpenChange={(open) => !open && !sending && close()}>
       {crash && (

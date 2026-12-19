@@ -6,6 +6,11 @@ import { useLauncher } from '@/store/launcher'
 // Instalações do Modrinth em andamento e as concluídas nesta sessão (por perfil).
 const useInstalls = create<{ running: Record<string, true>; done: Record<string, true> }>(() => ({ running: {}, done: {} }))
 
+/** Algo saiu do perfil: o "instalado" volta a vir só da busca, que lê a pasta (o `done` só cobre a espera pela busca nova). */
+export function forgetInstalls() {
+  useInstalls.setState({ done: {} })
+}
+
 function key(projectId: string) {
   const s = useLauncher.getState()
   return `${s.serverId}|${s.profileId}|${projectId}`
