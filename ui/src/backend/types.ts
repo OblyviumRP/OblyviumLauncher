@@ -300,7 +300,7 @@ export interface Backend {
   prepareLogReport(serverId: string, profileId: string): Promise<CrashDraft>
   pathForFile(file: File): string
   /** Só no Tauri: o drop do HTML não traz o caminho, então a janela avisa. Devolve como parar de ouvir. */
-  watchFileDrops?(h: { over: (on: boolean) => void; drop: (paths: string[]) => void }): () => void
+  watchFileDrops?(h: { over: (on: boolean) => void; drop: (paths: string[], at: { x: number; y: number }) => void }): () => void
   verifyFiles(h: Pick<LaunchHandlers, 'onStatus' | 'onProgress' | 'onModsDisabled'>): Promise<boolean>
   /** Baixa o servidor antes do primeiro Jogar; `false` se não rodou (opção desligada, outra tarefa) ou o Jogar assumiu. */
   prefetchServer(serverId: string, onProgress: LaunchHandlers['onProgress']): Promise<boolean>
@@ -369,6 +369,7 @@ export interface Backend {
   listFiles(id: string, rel: string): Promise<FileEntry[]>
   openInstancePath(id: string, rel: string): void
   uploadContent(serverId: string, profileId: string, type: ContentType): Promise<number>
+  addContentFiles(serverId: string, profileId: string, type: ContentType, files: string[]): Promise<number>
 
   // Configurações
   launcherSettings(): LauncherSettings

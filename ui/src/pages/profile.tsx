@@ -1,7 +1,7 @@
-import { ArrowLeft, Copy, FolderOpen, Image, Package, Pencil, Plus, RefreshCw, Search, Send, Share2, Trash2, Upload, Wrench, FileUp, Loader2 } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Copy, FolderOpen, Image, Lock, Package, Pencil, Plus, RefreshCw, Search, Send, Share2, Trash2, Upload, Wrench, FileUp, Loader2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { backend, type AdditionsInclude, type ContentFile, type ContentType, type PackMod, type ProfileInfo } from '@/backend'
@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DialogContent } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -218,60 +219,330 @@ export function ContentTable({ serverId, profileId, type, loaderless, instance =
   )
 }
 
-function PackModRow({ mod, depth, parentOn, onToggle, locked }: { mod: PackMod; depth: number; parentOn: boolean; onToggle: (m: PackMod, v: boolean) => void; locked: boolean }) {
-  const on = mod.enabled && parentOn
+type PackEntry = { mod: PackMod; depth: number; parentOn: boolean }
+type PackShow = 'all' | 'opt' | 'req'
+
+function packEntries(list: PackMod[], q: string, show: PackShow, depth = 0, parentOn = true): PackEntry[] {
+  return list.flatMap((m) => {
+    const kids = packEntries(m.children, q, show, depth + 1, (m.enabled && parentOn) || m.required)
+    const fits = m.name.toLowerCase().includes(q) && (show === 'all' || (show === 'req') === m.required)
+    return fits || kids.length > 0 ? [{ mod: m, depth, parentOn }, ...kids] : []
+  })
+}
+
+const panelKey = (id: string) => `oblyvium.perfil.painel.${id}`
+
+function Panel({ id, title, count, actions, children }: { id: string; title: string; count: number; actions?: React.ReactNode; children: React.ReactNode }) {
+  const [open, setOpen] = useState(() => localStorage.getItem(panelKey(id)) !== 'fechado')
+  const toggle = () => {
+    localStorage.setItem(panelKey(id), open ? 'fechado' : 'aberto')
+    setOpen(!open)
+  }
   return (
-    <>
-      <li className={cn('flex items-center gap-3 border-t border-border px-3 py-2 first:border-t-0', !mod.available && 'opacity-50')} style={{ paddingLeft: 12 + depth * 24 }}>
-        <Switch
-          checked={mod.required || mod.enabled}
-          disabled={mod.required || !mod.available || !parentOn || locked}
-          onCheckedChange={(v) => onToggle(mod, v)}
-          aria-label={mod.required ? t('{name} (obrigatório)', { name: mod.name }) : mod.name}
-        />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className={cn('truncate text-sm font-medium', !on && !mod.required && 'text-muted-foreground')}>{mod.name}</span>
-          <span className="font-mono text-2xs text-muted-2">{mod.version}</span>
-        </span>
-        {mod.required ? <Badge>{t('obrigatório')}</Badge> : !mod.available ? <Badge tone="warning">{t('indisponível')}</Badge> : <Badge tone="primary">{t('opcional')}</Badge>}
-      </li>
-      {mod.children.map((c) => (
-        <PackModRow key={c.id} mod={c} depth={depth + 1} parentOn={on || mod.required} onToggle={onToggle} locked={locked} />
-      ))}
-    </>
+    <Card className={cn('flex flex-col overflow-hidden', open && 'min-h-[520px]')}>
+      <div className={cn('flex min-h-12 flex-wrap items-center gap-2.5 bg-surface-2 px-3 py-2', open && 'border-b border-border')}>
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          aria-label={open ? t('Recolher {name}', { name: title }) : t('Expandir {name}', { name: title })}
+          className="grid cursor-pointer place-items-center rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+        >
+          <ChevronRight className={cn('size-4 transition-transform duration-(--dur-base)', open && 'rotate-90')} />
+        </button>
+        <h2 className="flex items-baseline gap-2 whitespace-nowrap text-sm font-semibold">
+          {title} <span className="font-mono text-2xs font-normal text-muted-2">{count}</span>
+        </h2>
+        <div className="flex-1" />
+        {open && actions}
+      </div>
+      {open && children}
+    </Card>
   )
 }
 
-function PackMods({ serverId, profileId }: { serverId: string; profileId: string }) {
+function PanelSearch({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="relative min-w-36 max-w-72 flex-1">
+      <span className="sr-only">{t('Filtrar')}</span>
+      <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-2" />
+      <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder={t('Filtrar…')} className="w-full pl-8" />
+    </label>
+  )
+}
+
+function RowIcon() {
+  return (
+    <span className="grid size-9 shrink-0 place-items-center rounded-md bg-surface-2 text-muted-2" aria-hidden>
+      <Package className="size-4" />
+    </span>
+  )
+}
+
+function RequiredBadge() {
+  return (
+    <Badge>
+      <Lock /> {t('obrigatório')}
+    </Badge>
+  )
+}
+
+function PackModRow({ entry, onToggle, locked }: { entry: PackEntry; onToggle: (m: PackMod, v: boolean) => void; locked: boolean }) {
+  const { mod, depth, parentOn } = entry
+  const on = mod.enabled && parentOn
+  return (
+    <li className={cn('flex items-center gap-3 border-t border-border py-2.5 pr-3 first:border-t-0', !mod.available && 'opacity-50')} style={{ paddingLeft: 12 + depth * 36 }}>
+      <RowIcon />
+      <span className={cn('flex min-w-0 flex-1 items-baseline gap-2', !on && !mod.required && 'opacity-60')}>
+        <span className="truncate text-sm font-semibold">{mod.name}</span>
+        {mod.version && <span className="shrink-0 font-mono text-2xs text-muted-2">v{mod.version}</span>}
+      </span>
+      {mod.required ? <RequiredBadge /> : !mod.available ? <Badge tone="warning">{t('indisponível')}</Badge> : <Badge tone="primary">{t('opcional')}</Badge>}
+      {!mod.required && <Switch checked={mod.enabled} disabled={!mod.available || !parentOn || locked} onCheckedChange={(v) => onToggle(mod, v)} aria-label={mod.name} />}
+    </li>
+  )
+}
+
+function PackPanel({ serverId, profileId, type }: { serverId: string; profileId: string; type: ContentType }) {
   const [rev, setRev] = useState(0)
+  const [q, setQ] = useState('')
+  const [show, setShow] = useState<PackShow>('all')
   const locked = useLauncher((s) => anyBusy(s))
-  void rev // muda a cada troca para reler do backend
-  const mods = backend().packMods(serverId, profileId)
-  const optional = (list: PackMod[]): number => list.reduce((n, m) => n + (m.required ? 0 : 1) + optional(m.children), 0)
+  void rev
+  const mods = type === 'mod' ? backend().packMods(serverId, profileId) : []
+  const all = packEntries(mods, '', 'all')
+  const active = all.filter((e) => e.mod.required || (e.mod.enabled && e.parentOn)).length
+  const shown = packEntries(mods, q.toLowerCase(), show)
   const toggle = (m: PackMod, v: boolean) => {
     backend().setPackModEnabled(serverId, profileId, m.path, v)
     setRev((r) => r + 1)
   }
-  if (mods.length === 0) {
+
+  if (type === 'resourcepack') {
     return (
-      <EmptyState icon={<Package />} title={t('Sem mods no pacote')}>
-        {t('Este servidor não distribui mods próprios.')}
-      </EmptyState>
+      <Panel id="oblyvium" title="Oblyvium" count={1}>
+        <ul>
+          <li className="flex items-center gap-3 px-3 py-2.5">
+            <RowIcon />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-sm font-semibold">{t('Texturas do Oblyvium')}</span>
+              <span className="truncate text-xs text-muted-foreground">{t('Baixadas e conferidas sempre que você joga.')}</span>
+            </span>
+            <RequiredBadge />
+          </li>
+        </ul>
+      </Panel>
     )
   }
+
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted-foreground">
-        {t('Mods enviados pela staff com o servidor. Os opcionais ({n}) podem ser ligados ou desligados neste perfil; a mudança vale na próxima vez que o jogo abrir.', { n: optional(mods) })}
-      </p>
-      <Card>
-        <ul>
-          {mods.map((m) => (
-            <PackModRow key={m.id} mod={m} depth={0} parentOn onToggle={toggle} locked={locked} />
-          ))}
-        </ul>
-      </Card>
-    </div>
+    <Panel id="oblyvium" title="Oblyvium" count={all.length}>
+      {type === 'shader' ? (
+        <EmptyState icon={<Lock />} title={t('O servidor não envia shaders')} />
+      ) : mods.length === 0 ? (
+        <EmptyState icon={<Package />} title={t('Sem mods no pacote')}>
+          {t('Este servidor não distribui mods próprios.')}
+        </EmptyState>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
+            <PanelSearch value={q} onChange={setQ} />
+            <span className="whitespace-nowrap font-mono text-2xs text-muted-2">{t('{on} de {n} ativos', { on: active, n: all.length })}</span>
+            <div className="flex-1" />
+            <Select
+              aria-label={t('Mostrar')}
+              value={show}
+              onValueChange={(v) => setShow(v as PackShow)}
+              className="w-44"
+              options={[
+                { value: 'all', label: t('Todos') },
+                { value: 'opt', label: t('Só opcionais') },
+                { value: 'req', label: t('Só obrigatórios') },
+              ]}
+            />
+          </div>
+          {shown.length === 0 ? (
+            <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t('Nada encontrado.')}</p>
+          ) : (
+            <ul>
+              {shown.map((e) => (
+                <PackModRow key={e.mod.path.join('/')} entry={e} onToggle={toggle} locked={locked} />
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </Panel>
+  )
+}
+
+function UserPanel({ serverId, profileId, type, loaderless }: { serverId: string; profileId: string; type: ContentType; loaderless: boolean }) {
+  const rev = useLauncher((s) => s.contentRev)
+  const showError = useLauncher((s) => s.showError)
+  const confirm = useLauncher((s) => s.confirm)
+  const locked = useLauncher((s) => anyBusy(s))
+  const { data, loading, reload } = useAsync(() => backend().listContent(serverId, profileId, type), [serverId, profileId, type, rev])
+  const [q, setQ] = useState('')
+  const [working, setWorking] = useState<string | null>(null)
+  const items = data ?? []
+  const shown = items.filter((i) => i.title.toLowerCase().includes(q.toLowerCase()) || i.fileName.toLowerCase().includes(q.toLowerCase()))
+  const updates = items.filter((i) => i.update)
+  const ext = type === 'mod' ? '.jar' : '.zip'
+
+  const run = async (key: string, fn: () => Promise<void>, ok?: string) => {
+    setWorking(key)
+    try {
+      await fn()
+      if (ok) toast.success(ok)
+    } catch (err) {
+      showError(err)
+    } finally {
+      setWorking(null)
+      reload()
+    }
+  }
+
+  const updateAll = () =>
+    run('*', async () => {
+      for (const f of updates) await backend().updateContent(serverId, profileId, type, f.fileName, f.update!.id)
+    }, tn(updates.length, '{n} item atualizado', '{n} itens atualizados'))
+
+  const remove = async (f: ContentFile) => {
+    const ok = await confirm({ title: t('Remover {name}?', { name: f.title }), body: t('O arquivo vai para a lixeira do sistema.'), confirm: t('Remover'), tone: 'danger' })
+    if (ok) run(f.fileName, () => backend().removeContent(serverId, profileId, type, f.fileName), t('{name} removido', { name: f.title }))
+  }
+
+  const addPaths = (all: string[]) => {
+    const paths = all.filter((p) => p.toLowerCase().endsWith(ext))
+    if (paths.length === 0) {
+      toast.warning(t('Solte arquivos {ext}', { ext }))
+      return
+    }
+    if (locked || working != null) {
+      toast.warning(t('Espere o jogo fechar para adicionar arquivos.'))
+      return
+    }
+    run('drop', async () => {
+      const n = await backend().addContentFiles(serverId, profileId, type, paths)
+      toast.success(tn(n, '{n} arquivo adicionado', '{n} arquivos adicionados'))
+    })
+  }
+  const drop = (e: React.DragEvent) => {
+    e.preventDefault()
+    addPaths(Array.from(e.dataTransfer.files).map((f) => backend().pathForFile(f) || f.name))
+  }
+  // No Tauri o arquivo não chega pelo drop do HTML: o app-shell acha esta área pela posição e manda os caminhos.
+  const zone = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = zone.current
+    const h = (e: Event) => addPaths((e as CustomEvent<string[]>).detail)
+    el?.addEventListener('content-drop', h)
+    return () => el?.removeEventListener('content-drop', h)
+  }) // sem dependências: a área some quando o modpack não aceita mods e volta ao trocar
+
+  const title = type === 'mod' ? t('Seus mods') : type === 'shader' ? t('Seus shaders') : t('Seus resource packs')
+  if (type === 'mod' && loaderless) {
+    return (
+      <Panel id="usuario" title={title} count={0}>
+        <EmptyState icon={<Package />} title={t('Servidor sem mods')}>
+          {t('Este servidor roda Minecraft sem loader, então não aceita mods. Resource packs e shaders continuam disponíveis.')}
+        </EmptyState>
+      </Panel>
+    )
+  }
+
+  return (
+    <Panel
+      id="usuario"
+      title={title}
+      count={items.length}
+      actions={
+        <>
+          {updates.length > 0 && (
+            <Button variant="secondary" size="sm" onClick={updateAll} disabled={working != null || locked} className="border-warning-line text-warning-fg">
+              <RefreshCw className={cn(working === '*' && 'animate-spin')} /> {t('Atualizar tudo ({n})', { n: updates.length })}
+            </Button>
+          )}
+          <Button asChild size="sm">
+            <Link to={`/descobrir?tipo=${type}`}>
+              <Plus /> {type === 'mod' ? t('Adicionar mods') : type === 'shader' ? t('Adicionar shaders') : t('Adicionar resource packs')}
+            </Link>
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
+        <PanelSearch value={q} onChange={setQ} />
+        <span className="whitespace-nowrap font-mono text-2xs text-muted-2">{t('{on} de {n} ativos', { on: items.filter((i) => i.enabled).length, n: items.length })}</span>
+      </div>
+      <div className="flex-1">
+        {loading && items.length === 0 ? (
+          <div className="flex flex-col gap-2 p-3" aria-label={t('Carregando')}>
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-10 animate-pulse rounded-md bg-surface-2" />
+            ))}
+          </div>
+        ) : shown.length === 0 ? (
+          <p className="px-4 py-8 text-center text-sm text-muted-foreground">{items.length === 0 ? t('Nada instalado neste perfil ainda. Procure no Modrinth ou no CurseForge pelo botão de adicionar.') : t('Nada encontrado.')}</p>
+        ) : (
+          <ul>
+            <AnimatePresence initial={false}>
+              {shown.map((f) => (
+                <motion.li key={f.fileName} layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, x: 24 }} className="flex items-center gap-3 border-t border-border px-3 py-2.5 first:border-t-0">
+                  <span className={cn('flex min-w-0 flex-1 items-center gap-3', !f.enabled && 'opacity-60')}>
+                    <ContentIcon file={f} />
+                    <span className="flex min-w-0 flex-col">
+                      <span className="flex min-w-0 items-baseline gap-2">
+                        {f.projectId ? (
+                          <Link to={`/descobrir/${f.projectId}`} className="truncate text-sm font-semibold hover:underline">
+                            {f.title}
+                          </Link>
+                        ) : (
+                          <span className="truncate text-sm font-semibold">{f.title}</span>
+                        )}
+                        {f.version && <span className="shrink-0 font-mono text-2xs text-muted-2">{f.version}</span>}
+                        {f.update && <span className="shrink-0 font-mono text-2xs text-warning-fg">→ {f.update.number}</span>}
+                      </span>
+                      <span className="truncate font-mono text-2xs text-muted-2">{f.fileName}</span>
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-1">
+                    {f.update && (
+                      <Tooltip content={t('Atualizar para {v}', { v: f.update.number })} side="top">
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={working != null || locked}
+                          aria-label={t('Atualizar {name}', { name: f.title })}
+                          className="text-warning-fg"
+                          onClick={() => run(f.fileName, () => backend().updateContent(serverId, profileId, type, f.fileName, f.update!.id), t('{name} atualizado', { name: f.title }))}
+                        >
+                          <RefreshCw className={cn(working === f.fileName && 'animate-spin')} />
+                        </Button>
+                      </Tooltip>
+                    )}
+                    <Tooltip content={t('Remover')} side="top">
+                      <Button variant="ghost" size="icon-sm" disabled={working != null || locked} aria-label={t('Remover {name}', { name: f.title })} className="text-danger-fg" onClick={() => remove(f)}>
+                        <Trash2 />
+                      </Button>
+                    </Tooltip>
+                    <Switch
+                      checked={f.enabled}
+                      disabled={working != null || locked}
+                      aria-label={type === 'shader' ? t('Usar {name}', { name: f.title }) : t('Ativar {name}', { name: f.title })}
+                      onCheckedChange={(v) => run(f.fileName, () => backend().setContentEnabled(serverId, profileId, type, f.fileName, v))}
+                    />
+                  </span>
+                </motion.li>
+              ))}
+            </AnimatePresence>
+          </ul>
+        )}
+      </div>
+      <div ref={zone} data-content-drop onDragOver={(e) => e.preventDefault()} onDrop={drop} className="m-3 rounded-md border border-dashed border-border-2 p-3.5 text-center text-xs text-muted-2">
+        {working === 'drop' ? <Loader2 className="mx-auto size-4 animate-spin" /> : t('Arraste arquivos {ext} para cá para adicionar', { ext })}
+      </div>
+    </Panel>
   )
 }
 
@@ -586,7 +857,8 @@ export function ProfilePage() {
   if (!server || !profile) return <Navigate to="/" replace />
   if (server.kind === 'instance') return <InstancePage key={server.id} server={server} />
   const hasPack = server.packModCount > 0
-  const tab = params.get('aba') ?? 'conteudo'
+  const aba = params.get('aba')
+  const tab = aba == null || aba === 'conteudo' || aba === 'pacote' ? 'mods' : aba
   const loaderless = server.loader === 'Vanilla'
 
   return (
@@ -617,7 +889,7 @@ export function ProfilePage() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Tooltip content={t('Abrir pasta do perfil')} side="top">
-              <Button variant="secondary" size="icon" className="size-12" aria-label={t('Abrir pasta do perfil')} onClick={() => backend().openGameFolder(server.id, profile.id)}>
+              <Button variant="secondary" size="icon" className="h-12 w-16 border-b-[3px] [&_svg]:size-[22px]" aria-label={t('Abrir pasta do perfil')} onClick={() => backend().openGameFolder(server.id, profile.id)}>
                 <FolderOpen />
               </Button>
             </Tooltip>
@@ -627,35 +899,29 @@ export function ProfilePage() {
 
         <Tabs value={tab} onValueChange={(v) => setParams({ aba: v }, { replace: true })}>
           <TabsList aria-label={t('Seções do perfil')}>
-            <TabsTrigger value="conteudo">{t('Conteúdo')}</TabsTrigger>
-            {hasPack && (
-              <TabsTrigger value="pacote">
-                {t('Mods do servidor')} <span className="font-mono text-2xs opacity-70">{server.packModCount}</span>
-              </TabsTrigger>
-            )}
+            <TabsTrigger value="mods">
+              {t('Mods')} {hasPack && <span className="font-mono text-2xs opacity-70">{server.packModCount}</span>}
+            </TabsTrigger>
             <TabsTrigger value="capturas">{t('Capturas')}</TabsTrigger>
             <TabsTrigger value="logs">{t('Logs')}</TabsTrigger>
             <TabsTrigger value="compartilhar">{t('Compartilhar')}</TabsTrigger>
             <TabsTrigger value="config">{t('Configurações')}</TabsTrigger>
           </TabsList>
-          <TabsContent value="conteudo" className="flex flex-col gap-3 pt-4">
+          <TabsContent value="mods" className="flex flex-col gap-3 pt-4">
             <Tabs value={kind} onValueChange={(v) => setKind(v as ContentType)} variant="pill">
               <TabsList aria-label={t('Tipo de conteúdo')}>
                 {kinds.map((k) => (
                   <TabsTrigger key={k.id} value={k.id}>
                     {t(k.label)}
-
                   </TabsTrigger>
                 ))}
               </TabsList>
             </Tabs>
-            <ContentTable key={`${profile.id}-${kind}`} serverId={server.id} profileId={profile.id} type={kind} loaderless={loaderless} />
+            <div className="grid items-start gap-4 xl:grid-cols-2">
+              <PackPanel key={`pack-${profile.id}-${kind}`} serverId={server.id} profileId={profile.id} type={kind} />
+              <UserPanel key={`usuario-${profile.id}-${kind}`} serverId={server.id} profileId={profile.id} type={kind} loaderless={loaderless} />
+            </div>
           </TabsContent>
-          {hasPack && (
-            <TabsContent value="pacote" className="pt-4">
-              <PackMods key={profile.id} serverId={server.id} profileId={profile.id} />
-            </TabsContent>
-          )}
           <TabsContent value="capturas" className="pt-4">
             <Screenshots serverId={server.id} profileId={profile.id} />
           </TabsContent>

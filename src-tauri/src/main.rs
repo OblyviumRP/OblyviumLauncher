@@ -167,6 +167,7 @@ fn main() {
             content::latest_log,
             content::share_log,
             content::upload_content,
+            content::add_content_files,
             content::show_file,
             content::content_categories,
             content::content_search,

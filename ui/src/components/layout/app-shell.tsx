@@ -63,7 +63,7 @@ function useMrpackDrop() {
       const additions = all.filter((f) => f.name.toLowerCase().endsWith('.oblyvium'))
       for (const f of additions) {
         const id = await importAdditions(f.path)
-        if (id) navigate('/perfil?aba=conteudo')
+        if (id) navigate('/perfil?aba=mods')
       }
       const files = all.filter((f) => f.name.toLowerCase().endsWith('.mrpack'))
       if (files.length === 0 && additions.length === 0) {
@@ -82,7 +82,12 @@ function useMrpackDrop() {
     if (b.watchFileDrops) {
       return b.watchFileDrops({
         over: setOver,
-        drop: (paths) => void handle(paths.map((path) => ({ name: path.split(/[\\/]/).pop() ?? path, path }))),
+        drop: (paths, at) => {
+          // Solto na área de "Seus mods": entrega para ela, que copia para a pasta do perfil.
+          const zone = document.elementFromPoint(at.x, at.y)?.closest('[data-content-drop]')
+          if (zone) zone.dispatchEvent(new CustomEvent('content-drop', { detail: paths }))
+          else void handle(paths.map((path) => ({ name: path.split(/[\\/]/).pop() ?? path, path })))
+        },
       })
     }
     let depth = 0
@@ -107,6 +112,7 @@ function useMrpackDrop() {
       e.preventDefault()
       depth = 0
       setOver(false)
+      if ((e.target as Element | null)?.closest?.('[data-content-drop]')) return
       void handle(Array.from(e.dataTransfer?.files ?? []).map((f) => ({ name: f.name, path: b.pathForFile(f) })))
     }
     window.addEventListener('dragenter', enter)

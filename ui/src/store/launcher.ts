@@ -14,7 +14,7 @@ export type LaunchState = 'idle' | 'preparing' | 'running' | 'crashed'
 function warnModsDisabled(notify: (n: Omit<Notice, 'id' | 'at' | 'read'>) => void, fileNames: string[]) {
   const names = fileNames.join(', ')
   toast.warning(t('Mods desativados pela nova versão do Minecraft'), { description: names })
-  notify({ title: t('Mods desativados pela nova versão do Minecraft'), body: t('Reative em Mods quando tiverem versão nova: {names}', { names }), tone: 'warning', href: '/perfil?aba=conteudo' })
+  notify({ title: t('Mods desativados pela nova versão do Minecraft'), body: t('Reative em Mods quando tiverem versão nova: {names}', { names }), tone: 'warning', href: '/perfil?aba=mods' })
 }
 
 export type Task = {
@@ -554,7 +554,7 @@ export const useLauncher = create<State>()(
               onBlocked: (items) => {
                 const names = items.map((i) => i.title).join(', ')
                 toast.warning(t('Conteúdo bloqueado foi desativado'), { description: names })
-                get().notify({ title: t('Conteúdo bloqueado pela staff'), body: t('Desativado neste perfil: {names}', { names }), tone: 'warning', href: '/perfil?aba=conteudo' })
+                get().notify({ title: t('Conteúdo bloqueado pela staff'), body: t('Desativado neste perfil: {names}', { names }), tone: 'warning', href: '/perfil?aba=mods' })
               },
               onModsDisabled: (fileNames) => warnModsDisabled(get().notify, fileNames),
               onLog: (l) => {

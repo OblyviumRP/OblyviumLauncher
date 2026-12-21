@@ -268,14 +268,27 @@ pub fn upload_content(app: AppHandle, state: State<'_, AppState>, server_id: Str
         dialog = dialog.set_parent(w);
     }
     let Some(picked) = dialog.blocking_pick_files() else { return Ok(0) };
-    let dest = pc::folder(&dir, kind);
+    let paths = picked.into_iter().map(|f| f.into_path()).collect::<Result<Vec<_>, _>>().map_err(|e| UserErr::new("Não foi possível adicionar os arquivos", e.to_string()))?;
+    copy_into(&dir, kind, &paths)
+}
+
+/// Arquivos arrastados para a área "Seus mods" (ou shaders, resource packs) da tela do modpack.
+#[tauri::command(async)]
+pub fn add_content_files(state: State<'_, AppState>, server_id: String, profile_id: String, kind: Kind, files: Vec<PathBuf>) -> Result<usize, UserErr> {
+    copy_into(&game_dir_of(&state, &server_id, &profile_id)?, kind, &files)
+}
+
+/// Copia para a pasta do tipo, por cima do que tiver o mesmo nome. Só arquivos com a extensão do tipo: os caminhos vêm da tela.
+fn copy_into(game_dir: &Path, kind: Kind, files: &[PathBuf]) -> Result<usize, UserErr> {
+    let ext = if kind == Kind::Mod { "jar" } else { "zip" };
+    let dest = pc::folder(game_dir, kind);
     let fail = |e: std::io::Error, p: &Path| err("Não foi possível adicionar os arquivos", ContentError::io(&e, p));
     fs::create_dir_all(&dest).map_err(|e| fail(e, &dest))?;
     let mut count = 0;
-    for f in picked {
-        let src = f.into_path().map_err(|e| UserErr::new("Não foi possível adicionar os arquivos", e.to_string()))?;
-        let Some(name) = src.file_name() else { continue };
-        fs::copy(&src, dest.join(name)).map_err(|e| fail(e, &src))?;
+    for src in files {
+        let ok = src.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) && src.is_file();
+        let Some(name) = src.file_name().filter(|_| ok) else { continue };
+        fs::copy(src, dest.join(name)).map_err(|e| fail(e, src))?;
         count += 1;
     }
     Ok(count)
@@ -752,6 +765,18 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn dropped_files_land_in_the_type_folder_and_others_are_skipped() {
+        let src = tempfile::tempdir().unwrap();
+        let game = tempfile::tempdir().unwrap();
+        let (jar, txt) = (src.path().join("Sodium.JAR"), src.path().join("leia.txt"));
+        fs::write(&jar, b"mod").unwrap();
+        fs::write(&txt, b"x").unwrap();
+        let n = copy_into(game.path(), Kind::Mod, &[jar, txt, src.path().join("sumiu.jar")]).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(fs::read(pc::folder(game.path(), Kind::Mod).join("Sodium.JAR")).unwrap(), b"mod");
+    }
 
     #[test]
     fn log_tail_keeps_the_last_400_lines() {

@@ -79,7 +79,7 @@ export function InstallButton({ id, title, installed, size }: { id: string; titl
   if (state === 'installed')
     return (
       <Button variant="secondary" size={size} asChild>
-        <Link to="/perfil?aba=conteudo">
+        <Link to="/perfil?aba=mods">
           <Check className="text-success-fg" /> {t('Instalado')}
         </Link>
       </Button>

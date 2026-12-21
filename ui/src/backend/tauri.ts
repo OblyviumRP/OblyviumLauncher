@@ -442,6 +442,8 @@ export async function createTauriBackend(): Promise<Backend> {
     },
     uploadContent: (serverId, profileId, type) =>
       invoke<number>('upload_content', { serverId, profileId, kind: type, title: t('Escolha os arquivos') }).catch(rethrow('Não foi possível adicionar os arquivos')),
+    addContentFiles: (serverId, profileId, type, files) =>
+      invoke<number>('add_content_files', { serverId, profileId, kind: type, files }).catch(rethrow('Não foi possível adicionar os arquivos')),
     showFile(path) {
       invoke('show_file', { path }).catch(fail('show_file'))
     },
@@ -551,7 +553,7 @@ export async function createTauriBackend(): Promise<Backend> {
         const p = e.payload
         if (p.type === 'drop') {
           h.over(false)
-          h.drop(p.paths)
+          h.drop(p.paths, { x: p.position.x / window.devicePixelRatio, y: p.position.y / window.devicePixelRatio })
         } else {
           h.over(p.type !== 'leave')
         }
