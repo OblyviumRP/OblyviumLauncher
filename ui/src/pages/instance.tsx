@@ -366,7 +366,7 @@ function PackVersions({ server, onChanged }: { server: ServerInfo; onChanged: ()
     refresh()
   }
   const revert = async () => {
-    const ok = await confirm({ title: t('Voltar para {version}?', { version: v.backup! }), body: t('O que mudou desde a troca, inclusive o progresso nos mundos, será perdido.'), confirm: t('Voltar'), tone: 'danger' })
+    const ok = await confirm({ title: t('Voltar para {version}?', { version: v.backup! }), body: t('O que mudou desde a troca, inclusive o progresso nos mundos, vai para a lixeira do sistema.'), confirm: t('Voltar'), tone: 'danger' })
     if (!ok) return
     setBusy(true)
     try {

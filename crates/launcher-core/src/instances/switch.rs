@@ -285,6 +285,11 @@ const PLAYER_LOGS: [&str; 3] = ["logs", "crash-reports", "screenshots"];
 /// A troca renomeia o `jogo/` atual para `jogo.antigo` antes de pôr o do backup, e desfaz se algo falhar:
 /// nunca fica sem `jogo/`.
 pub fn restore_backup(data: &Path, id: &str) -> Result<Instance, MrpackError> {
+    restore_backup_with(data, id, &|p| fs::remove_dir_all(p).map_err(|e| e.to_string()))
+}
+
+/// `discard` recebe o `jogo` que saiu: o Voltar do jogador manda para a lixeira (tem mundos), o desfazer de uma troca apaga.
+pub fn restore_backup_with(data: &Path, id: &str, discard: &dyn Fn(&Path) -> Result<(), String>) -> Result<Instance, MrpackError> {
     let (dir, back) = (store::dir(data, id)?, backup_dir(data, id)?);
     let meta = fs::read(back.join(store::META)).map_err(|_| MrpackError::NotFound)?;
     let raw: Value = serde_json::from_slice(meta.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&meta)).map_err(io_err)?;
@@ -323,7 +328,7 @@ pub fn restore_backup(data: &Path, id: &str) -> Result<Instance, MrpackError> {
         return Err(undo(e));
     }
     // Daqui a troca já valeu: o resto é arrumação, e logs/capturas são do jogador.
-    // `jogo.antigo` só some se tudo do jogador foi para o `jogo` novo; senão fica como está.
+    // `jogo.antigo` só sai se tudo do jogador foi para o `jogo` novo; senão fica guardado.
     let mut moved_all = true;
     for keep in PLAYER_LOGS {
         let from = old.join(keep);
@@ -334,9 +339,7 @@ pub fn restore_backup(data: &Path, id: &str) -> Result<Instance, MrpackError> {
     if let Some(i) = old_icon.filter(|i| Some(i) != restored.icon.as_ref()) {
         let _ = fs::remove_file(dir.join(i));
     }
-    if moved_all {
-        let _ = fs::remove_dir_all(&old);
-    } else {
+    if !moved_all || discard(&old).is_err() {
         // Nome único: o que sobrou fica guardado sem travar os próximos restaurares.
         let _ = fs::rename(&old, dir.join(format!("jogo.antigo-{}", now_ms())));
     }
@@ -891,6 +894,25 @@ mod tests {
         assert!(!store::dir(d, &i.id).unwrap().join(SWITCHING).exists() && !store::dir(d, &i.id).unwrap().join(PENDING).exists());
         assert!(!store::dir(d, &i.id).unwrap().join("jogo.antigo").exists());
         assert_eq!(store::get(d, &i.id).unwrap(), back);
+    }
+
+    #[test]
+    fn going_back_hands_the_played_folder_to_the_trash_and_keeps_it_when_that_fails() {
+        for trash_works in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = tmp.path();
+            let i = pack(d);
+            make_backup(d, &i.id).unwrap();
+            touch(&store::game_dir(d, &i.id).unwrap(), "saves/Novo/level.dat");
+            let trash = tmp.path().join("lixeira");
+            restore_backup_with(d, &i.id, &|p| if trash_works { std::fs::rename(p, &trash).map_err(|e| e.to_string()) } else { Err("sem lixeira".into()) }).unwrap();
+            let kept = if trash_works {
+                trash
+            } else {
+                std::fs::read_dir(store::dir(d, &i.id).unwrap()).unwrap().flatten().map(|e| e.path()).find(|p| p.file_name().unwrap().to_string_lossy().starts_with("jogo.antigo-")).unwrap()
+            };
+            assert!(kept.join("saves/Novo/level.dat").exists());
+        }
     }
 
     #[test]

@@ -27,8 +27,8 @@ pub(crate) const MAX_INDEX: u64 = 16 * 1024 * 1024;
 pub(crate) const MAX_ENTRY: u64 = 512 * 1024 * 1024;
 /// Bem acima dos maiores modpacks conhecidos: só barram um pacote feito para encher o disco.
 pub(crate) const MAX_FILES: usize = 10_000;
-const MAX_ENTRIES: usize = 100_000;
-const MAX_OVERRIDES: u64 = 10 * 1024 * 1024 * 1024;
+pub(crate) const MAX_ENTRIES: usize = 100_000;
+pub(crate) const MAX_OVERRIDES: u64 = 10 * 1024 * 1024 * 1024;
 
 #[derive(Debug, PartialEq)]
 pub enum MrpackError {

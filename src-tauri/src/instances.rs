@@ -334,7 +334,7 @@ pub async fn revert_modpack(app: AppHandle, state: State<'_, AppState>, id: Stri
     if switch::backup_version(&data, &id).is_none() {
         return Err(UserErr::new("Não há versão anterior", "Este modpack não tem uma versão anterior para voltar."));
     }
-    switch::restore_backup(&data, &id).map_err(|e| instance_err(TITLE, e))?;
+    switch::restore_backup_with(&data, &id, &instance::move_to_trash).map_err(|e| instance_err(TITLE, e))?;
     view(&app, &state)
 }
 

@@ -33,6 +33,8 @@ pub enum AdditionsError {
     BadPath(String),
     Io(io::ErrorKind, String),
     Download(String),
+    /// Arquivos demais ou grande demais: um pacote feito para encher o disco.
+    TooBig,
 }
 
 impl AdditionsError {
@@ -48,6 +50,7 @@ impl AdditionsError {
             AdditionsError::Missing(_) => "O pacote está incompleto. Peça para gerarem de novo.".into(),
             AdditionsError::BadUrl(_) => "O modpack pede arquivos de sites não permitidos e foi recusado.".into(),
             AdditionsError::BadPath(_) => "O modpack tem um caminho de arquivo inválido e foi recusado.".into(),
+            AdditionsError::TooBig => "O modpack tem arquivos demais ou é grande demais e foi recusado.".into(),
             // Erros de arquivo e de download caem no `modrinthMessage`, como na 5.x.
             AdditionsError::Io(kind, d) => ContentError::new(Code::Io(*kind), d.clone()).user_message(),
             AdditionsError::Download(d) => ContentError::new(Code::Unavailable, d.clone()).user_message(),
@@ -267,7 +270,11 @@ fn write_package(game_dir: &Path, dest: &Path, index: &Value, embed: &[String]) 
 
 fn open(file: &Path) -> Result<zip::ZipArchive<fs::File>, AdditionsError> {
     let f = fs::File::open(file).map_err(|e| AdditionsError::io(&e, file))?;
-    zip::ZipArchive::new(f).map_err(|_| AdditionsError::NotAdditions)
+    let z = zip::ZipArchive::new(f).map_err(|_| AdditionsError::NotAdditions)?;
+    if z.len() > mrpack::MAX_ENTRIES {
+        return Err(AdditionsError::TooBig);
+    }
+    Ok(z)
 }
 
 fn read_index(z: &mut zip::ZipArchive<fs::File>) -> Result<Value, AdditionsError> {
@@ -280,6 +287,9 @@ fn read_index(z: &mut zip::ZipArchive<fs::File>) -> Result<Value, AdditionsError
     let index: Value = serde_json::from_str(&s).map_err(|_| AdditionsError::NotAdditions)?;
     if index["formato"].as_f64() != Some(1.0) || !js_truthy(&index["servidor"]["id"]) || !index["files"].is_array() {
         return Err(AdditionsError::NotAdditions);
+    }
+    if index["files"].as_array().is_some_and(|f| f.len() > mrpack::MAX_FILES) {
+        return Err(AdditionsError::TooBig);
     }
     Ok(index)
 }
@@ -350,21 +360,30 @@ pub async fn import_file(
     if !downloads.is_empty() {
         engine::download_all(client, &downloads, &engine::Options::default(), cancel, progress).await.map_err(|e| AdditionsError::Download(e.to_string()))?;
     }
-    for (dest, name) in embedded {
-        let mut entry = z.by_name(&name).map_err(|e| AdditionsError::Io(io::ErrorKind::Other, e.to_string()))?;
-        copy_embedded(&mut entry, &dest, mrpack::MAX_ENTRY, &name)?;
-    }
+    extract_embedded(&mut z, embedded, mrpack::MAX_OVERRIDES)?;
     Ok(summarize_index(entries))
 }
 
+/// Embutidos com limite por arquivo e na soma (`left`).
+fn extract_embedded(z: &mut zip::ZipArchive<fs::File>, embedded: Vec<(PathBuf, String)>, mut left: u64) -> Result<(), AdditionsError> {
+    for (dest, name) in embedded {
+        let mut entry = z.by_name(&name).map_err(|e| AdditionsError::Io(io::ErrorKind::Other, e.to_string()))?;
+        left -= copy_embedded(&mut entry, &dest, mrpack::MAX_ENTRY.min(left), &name)?;
+    }
+    Ok(())
+}
+
 /// Grava num `.part` e só então troca: uma entrada corrompida ou grande demais não corta o arquivo do jogador.
-fn copy_embedded(entry: &mut dyn io::Read, dest: &Path, max: u64, name: &str) -> Result<(), AdditionsError> {
+fn copy_embedded(entry: &mut dyn io::Read, dest: &Path, max: u64, name: &str) -> Result<u64, AdditionsError> {
     let mut part = dest.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
     let done = mrpack::copy_limited(entry, &part, max, name)
-        .map_err(|e| AdditionsError::Io(io::ErrorKind::Other, format!("{e:?}")))
-        .and_then(|_| fs::rename(&part, dest).map_err(|e| AdditionsError::Io(e.kind(), e.to_string())));
+        .map_err(|e| match e {
+            mrpack::MrpackError::TooBig(_) => AdditionsError::TooBig,
+            e => AdditionsError::Io(io::ErrorKind::Other, format!("{e:?}")),
+        })
+        .and_then(|n| fs::rename(&part, dest).map(|()| n).map_err(|e| AdditionsError::Io(e.kind(), e.to_string())));
     if done.is_err() {
         let _ = fs::remove_file(&part);
     }
@@ -433,6 +452,20 @@ mod tests {
     }
 
     fn no_progress(_: crate::download::engine::Progress) {}
+
+    #[test]
+    fn a_package_made_to_fill_the_disk_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let many: Vec<Value> = (0..=mrpack::MAX_FILES).map(|i| json!({ "path": format!("config/{i}") })).collect();
+        let p = package(dir.path(), &json!({ "formato": 1, "servidor": { "id": "x" }, "files": many }), &[]);
+        assert!(matches!(describe(&p), Err(AdditionsError::TooBig)));
+
+        let p = package(dir.path(), &json!({ "formato": 1, "servidor": { "id": "x" }, "files": [] }), &[("config/a", "12345"), ("config/b", "12345")]);
+        let files = || ["a", "b"].map(|n| (dir.path().join(n), format!("{EMBED}config/{n}"))).to_vec();
+        let run = |left| extract_embedded(&mut open(&p).unwrap(), files(), left);
+        assert!(matches!(run(9), Err(AdditionsError::TooBig)), "o limite é na soma, não por arquivo");
+        assert!(run(10).is_ok());
+    }
 
     #[test]
     fn collect_follows_the_5x_rules() {

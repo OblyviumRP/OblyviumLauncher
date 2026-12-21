@@ -365,15 +365,24 @@ pub fn duplicate(data: &Path, id: &str) -> Result<Instance, StoreError> {
             source: src.source.clone(),
         },
     )?;
-    copy_tree(&game_dir(data, id)?, &game_dir(data, &copy.id)?, &["logs", "crash-reports"]).map_err(io_err)?;
+    let filled = fill_copy(data, &src, &copy.id);
+    if filled.is_err() {
+        // Disco cheio, arquivo preso: a cópia pela metade não fica na lista.
+        let _ = fs::remove_dir_all(dir(data, &copy.id)?);
+    }
+    filled
+}
+
+fn fill_copy(data: &Path, src: &Instance, copy: &str) -> Result<Instance, StoreError> {
+    copy_tree(&game_dir(data, &src.id)?, &game_dir(data, copy)?, &["logs", "crash-reports"]).map_err(io_err)?;
     if let Some(icon) = &src.icon {
-        fs::copy(dir(data, id)?.join(icon), dir(data, &copy.id)?.join(icon)).map_err(io_err)?;
+        fs::copy(dir(data, &src.id)?.join(icon), dir(data, copy)?.join(icon)).map_err(io_err)?;
     }
     let patch = json!({
         "ramMb": src.ram_mb, "jvmArgs": src.jvm_args, "javaPath": src.java_path, "width": src.width,
         "height": src.height, "fullscreen": src.fullscreen
     });
-    let mut inst = update(data, &copy.id, &patch)?;
+    let mut inst = update(data, copy, &patch)?;
     if src.icon.is_some() {
         inst.icon = src.icon.clone();
         write_meta(data, &inst)?;
@@ -560,6 +569,19 @@ mod tests {
         assert!(!icon_path(data, &second).unwrap().exists());
         assert_eq!(get(data, &a.id).unwrap().icon, None);
         assert_eq!(clear_icon(data, "inst-12345678").unwrap(), None);
+    }
+
+    #[test]
+    fn a_failed_duplicate_leaves_nothing_in_the_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let a = new_one(data, "a");
+        let png = tmp.path().join("i.png");
+        fs::write(&png, b"png").unwrap();
+        let icon = set_icon(data, &a.id, &png).unwrap().icon.unwrap();
+        fs::remove_file(dir(data, &a.id).unwrap().join(icon)).unwrap();
+        assert!(duplicate(data, &a.id).is_err());
+        assert_eq!(list(data).len(), 1);
     }
 
     #[test]
