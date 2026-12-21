@@ -848,7 +848,9 @@ export function lightServer(servers: ServerInfo[]) {
 /** Copia o erro (com a versão do launcher) e abre o Discord da distribuição, para o jogador colar no canal de ajuda. */
 export async function askForHelp(title: string, message: string) {
   const b = backend()
-  await navigator.clipboard.writeText(`${title}: ${message} (Oblyvium Launcher ${b.appVersion})`).catch(() => undefined)
+  // O erro vai para um canal público: a pasta do usuário (C:\Users\<nome>, /home/<nome>) vira "~".
+  const text = `${title}: ${message}`.replace(/((?:[a-z]:)?[\\/](?:users|home)[\\/])[^\\/]+/gi, '$1~')
+  await navigator.clipboard.writeText(`${text} (Oblyvium Launcher ${b.appVersion})`).catch(() => undefined)
   const link = await b.helpLink()
   if (link) b.openExternal(link)
   toast.success(t('Erro copiado'), { description: link ? t('Cole no canal de ajuda do Discord.') : t('Cole quando pedir ajuda para a staff.') })

@@ -98,7 +98,12 @@ pub async fn missing_bytes(job: &Job<'_>) -> Result<u64, String> {
     let targets = shared_files(job).await?;
     let cache = Mutex::new(VerifyCache::load(job.cache));
     let bad = blocking(|| verify::invalid_until(&targets, verify::Mode::Quick, &cache, &|_, _| {}, job.cancel));
-    Ok(bad.iter().filter_map(|a| a.size).sum())
+    Ok(bytes_of(&bad))
+}
+
+/// Arquivo sem tamanho conhecido conta 1 byte: assim o "Falta baixar" não some com arquivo faltando.
+fn bytes_of(assets: &[Asset]) -> u64 {
+    assets.iter().map(|a| a.size.unwrap_or(0).max(1)).sum()
 }
 
 /// Os arquivos da Mojang e da pasta comum do pack: os que o segundo plano pode baixar sem tocar na pasta do jogo.
@@ -200,6 +205,14 @@ mod tests {
         let asset = |p: &str| Asset { url: String::new(), path: PathBuf::from(p), size: None, hash: None };
         let kept = only_under(vec![asset("/d/common/libraries/a.jar"), asset("/d/instances/rp/mods/b.jar"), asset("/d/commonx/c.jar")], Path::new("/d/common"));
         assert_eq!(kept.iter().map(|a| a.path.clone()).collect::<Vec<_>>(), [PathBuf::from("/d/common/libraries/a.jar")]);
+    }
+
+    #[test]
+    fn a_missing_file_without_a_size_still_counts() {
+        let asset = |size| Asset { url: String::new(), path: PathBuf::new(), size, hash: None };
+        assert_eq!(bytes_of(&[asset(None), asset(Some(0))]), 2, "o Início não pode dizer pronto faltando arquivo");
+        assert_eq!(bytes_of(&[asset(Some(10)), asset(None)]), 11);
+        assert_eq!(bytes_of(&[]), 0);
     }
 
     fn _prefetch_is_send(job: &Job<'_>) {

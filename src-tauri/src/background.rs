@@ -109,8 +109,16 @@ pub async fn prefetch_now(app: AppHandle, state: State<'_, AppState>, server_id:
     let progress = |p: engine::Progress| {
         let _ = events.send(play::progress_event("download", &p));
     };
-    prepare::prefetch(&job, &engine::Options::default(), &progress).await.map_err(fail)?;
-    Ok(!cancel.load(SeqCst))
+    let r = prepare::prefetch(&job, &engine::Options::default(), &progress).await;
+    prefetch_outcome(r, cancel.load(SeqCst)).map_err(fail)
+}
+
+/// `false` quando o Jogar cancelou (o download pode ter sido cortado no meio, o que volta como erro): a tela mostra "Continua no Jogar".
+fn prefetch_outcome(r: Result<usize, String>, cancelled: bool) -> Result<bool, String> {
+    if cancelled {
+        return Ok(false);
+    }
+    r.map(|_| true)
 }
 
 /// O "Falta baixar" do Início: bytes da Mojang e da pasta comum que ainda não estão no disco. Não baixa nada.
@@ -140,5 +148,13 @@ mod tests {
         assert_eq!(changed(Some(&before), &now), ["novo", "rp"]);
         assert!(changed(None, &now).is_empty(), "sem nada visto, não baixa tudo de uma vez");
         assert!(changed(Some(&now), &now).is_empty());
+    }
+
+    #[test]
+    fn a_download_cut_by_play_is_not_an_error() {
+        assert_eq!(prefetch_outcome(Err("Download cancelado.".into()), true), Ok(false));
+        assert_eq!(prefetch_outcome(Err("sem rede".into()), false), Err("sem rede".to_string()));
+        assert_eq!(prefetch_outcome(Ok(3), false), Ok(true));
+        assert_eq!(prefetch_outcome(Ok(0), true), Ok(false));
     }
 }

@@ -65,6 +65,15 @@ describe('askForHelp', () => {
     vi.unstubAllGlobals()
   })
 
+  it('hides the Windows user name from the copied error', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    helpLink.mockResolvedValue(null)
+    await askForHelp('Erro', 'O arquivo baixado não confere: C:\\Users\\Fulano Silva\\AppData\\x.jar. Em /home/fulano/.x')
+    expect(writeText).toHaveBeenCalledWith('Erro: O arquivo baixado não confere: C:\\Users\\~\\AppData\\x.jar. Em /home/~/.x (Oblyvium Launcher 6.0.0)')
+    vi.unstubAllGlobals()
+  })
+
   it('still copies when there is no invite', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
