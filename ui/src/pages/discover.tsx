@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { backend, type ContentSource, type DiscoverType, type SearchHit } from '@/backend'
 import { EmptyState, Page, PageHeader } from '@/components/shared/page'
 import { ProfileIcon, profileLabel } from '@/components/shared/profile-icon'
+import { ServerIcon } from '@/components/shared/server-art'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -144,34 +145,43 @@ export function DiscoverPage() {
       <PageHeader
         title={t('Descobrir')}
         description={
-          modpacks ? (
-            <span>{t('Modpacks do {source}. Instalar cria um modpack seu, que entra em qualquer servidor, menos no Oblyvium.', { source: sourceLabel })}</span>
-          ) : server && profile ? (
-            <span className="flex flex-wrap items-center gap-2">
-              {t('Do {source}, só o que é compatível com o modpack escolhido. Instalar em', { source: sourceLabel })}
-              <Select
-                aria-label={t('Modpack')}
-                value={server.id}
-                onValueChange={selectServer}
-                className="h-8 min-w-56 text-foreground"
-                options={[...servers.filter((s) => s.kind === 'official'), ...servers.filter((s) => s.kind === 'instance')].map((s) => ({
-                  value: s.id,
-                  label: `${s.name} · ${s.loader === 'Vanilla' ? 'Vanilla' : s.loader} ${s.mcVersion}`,
-                  group: s.kind === 'official' ? t('Oficiais') : t('Seus modpacks'),
-                }))}
-              />
-              {server.kind === 'official' && profiles.length > 1 && (
-                <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                  <ProfileIcon name={profile.icon} className="size-3.5 text-primary-light" />
-                  {profileLabel(profile)}
-                </span>
-              )}
-            </span>
-          ) : undefined
+          modpacks
+            ? t('Modpacks do {source}. Instalar cria um modpack seu, que entra em qualquer servidor, menos no Oblyvium.', { source: sourceLabel })
+            : t('Mods, shaders e resource packs para os seus modpacks.')
         }
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-          {(
+      />
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+        {!modpacks && server && profile && (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-3 rounded-lg border border-border bg-card py-2 pl-2.5 pr-2">
+              <ServerIcon server={server} className="size-10" />
+              <div className="flex min-w-0 flex-col">
+                <span className="font-mono text-2xs uppercase tracking-wide text-muted-2">{t('Instalando em')}</span>
+                <Select
+                  aria-label={t('Instalando em')}
+                  value={server.id}
+                  onValueChange={selectServer}
+                  className="h-7 min-w-56 border-transparent bg-transparent px-1 -ml-1 text-sm font-semibold text-foreground"
+                  options={[...servers.filter((s) => s.kind === 'official'), ...servers.filter((s) => s.kind === 'instance')].map((s) => ({
+                    value: s.id,
+                    label: `${s.name} · ${s.loader === 'Vanilla' ? 'Vanilla' : s.loader} ${s.mcVersion}`,
+                    group: s.kind === 'official' ? t('Oficiais') : t('Seus modpacks'),
+                  }))}
+                />
+                {server.kind === 'official' && profiles.length > 1 && (
+                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                    <ProfileIcon name={profile.icon} className="size-3.5 text-primary-light" />
+                    {profileLabel(profile)}
+                  </span>
+                )}
+              </div>
+            </div>
+            <p className={cn('text-xs', type === 'mod' && loaderless ? 'text-warning-fg' : 'text-muted-2')}>
+              {type === 'mod' && loaderless ? t('Este modpack não aceita mods. Troque o modpack acima.') : t('Só aparece o que roda nesse modpack.')}
+            </p>
+          </div>
+        )}
+        <div className="ml-auto flex flex-wrap items-center gap-2 self-start">
           <Tabs
             value={source}
             onValueChange={(v) => {
@@ -188,7 +198,6 @@ export function DiscoverPage() {
               ))}
             </TabsList>
           </Tabs>
-          )}
           <Tabs
             value={type}
             onValueChange={(v) => {
@@ -205,9 +214,8 @@ export function DiscoverPage() {
               ))}
             </TabsList>
           </Tabs>
-          </div>
-        }
-      />
+        </div>
+      </div>
       <div className="flex flex-wrap gap-2">
         <label className="relative min-w-64 flex-1">
           <span className="sr-only">{t('Buscar')}</span>

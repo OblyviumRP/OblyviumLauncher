@@ -528,7 +528,6 @@ export const en: Record<string, string> = {
   "Cria um modpack seu com este conteúdo. Ele entra em qualquer servidor, menos no Oblyvium.": "Creates your own modpack with this content. It joins any server except Oblyvium.",
   "Criar": "Create",
   "Criar modpack": "Create modpack",
-  "Do {source}, só o que é compatível com o modpack escolhido. Instalar em": "From {source}, only what is compatible with the chosen modpack. Install in",
   "Duplicar": "Duplicate",
   "Enviar arquivos": "Upload files",
   "Escolha a versão e o loader. Depois é só adicionar mods, resource packs e shaders.": "Pick the version and loader. Then add mods, resource packs and shaders.",
@@ -810,4 +809,8 @@ export const en: Record<string, string> = {
   "Só opcionais": "Optional only",
   "Texturas do Oblyvium": "Oblyvium textures",
   "Todos": "All",
+  "Este modpack não aceita mods. Troque o modpack acima.": "This modpack does not accept mods. Pick another modpack above.",
+  "Instalando em": "Installing to",
+  "Mods, shaders e resource packs para os seus modpacks.": "Mods, shaders and resource packs for your modpacks.",
+  "Só aparece o que roda nesse modpack.": "Only what runs on this modpack is shown.",
 }
