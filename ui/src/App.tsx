@@ -1,3 +1,4 @@
+import { Component, type ReactNode } from 'react'
 import { Loader2, TriangleAlert } from 'lucide-react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { AppShell, Providers } from '@/components/layout/app-shell'
@@ -16,6 +17,12 @@ import { SkinsPage } from '@/pages/skins'
 import { t } from '@/i18n'
 import { useLauncher } from '@/store/launcher'
 
+/** Volta ao Início antes de recarregar: a página que quebrou não abre de novo sozinha. */
+function retry() {
+  window.location.hash = ''
+  window.location.reload()
+}
+
 function Splash({ error }: { error?: string }) {
   return (
     <div className="relative grid h-full place-items-center overflow-hidden p-4">
@@ -31,7 +38,7 @@ function Splash({ error }: { error?: string }) {
             <p className="flex items-start gap-2 text-sm text-danger-fg">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" /> {t(error)}
             </p>
-            <Button variant="secondary" onClick={() => window.location.reload()}>
+            <Button variant="secondary" onClick={retry}>
               {t('Tentar de novo')}
             </Button>
           </>
@@ -60,40 +67,53 @@ function BootOnly({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 
+/** Um erro ao desenhar qualquer página mostra esta tela, em vez da janela em branco. */
+class ErrorScreen extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    return this.state.failed ? <Splash error="Algo deu errado. Tente de novo; se continuar, envie o relatório para a staff." /> : this.props.children
+  }
+}
+
 // HashRouter: funciona com file:// dentro do Electron.
 export default function App() {
   return (
-    <HashRouter>
-      <Providers>
-        <Routes>
-          <Route
-            path="/boas-vindas"
-            element={
-              <BootOnly>
-                <OnboardingPage />
-              </BootOnly>
-            }
-          />
-          <Route
-            element={
-              <Gate>
-                <AppShell />
-              </Gate>
-            }
-          >
-            <Route index element={<HomePage />} />
+    <ErrorScreen>
+      <HashRouter>
+        <Providers>
+          <Routes>
+            <Route
+              path="/boas-vindas"
+              element={
+                <BootOnly>
+                  <OnboardingPage />
+                </BootOnly>
+              }
+            />
+            <Route
+              element={
+                <Gate>
+                  <AppShell />
+                </Gate>
+              }
+            >
+              <Route index element={<HomePage />} />
 
-            <Route path="perfil" element={<ProfilePage />} />
-            <Route path="descobrir" element={<DiscoverPage />} />
-            <Route path="descobrir/:id" element={<ProjectPage />} />
-            <Route path="skins" element={<SkinsPage />} />
-            <Route path="downloads" element={<DownloadsPage />} />
-            <Route path="console" element={<ConsolePage />} />
-            <Route path="configuracoes" element={<SettingsPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
-        </Routes>
-      </Providers>
-    </HashRouter>
+              <Route path="perfil" element={<ProfilePage />} />
+              <Route path="descobrir" element={<DiscoverPage />} />
+              <Route path="descobrir/:id" element={<ProjectPage />} />
+              <Route path="skins" element={<SkinsPage />} />
+              <Route path="downloads" element={<DownloadsPage />} />
+              <Route path="console" element={<ConsolePage />} />
+              <Route path="configuracoes" element={<SettingsPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Route>
+          </Routes>
+        </Providers>
+      </HashRouter>
+    </ErrorScreen>
   )
 }

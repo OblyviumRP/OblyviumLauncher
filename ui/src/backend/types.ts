@@ -267,7 +267,7 @@ export interface Backend {
   selectServer(id: string): void | Promise<void>
   profiles(serverId: string): ProfileInfo[]
   selectedProfileId(serverId: string): string
-  selectProfile(serverId: string, profileId: string): void
+  selectProfile(serverId: string, profileId: string): void | Promise<void>
   updateProfile(serverId: string, profileId: string, o: { name?: string; icon?: string }): void
   removeProfile(serverId: string, profileId: string): Promise<void>
   profileIcons(): { name: string; label: string; svg: string }[]
@@ -288,6 +288,8 @@ export interface Backend {
   stop(target?: string): void
   /** Os alvos dos jogos abertos (para a tela recarregada). */
   openGames(): Promise<string[]>
+  /** O alvo da abertura em andamento que começou antes do reload; `null` se não há. */
+  preparingTarget(): Promise<string | null>
   /** Passa os eventos do jogo aberto para estes handlers e devolve o que a tela perdeu; `null` se já fechou. */
   reattachGame(target: string, h: Pick<LaunchHandlers, 'onLog' | 'onStarted' | 'onExit'>): Promise<OpenGame | null>
   prepareCrashReport(): Promise<CrashDraft | null>

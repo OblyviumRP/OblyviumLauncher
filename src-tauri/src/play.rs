@@ -136,6 +136,14 @@ pub fn open_games(state: State<'_, AppState>) -> Vec<String> {
     lock(&state.play.games).keys().cloned().collect()
 }
 
+/// O alvo da abertura em andamento, para a tela recarregada esperar por ela.
+#[tauri::command]
+pub fn preparing_target(state: State<'_, AppState>) -> Option<String> {
+    // Quem ouvia o canal desta abertura sumiu no reload: a pergunta do Java não teria resposta e prenderia o Jogar.
+    lock(&state.play.java_answer).take();
+    lock(&state.play.preparing).clone()
+}
+
 /// Passa os eventos do jogo de `target` para o canal novo e devolve o que a tela perdeu. `None`: o jogo já fechou.
 #[tauri::command]
 pub fn reattach_game(state: State<'_, AppState>, target: String, events: Channel<PlayEvent>) -> Option<OpenGame> {

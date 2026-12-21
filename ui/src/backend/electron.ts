@@ -616,6 +616,9 @@ export function createElectronBackend(): Backend {
     async openGames() {
       return []
     },
+    async preparingTarget() {
+      return null
+    },
     async reattachGame() {
       return null
     },

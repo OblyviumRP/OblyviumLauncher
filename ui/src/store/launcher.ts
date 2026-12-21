@@ -420,7 +420,7 @@ export const useLauncher = create<State>()(
           return
         }
         try {
-          lastSelect = Promise.resolve(backend().selectServer(id)).catch(() => undefined)
+          lastSelect = Promise.resolve(backend().selectServer(id)).catch((err) => selectFailed(get, err))
           set({ serverId: id })
           get().refreshProfiles()
         } catch (err) {
@@ -431,7 +431,7 @@ export const useLauncher = create<State>()(
         const { serverId } = get()
         if (!serverId || id === get().profileId) return
         try {
-          backend().selectProfile(serverId, id)
+          lastSelect = Promise.resolve(backend().selectProfile(serverId, id)).catch((err) => selectFailed(get, err))
           set({ profileId: id })
         } catch (err) {
           get().showError(err)
@@ -465,7 +465,7 @@ export const useLauncher = create<State>()(
         if (launching) return
         launching = true
         try {
-          await lastSelect
+          if (!(await selectionSettled(get))) return
           const s = get()
           // O core decide se outro jogo aberto impede este (a opção de vários jogos); aqui só a abertura em andamento.
           if (s.launch.state === 'preparing' || (s.serverId != null && s.serverId in s.games)) return
@@ -614,7 +614,10 @@ export const useLauncher = create<State>()(
         // Um Verificar/Reparar por vez: o segundo clique (de outro item da barra, por exemplo) é ignorado.
         if (verifying || launching || anyBusy(get())) return
         verifying = true
-        await lastSelect
+        if (!(await selectionSettled(get))) {
+          verifying = false
+          return
+        }
         const serv = get().servers.find((x) => x.id === get().serverId)
         const taskId = get().addTask({ title: t('{name} · verificação', { name: serv?.name ?? '' }), detail: t('Verificando arquivos'), progress: null, kind: 'game' })
         let fixed = 0
@@ -645,7 +648,7 @@ export const useLauncher = create<State>()(
       },
 
       prefetchServer: async () => {
-        await lastSelect
+        if (!(await selectionSettled(get))) return
         const id = get().serverId
         const serv = get().servers.find((x) => x.id === id)
         if (!id || !serv) return
@@ -757,23 +760,21 @@ function gameEvents(set: StoreApi<State>['setState'], get: StoreApi<State>['getS
       })),
     onExit: ({ code, started: wasStarted, crashReport, stoppedByPlayer }) => {
       const crashed = code !== 0 && code != null && !stoppedByPlayer
-      void get().refreshInstances() // relê o tempo de jogo gravado (modpack ou servidor oficial)
+      void get().refreshInstances().catch(() => undefined) // relê o tempo de jogo gravado (modpack ou servidor oficial)
       set((st) => ({
         launch: st.launch.serverId === key ? { ...st.launch, state: crashed ? 'crashed' : 'idle', status: '', progress: null, code, crashReport } : st.launch,
         games: Object.fromEntries(Object.entries(st.games).filter(([id]) => id !== key)),
         consoles: st.consoles[key]
-          ? { ...st.consoles, [key]: { ...st.consoles[key], lines: [...st.consoles[key].lines, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: `Processo encerrado com código ${code ?? '?'}` }] } }
+          ? { ...st.consoles, [key]: { ...st.consoles[key], lines: [...st.consoles[key].lines, { t: clock(), level: crashed ? 'ERROR' : 'INFO', msg: t('Processo encerrado com código {code}', { code: code ?? '?' }) }] } }
           : st.consoles,
       }))
       if (crashed) {
         toast.error(wasStarted ? t('O jogo fechou inesperadamente') : t('O jogo não abriu'), { description: t('Veja os detalhes no console.') })
         get().notify({ title: t('O jogo fechou (código {code})', { code: code ?? '?' }), body: crashReport ? t('Um relatório de erro foi gerado.') : t('Veja o console para a causa.'), tone: 'danger', href: '/console' })
-        if (!stoppedByPlayer) {
-          void backend()
-            .prepareCrashReport()
-            .then((crash) => crash && set({ crash }))
-            .catch(() => undefined)
-        }
+        void backend()
+          .prepareCrashReport()
+          .then((crash) => crash && set({ crash }))
+          .catch(() => undefined)
       } else if (wasStarted) {
         void backend()
           .prepareCrashReport()
@@ -784,11 +785,44 @@ function gameEvents(set: StoreApi<State>['setState'], get: StoreApi<State>['getS
   }
 }
 
-/** Depois de um reload da janela: os jogos que seguem abertos voltam para o console e a barra, com o log de antes. */
+/** O Rust recusou a troca de modpack ou de perfil: mostra o motivo e a tela volta ao que está escolhido lá. */
+async function selectFailed(get: StoreApi<State>['getState'], err: unknown) {
+  get().showError(err)
+  // Relê os modpacks: o motivo comum é a pasta apagada por fora, e ele sai da barra.
+  await get().refreshInstances().catch(() => get().refreshServers())
+}
+
+/** Espera a última troca chegar ao Rust; `false` se ela falhou e a seleção voltou (o clique era para outro alvo). */
+async function selectionSettled(get: StoreApi<State>['getState']) {
+  const { serverId, profileId } = get()
+  await lastSelect
+  return get().serverId === serverId && get().profileId === profileId
+}
+
+/** Depois de um reload da janela: os jogos abertos voltam para a tela, e a abertura em andamento é esperada até virar jogo. */
 export async function reattachGames(set: StoreApi<State>['setState'], get: StoreApi<State>['getState']) {
+  const b = backend()
+  // Antes da lista: uma abertura que vira jogo entre as duas chamadas não se perde.
+  const target = await b.preparingTarget().catch(() => null)
+  await attachOpenGames(set, get)
+  if (target == null || target in get().games) return
+  cancelPending = false
+  set((st) => ({ launch: { ...st.launch, state: 'preparing', status: t('Preparando…'), progress: null, serverId: target, profileId: b.selectedProfileId(target), startedAt: null } }))
+  // shortcut: sem o progresso do download, porque o canal dele morreu no reload; trocar o canal da abertura se fizer falta.
+  while ((await b.preparingTarget().catch(() => null)) === target) await new Promise((r) => setTimeout(r, 1000))
+  await attachOpenGames(set, get, target)
+  if (target in get().games) return
+  set((st) => ({ launch: { ...st.launch, state: 'idle', status: '', progress: null } }))
+  if (cancelPending) return
+  toast.warning(t('O jogo não abriu'), { description: t('Clique em Jogar para tentar de novo.') })
+  offerFailureReport(set)
+}
+
+async function attachOpenGames(set: StoreApi<State>['setState'], get: StoreApi<State>['getState'], only?: string) {
   const b = backend()
   let last: { target: string; profileId: string | null; startedAtMs: number } | null = null
   for (const target of await b.openGames().catch(() => [] as string[])) {
+    if (only != null && target !== only) continue
     // O console existe antes: linhas que chegam junto com a resposta não se perdem.
     set((st) => ({ consoles: { ...st.consoles, [target]: { profile: null, lines: [] } } }))
     const game = gameEvents(set, get, target)

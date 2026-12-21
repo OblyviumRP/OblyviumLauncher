@@ -329,6 +329,9 @@ export function createMockBackend(): Backend {
     async openGames() {
       return []
     },
+    async preparingTarget() {
+      return null
+    },
     async reattachGame() {
       return null
     },

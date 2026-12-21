@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { verifyFiles, switchModpack, toastSuccess, launch, openGames, reattachGame, prefetchServer, openExternal, helpLink } = vi.hoisted(() => ({ verifyFiles: vi.fn(), switchModpack: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn(), openGames: vi.fn(), reattachGame: vi.fn(), prefetchServer: vi.fn(), openExternal: vi.fn(), helpLink: vi.fn() }))
+const { verifyFiles, switchModpack, toastSuccess, launch, openGames, reattachGame, prefetchServer, openExternal, helpLink, preparingTarget, selectServer } = vi.hoisted(() => ({ selectServer: vi.fn(), preparingTarget: vi.fn(async (): Promise<string | null> => null), verifyFiles: vi.fn(), switchModpack: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn(), openGames: vi.fn(), reattachGame: vi.fn(), prefetchServer: vi.fn(), openExternal: vi.fn(), helpLink: vi.fn() }))
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: toastSuccess, error: vi.fn(), warning: vi.fn() }) }))
 vi.mock('@/backend', () => ({
   UserError: class extends Error {},
-  backend: () => ({ appVersion: '6.0.0', openExternal, helpLink, verifyFiles, switchModpack, launch, openGames, reattachGame, prefetchServer, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null, reloadInstances: async () => [], servers: () => [], selectedServerId: () => null }),
+  backend: () => ({ preparingTarget, selectServer, selectedProfileId: () => 'p', prepareLaunchFailureReport: async () => null, appVersion: '6.0.0', openExternal, helpLink, verifyFiles, switchModpack, launch, openGames, reattachGame, prefetchServer, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null, reloadInstances: async () => [], servers: () => [], selectedServerId: () => null }),
 }))
 
 const { useLauncher, reattachGames, askForHelp } = await import('./launcher')
@@ -244,5 +244,42 @@ describe('reload with a game open', () => {
     await reattachGames(useLauncher.setState, useLauncher.getState)
     expect(useLauncher.getState().launch.serverId).toBe('novo')
     expect(useLauncher.getState().games).toEqual({ novo: 20, velho: 10 })
+  })
+
+  it('waits for a launch that was still preparing and picks up its game', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    preparingTarget.mockResolvedValueOnce('rp').mockResolvedValueOnce('rp')
+    openGames.mockResolvedValueOnce([]).mockResolvedValue(['rp'])
+    reattachGame.mockResolvedValue({ target: 'rp', profileId: null, startedAtMs: 7, started: false, lines: [] })
+    useLauncher.setState({ games: {}, consoles: {} })
+    const done = reattachGames(useLauncher.setState, useLauncher.getState)
+    await vi.waitFor(() => expect(useLauncher.getState().launch).toMatchObject({ state: 'preparing', serverId: 'rp' }))
+    await vi.runAllTimersAsync()
+    await done
+    vi.useRealTimers()
+    expect(useLauncher.getState().games).toEqual({ rp: 7 })
+    expect(useLauncher.getState().launch.state).toBe('running')
+  })
+
+  it('goes back to Play when that launch did not become a game', async () => {
+    preparingTarget.mockResolvedValueOnce('rp')
+    openGames.mockResolvedValue([])
+    useLauncher.setState({ games: {}, consoles: {} })
+    await reattachGames(useLauncher.setState, useLauncher.getState)
+    expect(useLauncher.getState().launch.state).toBe('idle')
+  })
+})
+
+describe('a refused modpack switch', () => {
+  it('goes back to the real selection and does not launch the wrong one', async () => {
+    launch.mockReset()
+    selectServer.mockRejectedValue(new Error('apagado'))
+    const refreshInstances = async () => void useLauncher.setState({ serverId: 'velho' })
+    useLauncher.setState({ serverId: 'velho', profileId: 'p', accountId: 'a', games: {}, refreshInstances, launch: { ...useLauncher.getState().launch, state: 'idle' } })
+    useLauncher.getState().selectServer('apagado')
+    expect(useLauncher.getState().serverId).toBe('apagado')
+    await useLauncher.getState().launchGame()
+    expect(useLauncher.getState().serverId).toBe('velho')
+    expect(launch).not.toHaveBeenCalled()
   })
 })

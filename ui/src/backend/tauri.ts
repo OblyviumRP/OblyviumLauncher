@@ -220,15 +220,15 @@ export async function createTauriBackend(): Promise<Backend> {
     servers: () => view?.servers ?? [],
     selectedServerId: () => view?.selectedServerId ?? null,
     selectServer(id) {
-      return send('select_server', { id }, (v) => { v.selectedServerId = id }).then(() => undefined, fail('select_server'))
+      return send('select_server', { id }, (v) => { v.selectedServerId = id }).then(() => undefined, rethrow('Não foi possível trocar de modpack'))
     },
     profiles: (serverId) => view?.profiles[serverId]?.list ?? [],
     selectedProfileId: (serverId) => view?.profiles[serverId]?.selected ?? DEFAULT_PROFILE,
     selectProfile(serverId, profileId) {
-      send('select_profile', { serverId, profileId }, (v) => {
+      return send('select_profile', { serverId, profileId }, (v) => {
         const entry = v.profiles[serverId]
         if (entry) entry.selected = profileId
-      }).catch(fail('select_profile'))
+      }).then(() => undefined, rethrow('Não foi possível trocar de perfil'))
     },
     updateProfile(serverId, profileId, o) {
       const changes: Partial<ProfileInfo> = {}
@@ -383,6 +383,9 @@ export async function createTauriBackend(): Promise<Backend> {
     },
     openGames() {
       return invoke<string[]>('open_games')
+    },
+    preparingTarget() {
+      return invoke<string | null>('preparing_target')
     },
     reattachGame(target, h) {
       return invoke<OpenGame | null>('reattach_game', { target, events: playChannel(h) })

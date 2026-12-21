@@ -154,6 +154,7 @@ fn main() {
             play::answer_java,
             play::stop_game,
             play::open_games,
+            play::preparing_target,
             play::reattach_game,
             play::memory_warning,
             play::vulkan_problem,
