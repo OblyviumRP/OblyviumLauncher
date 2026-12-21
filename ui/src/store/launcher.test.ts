@@ -5,7 +5,7 @@ const { verifyFiles, switchModpack, toastSuccess, launch, openGames, reattachGam
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: toastSuccess, error: vi.fn(), warning: vi.fn() }) }))
 vi.mock('@/backend', () => ({
   UserError: class extends Error {},
-  backend: () => ({ appVersion: '6.0.0', openExternal, helpLink, verifyFiles, switchModpack, launch, openGames, reattachGame, prefetchServer, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null }),
+  backend: () => ({ appVersion: '6.0.0', openExternal, helpLink, verifyFiles, switchModpack, launch, openGames, reattachGame, prefetchServer, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null, reloadInstances: async () => [], servers: () => [], selectedServerId: () => null }),
 }))
 
 const { useLauncher, reattachGames, askForHelp } = await import('./launcher')
@@ -123,6 +123,16 @@ describe('launchGame', () => {
     finish(true)
     await first
     expect(launch).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes the files task when the game stops before its first log line', async () => {
+    launch.mockImplementation(async (h) => {
+      h.onExit({ code: 1, started: false, crashReport: null, stoppedByPlayer: true })
+      return true
+    })
+    useLauncher.setState({ launch: { ...useLauncher.getState().launch, state: 'idle' }, tasks: [], servers: [], games: {}, consoles: {}, serverId: 'x', accountId: 'a' })
+    await useLauncher.getState().launchGame()
+    expect(useLauncher.getState().tasks[0]).toMatchObject({ status: 'done', progress: 100 })
   })
 
   it('keeps each open game log apart, with the profile it opened with', async () => {

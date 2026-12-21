@@ -569,7 +569,12 @@ export const useLauncher = create<State>()(
                 game.onStarted(Date.now())
                 toast.success(t('{name} aberto', { name: serv?.name ?? 'Minecraft' }))
               },
-              onExit: game.onExit,
+              onExit: (r) => {
+                // Jogo parado antes da primeira linha de log: a tarefa não pode ficar "Iniciando o jogo.." para sempre.
+                if (!filesDone) get().patchTask(taskId, { status: 'done', progress: 100, detail: t('Arquivos verificados'), finishedAt: Date.now() })
+                filesDone = true
+                game.onExit(r)
+              },
               askDownloadJava: ({ major }) =>
                 get().confirm({
                   title: t('Instalar Java {n}?', { n: major }),
