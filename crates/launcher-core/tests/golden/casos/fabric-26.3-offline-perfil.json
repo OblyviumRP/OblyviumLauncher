@@ -1,0 +1,731 @@
+{
+ "descricao": "Mesmo servidor, conta offline, perfil que não é o padrão, tela cheia, sem conectar ao entrar, sem VAC, todos os opcionais no padrão.",
+ "servidor": {
+  "id": "oblyviumvulkan",
+  "name": "OblyviumVulkan",
+  "description": "",
+  "icon": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/icon.png",
+  "version": "1.0.0",
+  "address": "jogar.oblyvium.com.br",
+  "minecraftVersion": "26.3",
+  "mainServer": true,
+  "autoconnect": false,
+  "modules": [
+   {
+    "id": "net.fabricmc:fabric-loader:0.20.1",
+    "name": "Fabric (fabric-loader)",
+    "type": "Fabric",
+    "artifact": {
+     "size": 1988880,
+     "MD5": "2e3dc8eebfde75fc8078c931090cd46f",
+     "url": "https://launcher.oblyvium.com.br/releases/115/repo/lib/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar"
+    },
+    "subModules": [
+     {
+      "id": "26.3-fabric-0.20.1",
+      "name": "Fabric (version.json)",
+      "type": "VersionManifest",
+      "artifact": {
+       "size": 2778,
+       "MD5": "32b294a3c2b32fc90f98512ce48204c7",
+       "url": "https://launcher.oblyvium.com.br/releases/115/repo/versions/26.3-fabric-0.20.1/26.3-fabric-0.20.1.json"
+      }
+     },
+     {
+      "id": "org.ow2.asm:asm:9.10.1",
+      "name": "Fabric (asm)",
+      "type": "Library",
+      "artifact": {
+       "size": 126151,
+       "MD5": "9cb72080438acf27f2607002e1444a7b",
+       "url": "https://launcher.oblyvium.com.br/releases/115/repo/lib/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar"
+      }
+     },
+     {
+      "id": "org.ow2.asm:asm-analysis:9.10.1",
+      "name": "Fabric (asm-analysis)",
+      "type": "Library",
+      "artifact": {
+       "size": 35140,
+       "MD5": "6dd9011ec87f65e4b2e14e938c4118e4",
+       "url": "https://launcher.oblyvium.com.br/releases/115/repo/lib/org/ow2/asm/asm-analysis/9.10.1/asm-analysis-9.10.1.jar"
+      }
+     },
+     {
+      "id": "org.ow2.asm:asm-commons:9.10.1",
+      "name": "Fabric (asm-commons)",
+      "type": "Library",
+      "artifact": {
+       "size": 74840,
+       "MD5": "8eee0b1bdd046baf472eb83dd5e6bb44",
+       "url": "https://launcher.oblyvium.com.br/releases/115/repo/lib/org/ow2/asm/asm-commons/9.10.1/asm-commons-9.10.1.jar"
+      }
+     },
+     {
+      "id": "org.ow2.asm:asm-tree:9.10.1",
+      "name": "Fabric (asm-tree)",
+      "type": "Library",
+      "artifact": {
+       "size": 51958,
+       "MD5": "62541e1dc62331408ef31317555bf4fa",
+       "url": "https://launcher.oblyvium.com.br/releases/115/repo/lib/org/ow2/asm/asm-tree/9.10.1/asm-tree-9.10.1.jar"
+      }
+     },
+     {
+      "id": "org.ow2.asm:asm-util:9.10.1",
+      "name": "Fabric (asm-util)",
+      "type": "Library",
+      "artifact": {
+       "size": 95628,
+       "MD5": "d0892ecb209867805e7d2418e5dc6c42",
+       "url": "https://launcher.oblyvium.com.br/releases/115/repo/lib/org/ow2/asm/asm-util/9.10.1/asm-util-9.10.1.jar"
+      }
+     },
+     {
+      "id": "net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7",
+      "name": "Fabric (sponge-mixin)",
+      "type": "Library",
+      "artifact": {
+       "size": 1551593,
+       "MD5": "5fd69fb11801c52d88a854ffe05eb839",
+       "url": "https://launcher.oblyvium.com.br/releases/115/repo/lib/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar"
+      }
+     }
+    ]
+   },
+   {
+    "id": "me.shedaniel.autoconfig.example:cloth-config:26.3.161@jar",
+    "name": "Cloth Config v26.3",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 1135028,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/cloth-config-fabric-26.3.161.jar",
+     "MD5": "1dfa0aa1f52b410c86675b6eaefda525"
+    }
+   },
+   {
+    "id": "dev.isxander:debugify:26.3.0.0@jar",
+    "name": "Debugify",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 355344,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/debugify-26.3.0.0.jar",
+     "MD5": "9d98eb24230affde9e4a82f030519681"
+    }
+   },
+   {
+    "id": "generated.fabricmod:entity_model_features:3.3.12-26.3-fabric@jar",
+    "name": "Entity_model_features",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 665386,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/entity_model_features-3.3.12-26.3-fabric.jar",
+     "MD5": "92e72c097bce4031b2ee69072ca3dddc"
+    }
+   },
+   {
+    "id": "generated.fabricmod:entity_texture_features:7.2.7-26.3-fabric@jar",
+    "name": "Entity_texture_features",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 798322,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/entity_texture_features-7.2.7-26.3-fabric.jar",
+     "MD5": "97f05848a4ed5d2e938fc45c30a53ae0"
+    }
+   },
+   {
+    "id": "dev.tr7zw:entityculling:1.12.2@jar",
+    "name": "EntityCulling",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 1522839,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/entityculling-fabric-1.12.2-mc26.3.jar",
+     "MD5": "9c531d2f03ddd2abda70eee57a1b29a0"
+    }
+   },
+   {
+    "id": "generated.fabricmod:fabric-api:0.165.0+26.3@jar",
+    "name": "Fabric API",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 1778588,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/fabric-api-0.165.0+26.3.jar",
+     "MD5": "8181fce1be2e6ad90f8c09f9a7db1467"
+    }
+   },
+   {
+    "id": "generated.fabricmod:fabric-language-kotlin:1.14.2+kotlin.2.4.21@jar",
+    "name": "Fabric Language Kotlin",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 8142878,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/fabric-language-kotlin-1.14.2+kotlin.2.4.21.jar",
+     "MD5": "08b201c7d0e80ba7a3d77cca0b2d3d3f"
+    }
+   },
+   {
+    "id": "generated.fabricmod:ferritecore:9.0.0@jar",
+    "name": "FerriteCore",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 72677,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/ferritecore-9.0.0-fabric.jar",
+     "MD5": "9d96f643cfd220b75f47c94ea56ebc2a"
+    }
+   },
+   {
+    "id": "me.decce.gnetum.platform:gnetum:4.6.5+26.3-fabric@jar",
+    "name": "Gnetum",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 96775,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/Gnetum-4.6.5+26.3-fabric.jar",
+     "MD5": "533aee863b631714ca575e0d4c0d1fa0"
+    }
+   },
+   {
+    "id": "generated.fabricmod:immediatelyfast:1.17.1+26.3@jar",
+    "name": "ImmediatelyFast",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 99586,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/ImmediatelyFast-Fabric-1.17.1+26.3.jar",
+     "MD5": "72773f07e9918a16f1f058c7e3aa8dea"
+    }
+   },
+   {
+    "id": "me.decce:ixeris:4.6.11+26.3-fabric@jar",
+    "name": "Ixeris",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 769078,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/Ixeris-4.6.11+26.3-fabric.jar",
+     "MD5": "c0694302aec54ddb27f33dfdc1b09ada"
+    }
+   },
+   {
+    "id": "jerozgen.languagereload:languagereload:1.7.8+26.3@jar",
+    "name": "Language Reload",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 79325,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/language-reload-1.7.8+26.3.jar",
+     "MD5": "dc6c71b2ba9e1000824c7b9c17e12922"
+    }
+   },
+   {
+    "id": "net.caffeinemc.mods:lithium:0.26.4+mc26.3@jar",
+    "name": "Lithium",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 921530,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/lithium-fabric-0.26.4+mc26.3.jar",
+     "MD5": "b608b522a47ad556c1f14d9ea8fcbb07"
+    }
+   },
+   {
+    "id": "org.embeddedt:modernfix:5.27.20-build.2@jar",
+    "name": "ModernFix",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 1168784,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/modernfix-5.27.20-build.2.jar",
+     "MD5": "be050737ccdbee7e458bb02b46b7940b"
+    }
+   },
+   {
+    "id": "com.terraformersmc:modmenu:21.0.1@jar",
+    "name": "Mod Menu",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 862761,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/modmenu-21.0.1.jar",
+     "MD5": "144978805a3c9d97652d3e20a3671014"
+    }
+   },
+   {
+    "id": "ca.fxco:moreculling:1.9.2@jar",
+    "name": "More Culling",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 297119,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/moreculling-fabric-26.3-1.9.2.jar",
+     "MD5": "2d7132d9060d383384f53665cbeded69"
+    }
+   },
+   {
+    "id": "com.aizistral:nochatreports:26.3-v2.21.3@jar",
+    "name": "No Chat Reports",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 226791,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/NoChatReports-FABRIC-MC26.3-v2.21.3.jar",
+     "MD5": "3e9066e209eb33323d228fc2468ace0d"
+    }
+   },
+   {
+    "id": "br.com.oblyvium.caixapreta:oblyvium-caixa-preta:26.3-1.3@jar",
+    "name": "Caixa-preta",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 95022,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/optionaloff/oblyvium-caixa-preta-26.3-1.3.jar",
+     "MD5": "7e2d71aa736161b4a2004cc43a870aeb"
+    },
+    "required": {
+     "value": false,
+     "def": false
+    }
+   },
+   {
+    "id": "br.com.oblyvium.improvements:oblyvium-improvements:26.3-1.45@jar",
+    "name": "OblyviumImprovements",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 347325,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/oblyvium-improvements-26.3-1.45.jar",
+     "MD5": "c7d30e4f56821022d3a8d1f4664bdf8c"
+    }
+   },
+   {
+    "id": "org.polyfrost:polydium:1.4.23@jar",
+    "name": "Polydium",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 1304352,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/polydium-1.4.23+26.3-oblyvium.4.jar",
+     "MD5": "3585797c7e0f357b3fc70e34b21cf8e1"
+    }
+   },
+   {
+    "id": "ca.spottedleaf.starlight:scalablelux:0.3.0-alpha.0.6+26.3@jar",
+    "name": "ScalableLux",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 193021,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/ScalableLux-fabric-mc26.3-0.3.0-alpha.0.6-all.jar",
+     "MD5": "cc15538943d82fad1a2cd4fdee652002"
+    }
+   },
+   {
+    "id": "net.caffeinemc.mods:sodium:0.9.3+mc26.3@jar",
+    "name": "Sodium",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 1914989,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/sodium-fabric-0.9.3+mc26.3.jar",
+     "MD5": "443db4af267a272cc6cd57cc75347d5b"
+    }
+   },
+   {
+    "id": "dev.vitrail:vitrail:0.14.0-dev@jar",
+    "name": "Vitrail",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 1889652,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/required/vitrail-fabric-0.14.0-dev+mc26.3.jar",
+     "MD5": "b0b33514a8e16c5b3d68b8b108ce8a66"
+    }
+   },
+   {
+    "id": "de.maxhenkel:voicechat:2.6.27+26.3@jar",
+    "name": "Simple Voice Chat",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 5611159,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/optionalon/voicechat-fabric-2.6.27+26.3.jar",
+     "MD5": "b8799a62cbae442ab26995145c7c2c20"
+    },
+    "required": {
+     "value": false
+    }
+   },
+   {
+    "id": "me.cortex.voxy.commonImpl:voxy:0.2.20-beta+oblyvium.26.3-1.0@jar",
+    "name": "Voxy Oblyvium",
+    "type": "FabricMod",
+    "artifact": {
+     "size": 21290807,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/fabricmods/optionalon/VoxyOblyvium-26.3-1.16-main-12bb9d7d1.jar",
+     "MD5": "b445de5d566f5a336f8a8b2823fdb58b"
+    },
+    "required": {
+     "value": false
+    }
+   },
+   {
+    "id": "NCR-Client.json",
+    "name": "NCR-Client.json",
+    "type": "File",
+    "artifact": {
+     "size": 565,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/NoChatReports/NCR-Client.json",
+     "MD5": "37b8f0ed4931d2d3e87b0f4831a95d2e",
+     "path": "config/NoChatReports/NCR-Client.json"
+    }
+   },
+   {
+    "id": "NCR-Common.json",
+    "name": "NCR-Common.json",
+    "type": "File",
+    "artifact": {
+     "size": 230,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/NoChatReports/NCR-Common.json",
+     "MD5": "50bbc81415d36251933350271692eeba",
+     "path": "config/NoChatReports/NCR-Common.json"
+    }
+   },
+   {
+    "id": "NCR-ServerPreferences.json",
+    "name": "NCR-ServerPreferences.json",
+    "type": "File",
+    "artifact": {
+     "size": 24,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/NoChatReports/NCR-ServerPreferences.json",
+     "MD5": "0968f5e80aa16a9f465f91ee816e165f",
+     "path": "config/NoChatReports/NCR-ServerPreferences.json"
+    }
+   },
+   {
+    "id": "README.md",
+    "name": "README.md",
+    "type": "File",
+    "artifact": {
+     "size": 167,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/NoChatReports/README.md",
+     "MD5": "964a995c80aa43cc34d780276a65b898",
+     "path": "config/NoChatReports/README.md"
+    }
+   },
+   {
+    "id": "entity_model_features.json",
+    "name": "entity_model_features.json",
+    "type": "File",
+    "artifact": {
+     "size": 1340,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/entity_model_features.json",
+     "MD5": "86f3bec17099a3ad945fdceb4a409956",
+     "path": "config/entity_model_features.json"
+    }
+   },
+   {
+    "id": "entity_texture_features.json",
+    "name": "entity_texture_features.json",
+    "type": "File",
+    "artifact": {
+     "size": 1452,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/entity_texture_features.json",
+     "MD5": "4e6ad77b59844f52be1d49be34ff884f",
+     "path": "config/entity_texture_features.json"
+    }
+   },
+   {
+    "id": "entityculling.json",
+    "name": "entityculling.json",
+    "type": "File",
+    "artifact": {
+     "size": 2248,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/entityculling.json",
+     "MD5": "4b613a5aed83e0410c9d37c77b480d6a",
+     "path": "config/entityculling.json"
+    }
+   },
+   {
+    "id": "ferritecore.mixin.properties",
+    "name": "ferritecore.mixin.properties",
+    "type": "File",
+    "artifact": {
+     "size": 815,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/ferritecore.mixin.properties",
+     "MD5": "d8fbc071aa2480c358ddc5636fb1d8e1",
+     "path": "config/ferritecore.mixin.properties"
+    }
+   },
+   {
+    "id": "lss-client-config.yaml",
+    "name": "lss-client-config.yaml",
+    "type": "File",
+    "artifact": {
+     "size": 3911,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/lss-client-config.yaml",
+     "MD5": "6010bf61a80e7831639e26125fbed3c6",
+     "path": "config/lss-client-config.yaml"
+    }
+   },
+   {
+    "id": "modmenu.json",
+    "name": "modmenu.json",
+    "type": "File",
+    "artifact": {
+     "size": 865,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/modmenu.json",
+     "MD5": "9bc3dfea0a8bf7e1e298d92dfe50db28",
+     "path": "config/modmenu.json"
+    }
+   },
+   {
+    "id": "sodium-fingerprint.json",
+    "name": "sodium-fingerprint.json",
+    "type": "File",
+    "artifact": {
+     "size": 427,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/sodium-fingerprint.json",
+     "MD5": "388f65c09352cff5d5856dc35c7a29f6",
+     "path": "config/sodium-fingerprint.json"
+    }
+   },
+   {
+    "id": "sodium-mixins.properties",
+    "name": "sodium-mixins.properties",
+    "type": "File",
+    "artifact": {
+     "size": 258,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/sodium-mixins.properties",
+     "MD5": "a5b6a84e034d60be869ae33f2dba4e2b",
+     "path": "config/sodium-mixins.properties"
+    }
+   },
+   {
+    "id": "sodium-options.json",
+    "name": "sodium-options.json",
+    "type": "File",
+    "artifact": {
+     "size": 742,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/sodium-options.json",
+     "MD5": "64c04152f41160a11e4397f32e177631",
+     "path": "config/sodium-options.json"
+    }
+   },
+   {
+    "id": "transition.json",
+    "name": "transition.json",
+    "type": "File",
+    "artifact": {
+     "size": 97,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/transition.json",
+     "MD5": "31ba5caa4bcc56c2527e5d001e4f0f07",
+     "path": "config/transition.json"
+    }
+   },
+   {
+    "id": "trender.json",
+    "name": "trender.json",
+    "type": "File",
+    "artifact": {
+     "size": 47,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/trender.json",
+     "MD5": "c449ad0a8d190858ec253ed1bc75e05d",
+     "path": "config/trender.json"
+    }
+   },
+   {
+    "id": "category-volumes.properties",
+    "name": "category-volumes.properties",
+    "type": "File",
+    "artifact": {
+     "size": 46,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/voicechat/category-volumes.properties",
+     "MD5": "47731f53ffef4a8a57c766a8091a5651",
+     "path": "config/voicechat/category-volumes.properties"
+    }
+   },
+   {
+    "id": "player-volumes.properties",
+    "name": "player-volumes.properties",
+    "type": "File",
+    "artifact": {
+     "size": 44,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/voicechat/player-volumes.properties",
+     "MD5": "881435f0ba9a0f1af1d2082d1298dcc4",
+     "path": "config/voicechat/player-volumes.properties"
+    }
+   },
+   {
+    "id": "translations.properties",
+    "name": "translations.properties",
+    "type": "File",
+    "artifact": {
+     "size": 1182,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/voicechat/translations.properties",
+     "MD5": "4af29bbbf5267fe4298e80c2e6ebca63",
+     "path": "config/voicechat/translations.properties"
+    }
+   },
+   {
+    "id": "voicechat-client.properties",
+    "name": "voicechat-client.properties",
+    "type": "File",
+    "artifact": {
+     "size": 5061,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/voicechat/voicechat-client.properties",
+     "MD5": "c73f48a78cb815eee0da9e670bf7e917",
+     "path": "config/voicechat/voicechat-client.properties"
+    }
+   },
+   {
+    "id": "voicechat-server.properties",
+    "name": "voicechat-server.properties",
+    "type": "File",
+    "artifact": {
+     "size": 3212,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/voicechat/voicechat-server.properties",
+     "MD5": "64442ea3a9875f552548cb9756c38e42",
+     "path": "config/voicechat/voicechat-server.properties"
+    }
+   },
+   {
+    "id": "voxy-config.json",
+    "name": "voxy-config.json",
+    "type": "File",
+    "artifact": {
+     "size": 233,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/config/voxy-config.json",
+     "MD5": "97056a78795547f12dce6659a24b5129",
+     "path": "config/voxy-config.json"
+    }
+   },
+   {
+    "id": "options.txt",
+    "name": "options.txt",
+    "type": "File",
+    "artifact": {
+     "size": 5646,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/options.txt",
+     "MD5": "adfc7f03d4f9dbba606b11007b484d54",
+     "path": "options.txt"
+    }
+   },
+   {
+    "id": "Excalibur.zip",
+    "name": "Excalibur.zip",
+    "type": "File",
+    "artifact": {
+     "size": 9082528,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/resourcepacks/Excalibur.zip",
+     "MD5": "3f1aeb3c4712ba3a0c128901b5842dec",
+     "path": "resourcepacks/Excalibur.zip"
+    }
+   },
+   {
+    "id": "servers.dat",
+    "name": "servers.dat",
+    "type": "File",
+    "artifact": {
+     "size": 93,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/servers.dat",
+     "path": "servers.dat"
+    }
+   },
+   {
+    "id": "photon_v1.4.zip",
+    "name": "photon_v1.4.zip",
+    "type": "File",
+    "artifact": {
+     "size": 3857333,
+     "url": "https://launcher.oblyvium.com.br/releases/115/servers/oblyviumvulkan-26.3/files/shaderpacks/photon_v1.4.zip",
+     "MD5": "7f9c66fb3149bc26036bc21ecbb99052",
+     "path": "shaderpacks/photon_v1.4.zip"
+    }
+   }
+  ],
+  "javaOptions": {
+   "suggestedMajor": 25,
+   "supported": ">=25.x"
+  }
+ },
+ "manifestos": {
+  "common/versions/26.3/26.3.json": "26.3.json",
+  "common/versions/26.3-fabric-0.20.1/26.3-fabric-0.20.1.json": "26.3-fabric-0.20.1.json"
+ },
+ "zips": {
+  "common/libraries/com/mojang/jtracy/1.14.38/jtracy-1.14.38-natives-linux.jar": "nativos",
+  "common/libraries/com/mojang/jtracy/1.14.38/jtracy-1.14.38-natives-macos.jar": "nativos",
+  "common/libraries/com/mojang/jtracy/1.14.38/jtracy-1.14.38-natives-macos-arm64.jar": "nativos",
+  "common/libraries/com/mojang/jtracy/1.14.38/jtracy-1.14.38-natives-windows.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0/lwjgl-freetype-3.4.3-mojang-2.15.0-natives-linux.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0/lwjgl-freetype-3.4.3-mojang-2.15.0-natives-macos.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0/lwjgl-freetype-3.4.3-mojang-2.15.0-natives-macos-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0/lwjgl-freetype-3.4.3-mojang-2.15.0-natives-windows.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0/lwjgl-freetype-3.4.3-mojang-2.15.0-natives-windows-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-jemalloc/3.4.3/lwjgl-jemalloc-3.4.3-natives-linux.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-jemalloc/3.4.3/lwjgl-jemalloc-3.4.3-natives-macos.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-jemalloc/3.4.3/lwjgl-jemalloc-3.4.3-natives-macos-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-jemalloc/3.4.3/lwjgl-jemalloc-3.4.3-natives-windows.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-jemalloc/3.4.3/lwjgl-jemalloc-3.4.3-natives-windows-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-openal/3.4.3/lwjgl-openal-3.4.3-natives-linux.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-openal/3.4.3/lwjgl-openal-3.4.3-natives-macos.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-openal/3.4.3/lwjgl-openal-3.4.3-natives-macos-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-openal/3.4.3/lwjgl-openal-3.4.3-natives-windows.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-openal/3.4.3/lwjgl-openal-3.4.3-natives-windows-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-opengl/3.4.3/lwjgl-opengl-3.4.3-natives-linux.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-opengl/3.4.3/lwjgl-opengl-3.4.3-natives-macos.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-opengl/3.4.3/lwjgl-opengl-3.4.3-natives-macos-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-opengl/3.4.3/lwjgl-opengl-3.4.3-natives-windows.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-opengl/3.4.3/lwjgl-opengl-3.4.3-natives-windows-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-sdl/3.4.3/lwjgl-sdl-3.4.3-natives-linux.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-sdl/3.4.3/lwjgl-sdl-3.4.3-natives-macos.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-sdl/3.4.3/lwjgl-sdl-3.4.3-natives-macos-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-sdl/3.4.3/lwjgl-sdl-3.4.3-natives-windows.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-sdl/3.4.3/lwjgl-sdl-3.4.3-natives-windows-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-shaderc/3.4.3/lwjgl-shaderc-3.4.3-natives-linux.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-shaderc/3.4.3/lwjgl-shaderc-3.4.3-natives-macos.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-shaderc/3.4.3/lwjgl-shaderc-3.4.3-natives-macos-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-shaderc/3.4.3/lwjgl-shaderc-3.4.3-natives-windows.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-shaderc/3.4.3/lwjgl-shaderc-3.4.3-natives-windows-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-spvc/3.4.3/lwjgl-spvc-3.4.3-natives-linux.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-spvc/3.4.3/lwjgl-spvc-3.4.3-natives-macos.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-spvc/3.4.3/lwjgl-spvc-3.4.3-natives-macos-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-spvc/3.4.3/lwjgl-spvc-3.4.3-natives-windows.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-spvc/3.4.3/lwjgl-spvc-3.4.3-natives-windows-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-stb/3.4.3/lwjgl-stb-3.4.3-natives-linux.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-stb/3.4.3/lwjgl-stb-3.4.3-natives-macos.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-stb/3.4.3/lwjgl-stb-3.4.3-natives-macos-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-stb/3.4.3/lwjgl-stb-3.4.3-natives-windows.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-stb/3.4.3/lwjgl-stb-3.4.3-natives-windows-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-vma/3.4.3/lwjgl-vma-3.4.3-natives-linux.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-vma/3.4.3/lwjgl-vma-3.4.3-natives-macos.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-vma/3.4.3/lwjgl-vma-3.4.3-natives-macos-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-vma/3.4.3/lwjgl-vma-3.4.3-natives-windows.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-vma/3.4.3/lwjgl-vma-3.4.3-natives-windows-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-vulkan/3.4.3/lwjgl-vulkan-3.4.3-natives-macos.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl-vulkan/3.4.3/lwjgl-vulkan-3.4.3-natives-macos-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-linux.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-macos.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-macos-arm64.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-windows.jar": "nativos",
+  "common/libraries/org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-windows-arm64.jar": "nativos"
+ },
+ "arquivos": {
+  "instances/.perfis/1a2b3c4d/oblyviumvulkan/sentinel": "x"
+ },
+ "conta": {
+  "type": "offline",
+  "displayName": "Pirata",
+  "username": "Pirata",
+  "uuid": "00000000-0000-0000-0000-000000000001",
+  "accessToken": "anything_here"
+ },
+ "perfil": "1a2b3c4d",
+ "config": {
+  "maxRAM": "4608M",
+  "autoConnect": false,
+  "game": {
+   "resWidth": 1600,
+   "resHeight": 900,
+   "fullscreen": true
+  },
+  "mods": {}
+ },
+ "vac": false,
+ "launcherVersion": "6.0.0",
+ "modelos": {
+  "nativos": {
+   "META-INF/MANIFEST.MF": "m",
+   "{jar}.dll": "d {jar}",
+   "windows/x64/org/lwjgl/{jar}-sub.dll": "s {jar}",
+   "{jar}.dll.sha1": "h",
+   "{jar}.git": "g",
+   "pasta/": ""
+  }
+ }
+}

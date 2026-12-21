@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { backend } from '@/backend'
 import { Card, EmptyState } from '@/components/shared/page'
 import { ProfileIcon, profileLabel } from '@/components/shared/profile-icon'
+import { Select } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { categoryLabel, t } from '@/i18n'
@@ -22,6 +23,11 @@ export function ProjectPage() {
   const rev = useLauncher((s) => s.contentRev)
   const { data: p, loading, error, reload } = useAsync(() => backend().project(id), [id, server?.id, profile?.id, rev])
   const [shot, setShot] = useState(0)
+  const [packVersion, setPackVersion] = useState('')
+  const packVersions = useAsync(() => (p?.type === 'modpack' ? backend().modpackVersions(id) : Promise.resolve([])), [id, p?.type])
+  const packList = packVersions.data ?? []
+  // Padrão: a primeira release (a lista vem da mais nova para a mais antiga).
+  const chosenVersion = packList.some((v) => v.id === packVersion) ? packVersion : (packList.find((v) => v.release) ?? packList[0])?.id
 
   // Links da descrição abrem no navegador, nunca dentro do launcher.
   const onBodyClick = (e: React.MouseEvent) => {
@@ -93,7 +99,7 @@ export function ProjectPage() {
             )}
 
             <Card className="p-5">
-              {/* bodyHtml já vem higienizado por app/assets/js/richtext.js */}
+              {/* bodyHtml já vem higienizado pelo render do backend (richtext.js na 5.x, richtext.ts no Tauri) */}
               <div className="prose-forja" onClick={onBodyClick} dangerouslySetInnerHTML={{ __html: p.bodyHtml }} />
             </Card>
           </div>
@@ -119,7 +125,20 @@ export function ProjectPage() {
                     {t('Versão {v}', { v: p.compatibleVersion.number })}
                     {p.compatibleVersion.date ? ` · ${formatDate(p.compatibleVersion.date)}` : ''}
                   </span>
-                  {p.type === 'modpack' ? <ModpackInstallButton id={p.id} title={p.title} installed={p.installed} /> : <InstallButton id={p.id} title={p.title} installed={p.installed} />}
+                  {p.type === 'modpack' ? (
+                    <>
+                      {packList.length > 0 && (
+                        <Select
+                          aria-label={t('Versão')}
+                          value={chosenVersion}
+                          onValueChange={setPackVersion}
+                          className="w-full"
+                          options={packList.map((v) => ({ value: v.id, label: v.name, hint: [v.mcVersion, v.release ? '' : t('beta')].filter(Boolean).join(' · ') }))}
+                        />
+                      )}
+                      <ModpackInstallButton id={p.id} title={p.title} installed={p.installed} versionId={chosenVersion} />
+                    </>
+                  ) : <InstallButton id={p.id} title={p.title} installed={p.installed} />}
                 </>
               ) : (
                 <p className="text-sm text-warning-fg">{loading ? t('Conferindo versões…') : t('Sem versão compatível com Minecraft {mc}.', { mc: server?.mcVersion ?? '' })}</p>

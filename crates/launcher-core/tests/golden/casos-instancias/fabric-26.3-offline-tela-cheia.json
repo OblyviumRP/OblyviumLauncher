@@ -1,0 +1,9 @@
+{
+ "instancia": { "mcVersion": "26.3", "loader": "fabric", "loaderVersion": null, "ramMb": 512, "jvmArgs": "", "width": 854, "height": 480, "fullscreen": true },
+ "conta": { "type": "offline", "displayName": "Pirata", "username": "Pirata", "uuid": "00000000-0000-0000-0000-000000000001", "accessToken": "anything_here" },
+ "launcherVersion": "6.0.0",
+ "clientToken": "cliente-2",
+ "indice": { "objects": {
+  "minecraft/lang/pt_br.json": { "hash": "cc00000000000000000000000000000000000003", "size": 5 }
+ } }
+}

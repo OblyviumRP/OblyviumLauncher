@@ -187,15 +187,34 @@ const DROP_LINE = /^\[(\d\d:\d\d:\d\d)\] \[[^\]]*\/WARN\]: Client disconnected w
 // Reinício e desligamento do servidor, whitelist e banimento: o servidor já sabe, não é queda do jogador.
 const NOT_A_DROP = /Server closed|Server is restarting|Proxy shutting down|not whitelisted|banned|banid|Entre pelo Oblyvium Launcher/i
 
+// A rede caiu: os textos de desconexão do Minecraft 26.3 em en, pt_br e es_es (o log sai no idioma do jogo) ou uma
+// exceção do Java. O resto é o servidor expulsando, com motivo próprio. Igual ao `is_network` do launcher 6.0.
+const NETWORK = new RegExp('^(Timed out|Tempo esgotado|Tiempo de espera agotado|End of stream|Fim da transmissão|Fin de la conexión'
+    + '|Connection Lost|Conexão perdida|Conexión perdida|Network Protocol Error|Erro no protocolo de rede|Error de protocolo de red'
+    + '|Failed to connect to the server|Falha ao se conectar ao servidor|Error al conectar con el servidor'
+    + '|Connection failed while transferring|A conexão falhou ao transferir|Error de conexión al transferir'
+    + '|Unknown host|Host desconhecido|Anfitrión desconocido|Disconnected|Desconectado)\\b'
+    + '|Exception|Connection reset|Connection refused|forcibly closed', 'i')
+
 // Sair pelo menu não grava essa linha; ela só aparece quando a conexão cai ou o jogador é expulso.
-function dropsFromLog(log){
+function disconnects(log){
     if(log == null) return []
-    const drops = []
+    const out = []
     for(const line of log.split(/\r?\n/)){
         const m = DROP_LINE.exec(line)
-        if(m && !NOT_A_DROP.test(m[2])) drops.push(`[${m[1]}] ${m[2].trim().slice(0, 300)}`)
+        if(m && !NOT_A_DROP.test(m[2])) out.push({ time: m[1], reason: m[2].trim().slice(0, 300) })
     }
-    return drops.slice(-50)
+    return out
+}
+
+function dropsFromLog(log){
+    return disconnects(log).filter(d => NETWORK.test(d.reason)).map(d => `[${d.time}] ${d.reason}`).slice(-50)
+}
+
+// A última expulsão da partida: o jogador vê um aviso com o motivo, sem relatório.
+function kickFromLog(log){
+    const kick = disconnects(log).filter(d => !NETWORK.test(d.reason)).pop()
+    return kick ? `[${kick.time}] ${kick.reason}` : null
 }
 
 // A primeira linha segue o "Description:" do crash report, que o site usa como título do relatório.
@@ -204,7 +223,8 @@ function dropFile(drops){
 }
 
 async function sessionDrops(gameDir, startedAt){
-    return dropsFromLog(await readIfNewer(path.join(gameDir, 'logs', 'latest.log'), startedAt))
+    const log = await readIfNewer(path.join(gameDir, 'logs', 'latest.log'), startedAt)
+    return { drops: dropsFromLog(log), kick: kickFromLog(log) }
 }
 
 const TCP_ATTEMPTS = 4
@@ -486,4 +506,4 @@ async function launchFailureReport(launcherDir, falha, { secrets = [], gpuDevice
     }
 }
 
-module.exports = { detalheDoErro, registrarFalha, launchFailureReport, pendingUpdateFailure, clearUpdateFailure, updateFailureReport, collect, send, dropsFromLog, dropFile, sessionDrops, networkCheck, networkFile, tcpConnect,redactor, eventosWindows, textoEventos, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }
+module.exports = { detalheDoErro, registrarFalha, launchFailureReport, pendingUpdateFailure, clearUpdateFailure, updateFailureReport, collect, send, dropsFromLog, kickFromLog, dropFile, sessionDrops, networkCheck, networkFile, tcpConnect,redactor, eventosWindows, textoEventos, modsFromLog, javaFrom, ramMb, tailLines, foldRepeats, gpusFrom, pendingHsErr, readSeen, writeSeen }

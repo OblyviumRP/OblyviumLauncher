@@ -74,7 +74,11 @@ export function NotificationCenter() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, height: 0 }}
                   type="button"
-                  onClick={() => (n.href ? navigate(n.href) : n.link && backend().openExternal(n.link.url))}
+                  onClick={() => {
+                    if (n.select) useLauncher.getState().selectServer(n.select)
+                    if (n.href) navigate(n.href)
+                    else if (n.link) backend().openExternal(n.link.url)
+                  }}
                   className={cn('flex w-full cursor-pointer gap-3 rounded-sm px-2 py-2 text-left hover:bg-border-2', !n.read && 'bg-primary-soft/60')}
                 >
                   <span className={cn('mt-1.5 size-2 shrink-0 rounded-full', toneDot[n.tone])} aria-hidden />

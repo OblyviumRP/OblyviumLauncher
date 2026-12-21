@@ -1,0 +1,1 @@
+{"gameVersions":[{"id":"${modrinth.gameVersion}","stable":true,"loaders":[{"id":"0.20.1","url":"https://launcher-meta.modrinth.com/fabric/v0/versions/0.20.1.json","stable":true},{"id":"0.20.0","url":"https://launcher-meta.modrinth.com/fabric/v0/versions/0.20.0.json","stable":false}]},{"id":"26.3","stable":true,"loaders":[]},{"id":"1.20.1","stable":true,"loaders":[]}]}

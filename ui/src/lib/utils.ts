@@ -16,6 +16,13 @@ export function formatDate(iso: string | null | undefined) {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(locale(), { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
+export function formatSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`
+}
+
 export function ago(at: number) {
   const m = Math.round((Date.now() - at) / 60000)
   if (m < 1) return t('agora')

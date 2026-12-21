@@ -29,6 +29,10 @@ const patterns = [
 // Textos que chegam de fora do código da interface e passam por t():
 // status do en_US.toml usados pelo launchservice, ícones de perfil e o perfil padrão.
 const external = [
+  'O modpack tem arquivos demais ou é grande demais e foi recusado.', 'O modpack tem um arquivo que não dá para conferir e foi recusado.',
+  'A resposta da Microsoft não é deste login. Tente entrar de novo.',
+  'Esse modpack já está aberto.',
+  'Já tem um modpack do Oblyvium aberto. Feche ele antes de abrir outro.',
   'Aguarde..', 'Verificando informações do sistema..', 'Preparando Download do Java..', 'Extraindo Java', 'Java Instalado!',
   'Carregando informações do servidor..', 'Validando integridade dos arquivos..', 'Baixando arquivos..', 'Preparando para iniciar..',
   'Iniciando o jogo..', 'Erro Durante o Lançamento', 'Tente de novo. Se continuar, envie o relatório para a staff.', 'Erro Fatal',
@@ -41,7 +45,16 @@ const external = [
   'Aviso', 'Concluído', 'Atenção', 'Erro', 'Mod', 'Resource pack', 'Shader',
   'Carregando a versão do Minecraft', 'Conferindo os arquivos do jogo', 'Instalando o Forge ({n}/{total})',
   'Baixando os arquivos do modpack', 'Copiando as configurações do modpack',
+  'Não foi possível trocar a versão', 'Não foi possível voltar a versão', 'Não há versão anterior',
+  'Este modpack não tem uma versão anterior para voltar.', 'Faltam arquivos', 'Baixe os arquivos que faltam do modpack antes de jogar.',
+  'Troca não terminou', 'A troca de versão do modpack não terminou. Cancele a troca na página do modpack.',
+  'Feche o jogo antes de trocar a versão do modpack.', 'Feche o jogo antes de voltar a versão do modpack.',
+  'Fazendo backup do modpack', 'Trocando os arquivos do modpack', 'O modpack ainda está sendo instalado ou trocado de versão.',
+  'Disponível só no 6.0', 'Não foi possível listar as versões',
+  'Feche o jogo ou espere a troca de versão terminar antes de cancelar.',
+  'A versão instalada não existe mais na fonte. Reinstale o modpack para trocar de versão.',
   'Modpacks de {loader} ainda não são suportados. Use Fabric, Forge ou vanilla.',
+  'Modpacks de {loader} ainda não são suportados. Use Fabric, Forge, NeoForge ou vanilla.',
   // Erros do convite do beta 6.0 (index.js, tauribeta.js).
   'O instalador do beta não passou na conferência. Tente de novo mais tarde.', 'Não foi possível baixar o beta. Tente de novo mais tarde.',
   'O beta não está disponível para este sistema.', 'O beta já está sendo baixado.',

@@ -1,0 +1,239 @@
+{
+ "id": "1.20.1",
+ "assets": "5",
+ "type": "release",
+ "mainClass": "net.minecraft.client.main.Main",
+ "arguments": {
+  "game": [
+   "--username",
+   "${auth_player_name}",
+   "--version",
+   "${version_name}",
+   "--gameDir",
+   "${game_directory}",
+   "--assetsDir",
+   "${assets_root}",
+   "--assetIndex",
+   "${assets_index_name}",
+   "--uuid",
+   "${auth_uuid}",
+   "--accessToken",
+   "${auth_access_token}",
+   "--clientId",
+   "${clientid}",
+   "--xuid",
+   "${auth_xuid}",
+   "--userType",
+   "${user_type}",
+   "--versionType",
+   "${version_type}",
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "features": {
+       "is_demo_user": true
+      }
+     }
+    ],
+    "value": "--demo"
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "features": {
+       "has_custom_resolution": true
+      }
+     }
+    ],
+    "value": [
+     "--width",
+     "${resolution_width}",
+     "--height",
+     "${resolution_height}"
+    ]
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "features": {
+       "has_quick_plays_support": true
+      }
+     }
+    ],
+    "value": [
+     "--quickPlayPath",
+     "${quickPlayPath}"
+    ]
+   }
+  ],
+  "jvm": [
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "os": {
+       "name": "osx"
+      }
+     }
+    ],
+    "value": [
+     "-XstartOnFirstThread"
+    ]
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "os": {
+       "name": "windows"
+      }
+     }
+    ],
+    "value": "-XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump"
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "os": {
+       "name": "windows",
+       "version": "^10\\."
+      }
+     }
+    ],
+    "value": [
+     "-Dos.name=Windows 10",
+     "-Dos.version=10.0"
+    ]
+   },
+   {
+    "rules": [
+     {
+      "action": "disallow",
+      "os": {
+       "name": "linux"
+      }
+     }
+    ],
+    "value": "-Dnao.e.linux=1"
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "os": {
+       "arch": "x86"
+      }
+     }
+    ],
+    "value": "-Xss1M"
+   },
+   "-Djava.library.path=${natives_directory}",
+   "-Dminecraft.launcher.brand=${launcher_name}",
+   "-Dminecraft.launcher.version=${launcher_version}",
+   "-cp",
+   "${classpath}"
+  ]
+ },
+ "libraries": [
+  {
+   "name": "com.mojang:logging:1.1.1",
+   "downloads": {
+    "artifact": {
+     "path": "com/mojang/logging/1.1.1/logging-1.1.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1:natives-windows",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows.jar"
+    }
+   },
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ]
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1:natives-windows-arm64",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows-arm64.jar"
+    }
+   },
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ]
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1:natives-windows-x86",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows-x86.jar"
+    }
+   },
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ]
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1:natives-linux",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-linux.jar"
+    }
+   },
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "linux"
+     }
+    }
+   ]
+  },
+  {
+   "name": "com.mojang:text2speech:1.17.9",
+   "downloads": {
+    "artifact": {
+     "path": "com/mojang/text2speech/1.17.9/text2speech-1.17.9.jar"
+    }
+   },
+   "rules": [
+    {
+     "action": "disallow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ]
+  }
+ ]
+}

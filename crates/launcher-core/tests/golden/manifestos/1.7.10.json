@@ -1,0 +1,101 @@
+{
+ "id": "1.7.10",
+ "assets": "1.7.10",
+ "type": "release",
+ "mainClass": "net.minecraft.client.main.Main",
+ "minecraftArguments": "--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir ${assets_root} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userProperties ${user_properties} --userType ${user_type}",
+ "libraries": [
+  {
+   "name": "com.google.guava:guava:15.0",
+   "downloads": {
+    "artifact": {
+     "path": "com/google/guava/guava/15.0/guava-15.0.jar"
+    }
+   }
+  },
+  {
+   "name": "tv.twitch:twitch:5.16",
+   "downloads": {
+    "artifact": {
+     "path": "tv/twitch/twitch/5.16/twitch-5.16.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.1",
+   "natives": {
+    "linux": "natives-linux",
+    "osx": "natives-osx",
+    "windows": "natives-windows"
+   },
+   "extract": {
+    "exclude": [
+     "META-INF/"
+    ]
+   },
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1.jar"
+    },
+    "classifiers": {
+     "natives-windows": {
+      "path": "org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-natives-windows.jar"
+     },
+     "natives-linux": {
+      "path": "org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-natives-linux.jar"
+     }
+    }
+   }
+  },
+  {
+   "name": "tv.twitch:twitch-platform:5.16",
+   "rules": [
+    {
+     "action": "allow"
+    },
+    {
+     "action": "disallow",
+     "os": {
+      "name": "linux"
+     }
+    }
+   ],
+   "natives": {
+    "windows": "natives-windows-${arch}",
+    "osx": "natives-osx"
+   },
+   "extract": {
+    "exclude": [
+     "META-INF/",
+     ".txt"
+    ]
+   },
+   "downloads": {
+    "classifiers": {
+     "natives-windows-64": {
+      "path": "tv/twitch/twitch-platform/5.16/twitch-platform-5.16-natives-windows-64.jar"
+     },
+     "natives-windows-32": {
+      "path": "tv/twitch/twitch-platform/5.16/twitch-platform-5.16-natives-windows-32.jar"
+     }
+    }
+   }
+  },
+  {
+   "name": "ca.weblite:java-objc-bridge:1.0.0",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "ca/weblite/java-objc-bridge/1.0.0/java-objc-bridge-1.0.0.jar"
+    }
+   }
+  }
+ ]
+}

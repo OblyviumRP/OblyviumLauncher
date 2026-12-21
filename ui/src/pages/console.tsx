@@ -6,6 +6,7 @@ import { backend, type LogLine } from '@/backend'
 import { EmptyState, Page } from '@/components/shared/page'
 import { ProfileIcon, profileLabel } from '@/components/shared/profile-icon'
 import { ServerIcon } from '@/components/shared/server-art'
+import { ShareLogButton } from '@/components/shared/share-log-button'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -13,10 +14,11 @@ import { Progress } from '@/components/ui/progress'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { locale, t } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { useLauncher, useServer } from '@/store/launcher'
+import { runOf, useLauncher, useServer } from '@/store/launcher'
 
 const levelColor: Record<LogLine['level'], string> = { INFO: 'text-primary-light', WARN: 'text-warning-fg', ERROR: 'text-danger-fg', DEBUG: 'text-muted-2' }
 const MAX_SHOWN = 2000
+const NO_LINES: LogLine[] = []
 
 function useElapsed(start: number | null) {
   const [now, setNow] = useState(Date.now())
@@ -31,14 +33,31 @@ function useElapsed(start: number | null) {
 }
 
 export function ConsolePage() {
-  const launch = useLauncher((s) => s.launch)
-  const logs = useLauncher((s) => s.logs)
+  const last = useLauncher((s) => s.launch)
+  const consoles = useLauncher((s) => s.consoles)
+  const games = useLauncher((s) => s.games)
+  const servers = useLauncher((s) => s.servers)
   const stop = useLauncher((s) => s.stopGame)
-  const start = useLauncher((s) => s.launchGame)
+  const launchGame = useLauncher((s) => s.launchGame)
+  const selectServer = useLauncher((s) => s.selectServer)
   const confirm = useLauncher((s) => s.confirm)
-  const server = useLauncher((s) => s.servers.find((x) => x.id === s.launch.serverId)) ?? null
-  const profile = useLauncher((s) => s.profiles.find((p) => p.id === s.launch.profileId)) ?? null
   const selected = useServer()
+  // Com vários jogos abertos, o jogador escolhe qual ver; sem escolha, o último aberto.
+  const [picked, setPicked] = useState<string | null>(null)
+  useEffect(() => setPicked(null), [last.serverId]) // um jogo novo abrindo vai para a tela
+  const view = picked != null && picked in consoles ? picked : last.serverId
+  const server = servers.find((x) => x.id === view) ?? null
+  const profile = (view != null && consoles[view]?.profile) || null
+  const logs = (view != null && consoles[view]?.lines) || NO_LINES
+  // O estado do jogo na tela; status, progresso e crash vêm da última abertura, quando é ela.
+  const isLast = view === last.serverId
+  const state = runOf({ launch: last, games }, view)
+  const launch = { ...last, state, startedAt: (view != null && games[view]) || (isLast ? last.startedAt : null) }
+  const tabs = Object.keys(consoles).filter((id) => servers.some((x) => x.id === id))
+  const start = () => {
+    if (view != null && view !== selected?.id) selectServer(view)
+    void launchGame()
+  }
   const [level, setLevel] = useState('all')
   const [q, setQ] = useState('')
   const [follow, setFollow] = useState(true)
@@ -92,12 +111,27 @@ export function ConsolePage() {
 
   const forceStop = async () => {
     const ok = await confirm({ title: t('Forçar encerramento?'), body: t('O Minecraft fecha na hora, sem salvar o que estiver aberto.'), confirm: t('Encerrar'), tone: 'danger' })
-    if (ok) stop()
+    if (ok) stop(view)
   }
 
   return (
     // Altura da janela menos a barra de título: assim quem rola é a caixa do log, não a página.
     <div className="mx-auto flex h-[calc(100vh-2.5rem)] w-full max-w-[1400px] flex-col gap-3 px-6 py-5">
+      {tabs.length > 1 && (
+        <Tabs value={view ?? ''} onValueChange={setPicked} variant="pill">
+          <TabsList aria-label={t('Jogo')}>
+            {tabs.map((id) => {
+              const s = servers.find((x) => x.id === id)!
+              return (
+                <TabsTrigger key={id} value={id} className="gap-2">
+                  <ServerIcon server={s} className="size-4" />
+                  {s.name}
+                </TabsTrigger>
+              )
+            })}
+          </TabsList>
+        </Tabs>
+      )}
       <header className="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-card p-3">
         <ServerIcon server={server} className="size-11" />
         <div className="flex min-w-48 flex-1 flex-col gap-0.5">
@@ -165,6 +199,7 @@ export function ConsolePage() {
         >
           <Copy /> {t('Copiar')}
         </Button>
+        {logs.length > 0 && <ShareLogButton text={() => logs.map((l) => l.msg).join('\n')} />}
       </div>
 
       <div ref={box} role="log" aria-label={t('Saída do jogo')} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto

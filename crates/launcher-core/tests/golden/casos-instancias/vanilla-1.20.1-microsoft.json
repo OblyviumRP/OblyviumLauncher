@@ -1,0 +1,10 @@
+{
+ "instancia": { "mcVersion": "1.20.1", "loader": "vanilla", "loaderVersion": null, "ramMb": 3072, "jvmArgs": "-XX:+UseG1GC -Dteste=\"a b\" -Dx='c d'", "width": 1280, "height": 720, "fullscreen": false },
+ "conta": { "type": "microsoft", "displayName": "Jogador", "uuid": "0123456789abcdef0123456789abcdef", "accessToken": "TOKEN-DE-TESTE" },
+ "launcherVersion": "6.0.0",
+ "clientToken": "cliente-1",
+ "indice": { "objects": {
+  "minecraft/sounds/a.ogg": { "hash": "aa00000000000000000000000000000000000001", "size": 3 },
+  "icons/icon_16x16.png": { "hash": "bb00000000000000000000000000000000000002", "size": 4 }
+ } }
+}

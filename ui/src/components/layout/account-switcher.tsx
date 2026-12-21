@@ -14,7 +14,7 @@ import {
 import { Tooltip } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { isBusy, useAccount, useLauncher } from '@/store/launcher'
+import { anyBusy, useAccount, useLauncher } from '@/store/launcher'
 
 const kindLabel = { microsoft: 'Microsoft', offline: 'Offline', mojang: 'Mojang' } as const
 
@@ -22,7 +22,7 @@ export async function logoutAccount(id: string) {
   const s = useLauncher.getState()
   const acc = s.accounts.find((a) => a.id === id)
   if (!acc) return
-  if (isBusy(s.launch.state) && id === s.accountId) {
+  if (anyBusy(s) && id === s.accountId) {
     toast.warning(t('Jogo aberto'), { description: t('Saia da conta depois de fechar o jogo.') })
     return
   }
@@ -42,7 +42,7 @@ export function AccountSwitcher({ collapsed }: { collapsed: boolean }) {
   const navigate = useNavigate()
   const accounts = useLauncher((s) => s.accounts)
   const select = useLauncher((s) => s.selectAccount)
-  const locked = useLauncher((s) => isBusy(s.launch.state))
+  const locked = useLauncher((s) => anyBusy(s))
   const active = useAccount()
 
   const trigger = (

@@ -25,8 +25,11 @@ function WindowGlyph({ kind }: { kind: 'minimize' | 'maximize' | 'restore' | 'cl
 // Barra de título da janela sem moldura do Electron. Arrastar move a janela e o
 // duplo clique maximiza, como no Windows.
 export function TitleBar() {
-  const launch = useLauncher((s) => s.launch)
-  const server = useLauncher((s) => s.servers.find((x) => x.id === s.launch.serverId))
+  const current = useLauncher((s) => s.launch)
+  // A abertura (ou o último jogo aberto); sem ela, um dos jogos que seguem abertos.
+  const other = useLauncher((s) => (s.launch.state === 'idle' ? (Object.keys(s.games)[0] ?? null) : null))
+  const launch = other ? { ...current, state: 'running' as const, serverId: other } : current
+  const server = useLauncher((s) => s.servers.find((x) => x.id === launch.serverId))
   const b = backend()
   const maximized = useLauncher((s) => s.windowMaximized)
   const stop = useLauncher((s) => s.stopGame)
@@ -36,11 +39,11 @@ export function TitleBar() {
       const ok = await confirm({ title: t('Encerrar o jogo?'), body: t('O Minecraft fecha na hora, sem salvar o que estiver aberto. Prefira sair pelo menu do jogo.'), confirm: t('Encerrar'), tone: 'danger' })
       if (!ok) return
     }
-    stop()
+    stop(launch.serverId)
   }
 
   return (
-    <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-sidebar pl-3 [-webkit-app-region:drag]">
+    <header data-tauri-drag-region className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-sidebar pl-3 [-webkit-app-region:drag]">
       <div className="flex-1" />
       <div className="flex items-center gap-1 [-webkit-app-region:no-drag]">
         {launch.state !== 'idle' && server && (
