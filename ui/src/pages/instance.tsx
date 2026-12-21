@@ -430,7 +430,8 @@ export function InstancePage({ server }: { server: ServerInfo }) {
   const refreshServers = useLauncher((s) => s.refreshServers)
   const refreshInstances = useLauncher((s) => s.refreshInstances)
   const [rev, setRev] = useState(0)
-  const tab = params.get('aba') ?? 'conteudo'
+  const aba = params.get('aba')
+  const tab = aba == null || aba === 'mods' ? 'conteudo' : aba
   const s = backend().instanceSettings(server.id)
   const loaderless = s.loader === 'vanilla'
   const changed = () => {

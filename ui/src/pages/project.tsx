@@ -140,7 +140,7 @@ export function ProjectPage() {
                   {t('Código-fonte')} <ExternalLink className="size-3.5" />
                 </button>
               )}
-              <Link to="/perfil?aba=conteudo" className="text-primary-light hover:underline">
+              <Link to="/perfil?aba=mods" className="text-primary-light hover:underline">
                 {t('Conteúdo do perfil')}
 
               </Link>
