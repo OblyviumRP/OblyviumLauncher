@@ -3,6 +3,7 @@ import { create, type StoreApi } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { t, tn } from '@/i18n'
 import { downloadDetail } from '@/lib/download-detail'
+import { groupKey } from '@/lib/server-groups'
 import { backend, UserError, type AdditionCounts, type AccountInfo, type CrashDraft, type FeedItem, type LaunchHandlers, type LogLine, type MissingFile, type ProfileInfo, type ServerInfo } from '@/backend'
 
 // Estado da interface. Tudo que é do launcher (servidores, perfis, contas, config)
@@ -54,6 +55,8 @@ type Update =
 
 type State = {
   sidebarCollapsed: boolean
+  /** A última versão (Vulkan, Leve) escolhida de cada servidor, pelo endereço. */
+  variants: Record<string, string>
   boot: { phase: 'booting' | 'ready' | 'error'; message?: string; firstLaunch?: boolean }
   servers: ServerInfo[]
   serverId: string | null
@@ -158,6 +161,7 @@ export const useLauncher = create<State>()(
   persist(
     (set, get) => ({
       sidebarCollapsed: false,
+      variants: {},
       boot: { phase: 'booting' },
       servers: [],
       serverId: null,
@@ -421,7 +425,9 @@ export const useLauncher = create<State>()(
         }
         try {
           lastSelect = Promise.resolve(backend().selectServer(id)).catch((err) => selectFailed(get, err))
-          set({ serverId: id })
+          // Guarda também a versão de que se sai: a que veio marcada ao abrir nunca passou por aqui.
+          const picked = [get().serverId, id].flatMap((x) => get().servers.find((s) => s.id === x && s.kind === 'official') ?? [])
+          set((s) => ({ serverId: id, variants: { ...s.variants, ...Object.fromEntries(picked.map((x) => [groupKey(x), x.id])) } }))
           get().refreshProfiles()
         } catch (err) {
           get().showError(err)
@@ -726,8 +732,8 @@ export const useLauncher = create<State>()(
     {
       name: 'oblyvium-ui',
       version: 2,
-      migrate: () => ({ sidebarCollapsed: false }),
-      partialize: (s) => ({ sidebarCollapsed: s.sidebarCollapsed }),
+      migrate: () => ({ sidebarCollapsed: false, variants: {} }),
+      partialize: (s) => ({ sidebarCollapsed: s.sidebarCollapsed, variants: s.variants }),
     },
   ),
 )

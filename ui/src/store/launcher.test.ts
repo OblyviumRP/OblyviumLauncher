@@ -283,3 +283,13 @@ describe('a refused modpack switch', () => {
     expect(launch).not.toHaveBeenCalled()
   })
 })
+
+describe('selectServer', () => {
+  it('remembers the version left behind, also the one that came selected', () => {
+    const official = (id: string) => ({ id, name: id, address: 'jogar', kind: 'official' }) as never
+    const pack = { id: 'pack', name: 'pack', address: null, kind: 'instance' } as never
+    useLauncher.setState({ servers: [official('leve'), official('vulkan'), pack], serverId: 'leve', variants: {}, games: {} })
+    useLauncher.getState().selectServer('pack')
+    expect(useLauncher.getState().variants).toEqual({ jogar: 'leve' })
+  })
+})

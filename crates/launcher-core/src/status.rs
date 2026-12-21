@@ -151,6 +151,53 @@ async fn status_inner(address: &str) -> Option<Status> {
     })
 }
 
+/// O status público do site: sabe de manutenção e reinício, que o ping (respondido pelo proxy) não mostra.
+pub const SITE_URL: &str = "https://oblyvium.com.br/api/public/status";
+const SITE_STATES: [&str; 5] = ["online", "starting", "restarting", "maintenance", "offline"];
+const MAX_SITE_SERVERS: usize = 20;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteServer {
+    pub name: String,
+    pub state: String,
+    /// O site mediu o servidor instável no último minuto.
+    pub unstable: bool,
+    pub message: Option<String>,
+    pub expected_back_at: Option<i64>,
+}
+
+fn short_text(v: &Value, max: usize) -> Option<String> {
+    let s = v.as_str()?.trim();
+    (!s.is_empty()).then(|| s.chars().take(max).collect())
+}
+
+fn parse_site(data: &Value) -> Vec<SiteServer> {
+    let list = data["servers"].as_array().map(Vec::as_slice).unwrap_or_default();
+    list.iter()
+        .filter_map(|s| {
+            Some(SiteServer {
+                name: short_text(&s["name"], 40)?,
+                state: s["state"].as_str().filter(|x| SITE_STATES.contains(x))?.to_string(),
+                unstable: s["health"] == "unstable",
+                message: short_text(&s["maintenance"]["message"], 200),
+                expected_back_at: s["maintenance"]["expectedBackAt"].as_i64().filter(|n| *n > 0),
+            })
+        })
+        .take(MAX_SITE_SERVERS)
+        .collect()
+}
+
+/// Os servidores publicados no site; vazio se ele não responder (o ping continua valendo).
+pub async fn site_status(client: &reqwest::Client, url: &str) -> Vec<SiteServer> {
+    let read = async {
+        let res = client.get(url).timeout(IDLE).send().await.ok()?.error_for_status().ok()?;
+        // shortcut: lê o corpo inteiro; o endereço é o nosso site. Ler em partes se isso mudar.
+        res.json::<Value>().await.ok()
+    };
+    read.await.map(|v| parse_site(&v)).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +272,24 @@ mod tests {
         let started = Instant::now();
         assert!(ping("127.0.0.1", port, Duration::from_millis(200)).await.is_err());
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn site_status_keeps_only_valid_servers_and_survives_errors() {
+        let body = serde_json::json!({ "updatedAt": 1, "servers": [
+            { "name": " Oblyvium ", "state": "maintenance", "players": 0, "health": null, "maintenance": { "message": "mapa novo", "expectedBackAt": 1_797_900_000_000i64 } },
+            { "name": "Arena", "state": "online", "players": 4, "health": "unstable" },
+            { "name": "Estranho", "state": "explodiu" },
+            { "state": "online" }
+        ]});
+        let s = crate::testserver::serve(&[("/ok", 200, &body.to_string()), ("/quebrado", 200, "<html>"), ("/fora", 503, "{}")]);
+        let c = reqwest::Client::new();
+        let got = site_status(&c, &format!("{}/ok", s.base)).await;
+        assert_eq!(got.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Oblyvium", "Arena"]);
+        assert_eq!((got[0].message.as_deref(), got[0].expected_back_at), (Some("mapa novo"), Some(1_797_900_000_000)));
+        assert!(got[1].unstable && !got[0].unstable);
+        assert!(site_status(&c, &format!("{}/quebrado", s.base)).await.is_empty());
+        assert!(site_status(&c, &format!("{}/fora", s.base)).await.is_empty());
     }
 
     #[tokio::test]

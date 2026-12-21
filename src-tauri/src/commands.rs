@@ -519,6 +519,13 @@ pub async fn server_status(state: State<'_, AppState>, server_id: String) -> Res
     })
 }
 
+/// O estado que o site publica (manutenção, reinício); vazio sem resposta.
+#[tauri::command]
+pub async fn site_status(app: AppHandle) -> Result<Vec<status::SiteServer>, String> {
+    let client = feeds::client(&app_version(&app))?;
+    Ok(status::site_status(&client, &env_url("OBLYVIUM_STATUS_URL", status::SITE_URL)).await)
+}
+
 #[tauri::command]
 pub async fn load_news(app: AppHandle, state: State<'_, AppState>) -> Result<Option<Vec<news::Article>>, String> {
     let rss = distro(&state).and_then(|d| d.raw["rss"].as_str().map(str::to_string));

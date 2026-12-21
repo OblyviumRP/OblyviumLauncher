@@ -129,6 +129,14 @@ export type LauncherSettings = {
   allowMultipleGames: boolean
 }
 
+export type SiteServer = {
+  name: string
+  state: 'online' | 'starting' | 'restarting' | 'maintenance' | 'offline'
+  unstable: boolean
+  message: string | null
+  expectedBackAt: number | null
+}
+
 export type Article = { title: string; link: string | null; date: string | null; author: string; summary: string }
 
 export type ContentSource = 'modrinth' | 'curseforge'
@@ -388,6 +396,8 @@ export interface Backend {
   // Extras da tela inicial
   /** Jogadores e tempo de resposta da consulta de status (não é o ping dentro do jogo). */
   serverStatus(serverId: string): Promise<{ online: number; max: number; pingMs: number } | null>
+  /** O estado que o site publica dos servidores (manutenção, reinício); vazio sem resposta. */
+  siteStatus(): Promise<SiteServer[]>
   news(): Promise<Article[] | null>
 
   // Skins

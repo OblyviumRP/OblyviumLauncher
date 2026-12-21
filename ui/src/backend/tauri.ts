@@ -11,7 +11,7 @@ import { t } from '@/i18n'
 import { PROFILE_ICONS } from './profile-icons'
 import { render } from './richtext'
 import { UserError } from './types'
-import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, CrashDraft, FeedItem, FileEntry, GameSettings, InstanceSettings, InstanceVersions, LaunchHandlers, LauncherSettings, LaunchProgress, LibrarySkin, LoaderId, MissingFile, OpenGame, PackMod, PackVersion, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo, SkinProfile, TaskHandlers, UpdateEvent } from './types'
+import type { AccountInfo, AdditionCounts, AdditionsInfo, Article, Backend, ChangelogRelease, ContentFile, ContentType, CrashDraft, FeedItem, FileEntry, GameSettings, InstanceSettings, InstanceVersions, LaunchHandlers, LauncherSettings, LaunchProgress, LibrarySkin, LoaderId, MissingFile, OpenGame, PackMod, PackVersion, ProfileInfo, ProfileSettings, ProjectDetails, SearchHit, ServerInfo, SiteServer, SkinProfile, TaskHandlers, UpdateEvent } from './types'
 
 /** Contas na ordem em que entraram e a selecionada (AccountsView do Rust). */
 type AccountsView = { list: AccountInfo[]; selected: string | null }
@@ -331,6 +331,14 @@ export async function createTauriBackend(): Promise<Backend> {
       } catch (e) {
         fail('server_status')(e)
         return null
+      }
+    },
+    async siteStatus() {
+      try {
+        return await invoke<SiteServer[]>('site_status')
+      } catch (e) {
+        fail('site_status')(e)
+        return []
       }
     },
     async news() {

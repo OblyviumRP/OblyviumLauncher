@@ -1,5 +1,6 @@
-import { ArrowRight, ArrowUp, CheckCircle2, Clock, Download, ExternalLink, Loader2, Newspaper, Plus, Settings2 } from 'lucide-react'
+import { ArrowUp, Clock, Download, ExternalLink, Loader2, Newspaper, Plus, Settings2 } from 'lucide-react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { backend, type ServerInfo } from '@/backend'
@@ -9,16 +10,18 @@ import { hasRealArt, ServerArt, ServerIcon } from '@/components/shared/server-ar
 import jormungandr from '@/assets/scene/jormungandr.webp'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
+import { Select } from '@/components/ui/select'
 import { Tooltip } from '@/components/ui/tooltip'
 import { locale, t } from '@/i18n'
 import { useAsync } from '@/lib/use-async'
 import { playTimeLabel } from '@/lib/play-time'
+import { activeVariant, groupName, groupOf, liveState, serverGroups, variantName, type LiveState } from '@/lib/server-groups'
 import { cn, formatDate } from '@/lib/utils'
-import { canSwitch, runOf, useLauncher, useProfile, useServer } from '@/store/launcher'
+import { canSwitch, runOf, useLauncher, useProfile, useServer, type Task } from '@/store/launcher'
 
 // Início: a arte do servidor (sem ela, o cenário em camadas do site, com parallax)
-// ocupa a área de conteúdo e se desfaz em desfoque no fundo. O texto fica embaixo à esquerda, a ficha do servidor à direita
-// e os cartões por último.
+// ocupa a área de conteúdo e se desfaz em desfoque no fundo. O texto e o Jogar ficam embaixo à esquerda e os cartões por
+// último. Os dados técnicos do servidor ficam em Gerenciar → Configurações.
 
 const stagger: Variants = { show: { transition: { staggerChildren: 0.06 } } }
 const rise: Variants = { hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 260, damping: 26 } } }
@@ -82,63 +85,45 @@ function InstanceSheet({ server }: { server: ServerInfo }) {
   )
 }
 
-/** Ficha do servidor: jogadores em destaque e os dados técnicos em lista. */
-function ServerSheet({ server, status: { data, loading } }: { server: ServerInfo; status: ServerStatus }) {
-  return (
-    <motion.aside variants={rise} aria-label={t('Servidor')} className="min-w-0 rounded-lg border border-border bg-card p-4">
-      <div className="flex items-center gap-2.5">
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold">{t('Servidor')}</span>
-        <span className={cn('size-2 shrink-0 rounded-full', loading ? 'animate-pulse bg-muted-2' : data ? 'bg-success-fg' : 'bg-danger-fg')} aria-hidden />
-      </div>
-      {server.address && (
-        <div className="py-3">
-          {loading ? (
-            <div className="h-12 animate-pulse rounded-md bg-surface-2" />
-          ) : data ? (
-            <>
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-3xl font-semibold tabular-nums">{data.online}</span>
-                <span className="text-xs text-muted-foreground">{t('de {max} jogadores', { max: data.max })}</span>
-              </div>
-              <Progress value={data.max ? (data.online / data.max) * 100 : 0} tone="muted" label={t('Jogadores online')} className="mt-2" />
-            </>
-          ) : (
-            <p className="text-sm text-muted-foreground">{t('Sem resposta do servidor agora.')}</p>
-          )}
-        </div>
-      )}
-      <dl>
-        {data && (
-          <Fact label={t('Resposta')}>
-            <Tooltip content={t('Tempo de resposta da consulta de status')} side="left">
-              <span>{data.pingMs} ms</span>
-            </Tooltip>
-          </Fact>
-        )}
-        {server.address && <Fact label={t('Endereço')}>{server.address}</Fact>}
-        <Fact label={t('Versão')}>
-          {server.mcVersion} · {server.loader === 'Vanilla' ? 'Vanilla' : server.loader}
-        </Fact>
-        <Fact label={t('Renderizador')}>{server.group}</Fact>
-        {server.version && <Fact label={t('Pacote')}>v{server.version}</Fact>}
-      </dl>
-    </motion.aside>
-  )
-}
+const toneChip = { success: 'border-success-line text-success-fg', warning: 'border-warning-line text-warning-fg', danger: 'border-danger-line text-danger-fg' }
 
-/** Etiquetas sobre o nome: jogadores e resposta (oficial) ou tempo de jogo (modpack), e a versão. */
-function HeroChips({ server, data }: { server: ServerInfo; data: ServerStatus['data'] }) {
+/** Etiquetas sobre o nome: o estado do servidor oficial (ou a versão do modpack) e o tempo de jogo. */
+function HeroChips({ server, state, playTimeMs }: { server: ServerInfo; state: LiveState | null; playTimeMs: number }) {
   const chip = 'rounded-full border border-border-2 bg-background/80 px-2.5 py-1 font-mono text-xs text-muted-foreground backdrop-blur-sm'
   return (
     <div className="flex flex-wrap gap-2">
-      {server.kind === 'official' && data && (
-        <span className={cn(chip, 'border-success-line text-success-fg')}>● {t('{online} de {max} online · {ms} ms', { online: data.online, max: data.max, ms: data.pingMs })}</span>
+      {server.kind === 'instance' ? (
+        <span className={chip}>
+          Minecraft {server.mcVersion} · {server.loader}
+        </span>
+      ) : (
+        <span role="status" className={cn(chip, state && toneChip[state.tone])}>
+          ● {state?.text ?? t('Consultando o servidor…')}
+        </span>
       )}
-      <span className={chip}>
-        Minecraft {server.mcVersion} · {server.loader}
-      </span>
-      <span className={chip}>{playTimeLabel(backend().playTimeMs(server.id))}</span>
+      <span className={chip}>{playTimeLabel(playTimeMs)}</span>
     </div>
+  )
+}
+
+/** Uma linha abaixo do Jogar: o que está baixando ou o que falta baixar. Sem nada pendente, não aparece. */
+function DownloadLine({ missing, tasks }: { missing: number; tasks: Task[] }) {
+  const [task] = tasks
+  if (task)
+    return (
+      <Link to="/downloads" className="flex max-w-[420px] flex-col gap-1.5 text-xs hover:underline">
+        <span className="flex justify-between gap-3">
+          <span className="truncate">{tasks.length > 1 ? t('{title} e mais {n}', { title: task.title, n: tasks.length - 1 }) : task.title}</span>
+          <span className="font-mono text-muted-foreground">{task.progress != null ? `${Math.round(task.progress)}%` : '…'}</span>
+        </span>
+        <Progress value={task.progress ?? 0} label={task.title} />
+      </Link>
+    )
+  if (!missing) return null
+  return (
+    <p className="flex items-center gap-2 text-xs text-muted-foreground">
+      <Download className="size-3.5" aria-hidden /> {t('Baixa cerca de {n} MB antes de abrir', { n: Math.ceil(missing / 1024 / 1024).toLocaleString(locale()) })}
+    </p>
   )
 }
 
@@ -170,16 +155,16 @@ function NewsPanel({ className }: { className?: string }) {
   const items = data ?? []
   const [first, ...rest] = items
   return (
-    <Panel title={t('Notícias')} icon={<Newspaper />} className={className}>
+    <Panel title={t('Notícias')} icon={<Newspaper />} className={cn('@container', className)}>
       {loading ? (
-        <div className="grid flex-1 gap-4 sm:grid-cols-[1.5fr_1fr]">
+        <div className="grid flex-1 gap-4 @lg:grid-cols-[1.5fr_1fr]">
           <div className="h-28 animate-pulse rounded-md bg-surface-2" />
           <div className="h-28 animate-pulse rounded-md bg-surface-2" />
         </div>
       ) : !first ? (
         <p className="flex flex-1 items-center text-sm text-muted-foreground">{data == null ? t('Não foi possível carregar as notícias agora.') : t('Nenhuma notícia publicada.')}</p>
       ) : (
-        <div className="grid flex-1 gap-4 sm:grid-cols-[1.5fr_1fr]">
+        <div className="grid flex-1 gap-4 @lg:grid-cols-[1.5fr_1fr]">
           <article className="flex min-w-0 flex-col gap-2">
             <span className="font-mono text-2xs uppercase tracking-wider text-primary-light">
               {formatDate(first.date)}
@@ -196,7 +181,7 @@ function NewsPanel({ className }: { className?: string }) {
             )}
           </article>
           {rest.length > 0 && (
-            <ul className="flex min-w-0 flex-col divide-y divide-border border-border sm:border-l sm:pl-4">
+            <ul className="flex min-w-0 flex-col divide-y divide-border border-border @lg:border-l @lg:pl-4">
               {rest.slice(0, 3).map((n, i) => (
                 <li key={i} className="flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
                   <span className="font-mono text-2xs text-muted-2">{formatDate(n.date)}</span>
@@ -217,17 +202,18 @@ function NewsPanel({ className }: { className?: string }) {
 function PlayTimePanel({ className }: { className?: string }) {
   const servers = useLauncher((s) => s.servers)
   const serverId = useLauncher((s) => s.serverId)
+  const variants = useLauncher((s) => s.variants)
   const selectServer = useLauncher((s) => s.selectServer)
   const locked = useLauncher((s) => !canSwitch(s))
-  const rows = servers
-    .map((s) => ({ server: s, ms: backend().playTimeMs(s.id) }))
+  const rows = [...serverGroups(servers), ...servers.filter((s) => s.kind === 'instance').map((s) => [s])]
+    .map((group) => ({ server: activeVariant(group, serverId, variants), name: groupName(group), ms: groupPlayTime(group) }))
     .sort((a, b) => Number(b.server.id === serverId) - Number(a.server.id === serverId) || b.ms - a.ms)
     .slice(0, 5)
 
   return (
     <Panel title={t('Tempo jogado')} icon={<Clock />} className={className}>
       <ul className="flex flex-col gap-0.5">
-        {rows.map(({ server, ms }) => {
+        {rows.map(({ server, name, ms }) => {
           const on = server.id === serverId
           return (
             <li key={server.id}>
@@ -242,7 +228,7 @@ function PlayTimePanel({ className }: { className?: string }) {
                 )}
               >
                 <ServerIcon server={server} className="size-6" />
-                <span className="min-w-0 flex-1 truncate">{server.name}</span>
+                <span className="min-w-0 flex-1 truncate">{name}</span>
                 <span className="whitespace-nowrap font-mono text-xs">{ms > 0 ? formatPlayTime(ms) : '—'}</span>
               </button>
             </li>
@@ -253,10 +239,33 @@ function PlayTimePanel({ className }: { className?: string }) {
   )
 }
 
-/** O ping do servidor oficial selecionado: um só pedido, que a etiqueta e a ficha dividem. */
-type ServerStatus = ReturnType<typeof useServerStatus>
-function useServerStatus(server: ServerInfo | null) {
-  return useAsync(() => (server?.kind === 'official' ? backend().serverStatus(server.id) : Promise.resolve(null)), [server?.id, server?.address])
+/** O tempo jogado somado das versões do servidor. */
+const groupPlayTime = (group: ServerInfo[]) => group.reduce((ms, s) => ms + backend().playTimeMs(s.id), 0)
+
+const STATUS_EVERY_MS = 30_000
+
+/** O estado do servidor oficial selecionado, conferido de novo a cada 30 s com a janela à vista; `null` até a primeira resposta. */
+function useLiveState(server: ServerInfo | null, name: string): LiveState | null {
+  const id = server?.kind === 'official' && server.address ? server.id : null
+  const [state, setState] = useState<{ id: string; value: LiveState } | null>(null)
+  useEffect(() => {
+    if (!id) return
+    let live = true
+    const read = async () => {
+      if (document.hidden) return
+      const [ping, site] = await Promise.all([backend().serverStatus(id).catch(() => null), backend().siteStatus().catch(() => [])])
+      if (live) setState({ id, value: liveState(name, ping, site, new Date()) })
+    }
+    void read()
+    const timer = window.setInterval(read, STATUS_EVERY_MS)
+    document.addEventListener('visibilitychange', read)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', read)
+    }
+  }, [id, name])
+  return state && state.id === id ? state.value : null
 }
 
 export function HomePage() {
@@ -266,7 +275,11 @@ export function HomePage() {
   const selectProfile = useLauncher((s) => s.selectProfile)
   const locked = useLauncher((s) => s.launch.state === 'preparing' || runOf(s, s.serverId) === 'running')
   const tasks = useLauncher(useShallow((s) => s.tasks.filter((x) => x.status === 'active')))
-  const status = useServerStatus(server)
+  const servers = useLauncher((s) => s.servers)
+  const selectServer = useLauncher((s) => s.selectServer)
+  const group = server ? groupOf(server, servers) : []
+  const name = group.length ? groupName(group) : ''
+  const state = useLiveState(server, name)
   // Só com nada baixando: durante o download o painel já mostra o andamento.
   const missing = useAsync(
     () => (server?.kind === 'official' && tasks.length === 0 ? backend().missingDownload(server.id).catch(() => 0) : Promise.resolve(0)),
@@ -293,10 +306,10 @@ export function HomePage() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }}
-              className="flex min-w-0 max-w-[560px] flex-1 flex-col gap-3"
+              className="flex min-w-0 max-w-[760px] flex-1 flex-col gap-3"
             >
-              <HeroChips server={server} data={status.data} />
-              <h1 className="font-display text-5xl font-bold leading-[1.05] text-foreground [text-shadow:0_2px_18px_var(--background)]">{server.name}</h1>
+              <HeroChips server={server} state={server.address ? state : null} playTimeMs={groupPlayTime(group)} />
+              <h1 className="font-display text-5xl font-bold leading-[1.05] text-foreground [text-shadow:0_2px_18px_var(--background)]">{name}</h1>
               {/* Ornamento da forja: filete com losango. */}
               <span className="flex items-center gap-2" aria-hidden>
                 <span className="h-px w-12 bg-primary" />
@@ -307,6 +320,15 @@ export function HomePage() {
 
               <div className="flex flex-wrap items-center gap-2 pt-2">
                 <PlayButton />
+                {group.length > 1 && (
+                  <Select
+                    aria-label={t('Versão do jogo')}
+                    value={server.id}
+                    onValueChange={selectServer}
+                    options={group.map((s) => ({ value: s.id, label: variantName(s, group), hint: s.group === 'Vulkan' ? t('mais FPS em placas atuais') : t('roda em qualquer placa') }))}
+                    className="h-12 min-w-32 rounded-md px-4 font-medium"
+                  />
+                )}
                 <Button variant="secondary" size="lg" asChild className="h-12 px-5">
                   <Link to="/perfil">{t('Gerenciar')}</Link>
                 </Button>
@@ -333,6 +355,8 @@ export function HomePage() {
                   </Button>
                 </Tooltip>
               </div>
+
+              <DownloadLine missing={missing ?? 0} tasks={tasks} />
 
               {/* Perfis antigos (criados em versões anteriores): trocar sem sair do Início. */}
               {server.kind === 'official' && profiles.length > 1 && (
@@ -364,43 +388,10 @@ export function HomePage() {
           {!hasRealArt(server) && <span className="absolute bottom-3 right-4 text-2xs text-muted-2">{t('Arte conceitual, não é uma captura do servidor')}</span>}
         </div>
 
-        {/* Embaixo: a ficha (servidor ou modpack), os downloads ou outros servidores, e as notícias. */}
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {server.kind === 'instance' ? <InstanceSheet key={server.id} server={server} /> : <ServerSheet key={server.address ?? server.id} server={server} status={status} />}
-
-          <Panel
-            title={tasks.length ? t('Downloads') : missing ? t('Falta baixar') : t('Pronto para jogar')}
-            icon={tasks.length || missing ? <Download /> : <CheckCircle2 />}
-            action={
-              tasks.length > 0 && (
-                <Link to="/downloads" className="flex items-center gap-1 text-xs text-primary-light hover:underline">
-                  {t('Ver tudo')} <ArrowRight className="size-3" />
-                </Link>
-              )
-            }
-          >
-            {tasks.length > 0 ? (
-              tasks.slice(0, 2).map((task) => (
-                <div key={task.id} className="flex flex-col gap-1.5">
-                  <div className="flex justify-between gap-2 text-xs">
-                    <span className="truncate">{task.title}</span>
-                    <span className="font-mono text-muted-foreground">{task.progress != null ? `${Math.round(task.progress)}%` : '…'}</span>
-                  </div>
-                  <Progress value={task.progress ?? 0} label={task.title} />
-                  {task.detail && <span className="truncate text-xs text-muted-foreground">{task.detail}</span>}
-                </div>
-              ))
-            ) : (
-              <div className="flex flex-col gap-2 text-sm">
-                <span className="flex items-center gap-2.5">
-                  <span aria-hidden className={cn('size-2 rounded-full', missing ? 'bg-warning-fg' : 'bg-success-fg')} />
-                  {missing ? t('Cerca de {n} MB do jogo', { n: Math.ceil(missing / 1024 / 1024).toLocaleString(locale()) }) : t('Nada baixando agora')}
-                </span>
-                <p className="text-muted-foreground">{missing ? t('Baixa sozinho quando você clicar em Jogar.') : t('Os arquivos do servidor são conferidos sempre que você joga.')}</p>
-              </div>
-            )}
-          </Panel>
-          <NewsPanel />
+        {/* Embaixo: a ficha do modpack, as notícias e o tempo jogado. */}
+        <div className={cn('grid gap-4 md:grid-cols-2', server.kind === 'instance' ? 'xl:grid-cols-4' : 'xl:grid-cols-3')}>
+          {server.kind === 'instance' && <InstanceSheet key={server.id} server={server} />}
+          <NewsPanel className={cn('xl:col-span-2', server.kind === 'instance' && 'md:order-last xl:order-none md:col-span-2')} />
           <PlayTimePanel />
         </div>
       </div>
