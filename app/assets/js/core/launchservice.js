@@ -7,6 +7,7 @@
  */
 const child_process = require('child_process')
 const crypto = require('crypto')
+const { EventEmitter } = require('events')
 const fs = require('fs-extra')
 const os = require('os')
 const path = require('path')
@@ -55,19 +56,59 @@ const MIN_LINGER = 5000
  * FullRepair that forks repairreceiver.js, which keeps the player's in-game
  * settings instead of restoring the pack's copy on every launch.
  */
+class ReceptorNoPrincipal extends EventEmitter {
+    constructor(nome){
+        super()
+        this.id = crypto.randomUUID()
+        const ouvir = (canal, fn) => {
+            const handler = (event, id, ...args) => {
+                if(id === this.id){
+                    fn(...args)
+                }
+            }
+            ipcRenderer.on(canal, handler)
+            return () => ipcRenderer.removeListener(canal, handler)
+        }
+        const soltar = [
+            ouvir('reparo:mensagem', mensagem => this.emit('message', mensagem)),
+            ouvir('reparo:saida', texto => texto.trim().split('\n').forEach(line => logger.debug(`[repair] ${line}`))),
+            ouvir('reparo:fim', codigo => {
+                soltar.forEach(fn => fn())
+                this.emit('close', codigo)
+            })
+        ]
+        ipcRenderer.invoke('reparo:abrir', this.id, nome).catch(err => this.emit('error', err))
+    }
+
+    send(mensagem){
+        ipcRenderer.send('reparo:enviar', this.id, mensagem)
+    }
+
+    kill(){
+        ipcRenderer.send('reparo:matar', this.id)
+    }
+
+    disconnect(){
+        this.kill()
+    }
+}
+
 class SettingsSafeRepair extends FullRepair {
     spawnReceiver(){
         if(this.receiver != null){
             throw new Error('Receiver already spawned!')
         }
-        this.receiver = require('child_process').fork(require.resolve('../repairreceiver'), [this.receiverName()], { stdio: 'pipe' })
-        for(const fd of [1, 2]){
-            this.receiver.stdio[fd].setEncoding('utf8')
-            this.receiver.stdio[fd].on('data', data => {
-                `${data}`.trim().split('\n').forEach(line => logger.debug(`[repair] ${line}`))
-            })
-        }
+        this.receiver = new ReceptorNoPrincipal(this.receiverName())
     }
+}
+
+async function pedirTicket(account, modpack){
+    const conta = { type: account.type, displayName: account.displayName, accessToken: account.accessToken }
+    const r = await ipcRenderer.invoke('vac:ticket', conta, modpack, ConfigManager.getLauncherDirectory())
+    if(r.falha != null){
+        throw Object.assign(new Error(r.erro), { falha: r.falha })
+    }
+    return r.ticket
 }
 
 class LaunchError extends Error {
@@ -570,20 +611,18 @@ async function launch(handlers){
         const modLoaderData = await new DistributionIndexProcessor(ConfigManager.getCommonDirectory(), distro, serv.rawServer.id).loadModLoaderVersionJson(serv)
         const versionData = await new MojangIndexProcessor(ConfigManager.getCommonDirectory(), serv.rawServer.minecraftVersion).getVersionJson()
 
-        const ticketFile = path.join(ConfigManager.getLauncherDirectory(), 'vac-ticket.json')
         let ticket = null
         try {
-            ticket = await Vac.requestTicket(account, { id: serv.rawServer.id, version: distro.rawDistribution.version })
-            Vac.saveTicket(ticketFile, ticket)
+            ticket = await pedirTicket(account, { id: serv.rawServer.id, version: distro.rawDistribution.version })
         } catch(err) {
             logger.warn('Ticket de entrada não emitido.', err)
-            const failure = Vac.ticketFailure(err)
+            const failure = err.falha ?? Vac.ticketFailure(err)
             if(failure.code === 'LAUNCHER_DESATUALIZADO'){
                 ipcRenderer.send('autoUpdateAction', 'checkForUpdate')
             }
             // Site fora do ar não impede de jogar: vai o último ticket que ainda vale, ou o jogo abre sem ticket.
             if(failure.code === 'REDE' || failure.code.startsWith('HTTP_5')){
-                ticket = Vac.cachedTicket(ticketFile, account.displayName)
+                ticket = await ipcRenderer.invoke('vac:reserva', account.displayName, ConfigManager.getLauncherDirectory())
                 logger.warn(ticket ? 'Site fora do ar, usando o último ticket.' : 'Site fora do ar e sem ticket válido, abrindo o jogo sem ticket.')
             } else if(process.defaultApp !== true){
                 throw new LaunchError(failure.code === 'LAUNCHER_DESATUALIZADO' ? 'Launcher desatualizado' : 'Não foi possível entrar', failure.message)

@@ -53,21 +53,33 @@ async function requestTicket(account, modpack = null, p = loadProver()){
     return res.body.data
 }
 
-// O proxy confere o ticket sozinho, sem o site: o último emitido serve para jogar com o site fora do ar.
-// shortcut: guarda só o último ticket; com várias contas, só a última que jogou tem reserva.
-function saveTicket(file, ticket){
+let reserva = null
+
+function saveTicket(file, ticket, cofre){
+    reserva = { ticket: ticket.ticket, key: ticket.key }
     try {
-        fs.writeFileSync(file, JSON.stringify({ ticket: ticket.ticket, key: ticket.key }), { mode: 0o600 })
+        if(cofre.isEncryptionAvailable()){
+            fs.writeFileSync(file, cofre.encryptString(JSON.stringify(reserva)), { mode: 0o600 })
+        } else {
+            fs.rmSync(file, { force: true })
+        }
     } catch {
-        // Sem reserva só se perde a entrada com o site fora do ar.
+        fs.rmSync(file, { force: true })
     }
 }
 
-function cachedTicket(file, nick, now = Date.now()){
+function savedTicket(file, cofre){
     try {
-        const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+        return JSON.parse(cofre.decryptString(fs.readFileSync(file)))
+    } catch {
+        return null
+    }
+}
+
+function cachedTicket(file, nick, cofre, now = Date.now()){
+    const saved = reserva ?? savedTicket(file, cofre)
+    try {
         const p = JSON.parse(Buffer.from(saved.ticket.split('.')[0], 'base64url').toString('utf8'))
-        // Margem para o jogo abrir antes de vencer; outra versão do launcher traz outro VAC, que o proxy recusa.
         const valid = p.nick.toLowerCase() === nick.toLowerCase() && p.lv === version && p.exp * 1000 > now + TICKET_MARGIN_MS
         return valid ? saved : null
     } catch {

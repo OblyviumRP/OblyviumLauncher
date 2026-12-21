@@ -126,6 +126,8 @@ ipcMain.on('autoUpdateAction', (event, arg, data) => {
 })
 // Invite to the 6.0 beta (Tauri). It installs apart; the 5.x stays installed.
 const TauriBeta = require('./app/assets/js/tauribeta')
+require('./app/assets/js/reparoprincipal').registrar()
+require('./app/assets/js/vacprincipal').registrar()
 let tauriBetaBusy = false
 ipcMain.handle('tauriBeta:check', () => TauriBeta.checkInvite())
 ipcMain.handle('tauriBeta:install', async (event) => {
