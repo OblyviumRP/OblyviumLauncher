@@ -102,6 +102,13 @@ let selectedInstance: string | null = (() => {
   }
 })()
 
+async function copyContent(dir: string, type: ContentType, files: string[]): Promise<number> {
+  const dest = ContentManager.folder(dir, type)
+  await fs.ensureDir(dest)
+  for (const f of files) await fs.copy(f, path.join(dest, path.basename(f)), { overwrite: true })
+  return files.length
+}
+
 function isInst(id: string | null | undefined): id is string {
   return Instancias.isId(id)
 }
@@ -1262,10 +1269,10 @@ export function createElectronBackend(): Backend {
         filters: [{ name: type === 'mod' ? 'Mods' : type === 'shader' ? 'Shaders' : 'Resource packs', extensions: ext }],
       })
       if (res.canceled || res.filePaths.length === 0) return 0
-      const dest = ContentManager.folder(gameDir(serverId, profileId), type)
-      await fs.ensureDir(dest)
-      for (const f of res.filePaths) await fs.copy(f, path.join(dest, path.basename(f)), { overwrite: true })
-      return res.filePaths.length
+      return copyContent(gameDir(serverId, profileId), type, res.filePaths)
+    },
+    addContentFiles(serverId, profileId, type, files) {
+      return copyContent(gameDir(serverId, profileId), type, files)
     },
 
     launcherSettings(): LauncherSettings {

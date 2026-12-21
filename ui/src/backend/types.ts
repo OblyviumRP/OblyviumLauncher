@@ -308,6 +308,7 @@ export interface Backend {
   listFiles(id: string, rel: string): Promise<FileEntry[]>
   openInstancePath(id: string, rel: string): void
   uploadContent(serverId: string, profileId: string, type: ContentType): Promise<number>
+  addContentFiles(serverId: string, profileId: string, type: ContentType, files: string[]): Promise<number>
 
   // Configurações
   launcherSettings(): LauncherSettings

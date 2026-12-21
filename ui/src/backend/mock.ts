@@ -536,6 +536,7 @@ export function createMockBackend(): Backend {
     listFiles: async (_id, rel) => (rel ? [{ name: 'exemplo.txt', dir: false, size: 1200, modified: Date.now() }] : [{ name: 'config', dir: true, size: 0, modified: Date.now() }, { name: 'mods', dir: true, size: 0, modified: Date.now() }, { name: 'options.txt', dir: false, size: 5300, modified: Date.now() }]),
     openInstancePath() {},
     uploadContent: async () => 0,
+    addContentFiles: async (_s, _p, _t, files) => files.length,
     windowMinimize() {},
     windowClose() {},
   }

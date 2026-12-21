@@ -77,11 +77,12 @@ function useMrpackDrop() {
       e.preventDefault()
       depth = 0
       setOver(false)
+      if ((e.target as Element | null)?.closest?.('[data-content-drop]')) return
       const all = Array.from(e.dataTransfer?.files ?? [])
       const additions = all.filter((f) => f.name.toLowerCase().endsWith('.oblyvium'))
       for (const f of additions) {
         const id = await importAdditions(backend().pathForFile(f))
-        if (id) navigate('/perfil?aba=conteudo')
+        if (id) navigate('/perfil?aba=mods')
       }
       const files = all.filter((f) => f.name.toLowerCase().endsWith('.mrpack'))
       if (files.length === 0 && additions.length === 0) {
