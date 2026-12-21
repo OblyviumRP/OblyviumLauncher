@@ -2,7 +2,7 @@ const remoteMain = require('@electron/remote/main')
 remoteMain.initialize()
 
 // Requirements
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell, Tray } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, Tray } = require('electron')
 const autoUpdater                       = require('electron-updater').autoUpdater
 const fs                                = require('fs')
 const isDev                             = require('./app/assets/js/isdev')
@@ -366,9 +366,10 @@ function createWindow() {
         return
     }
 
+    const area = screen.getPrimaryDisplay().workAreaSize
     win = new BrowserWindow({
-        width: 1100,
-        height: 700,
+        width: Math.max(1100, Math.min(1400, area.width)),
+        height: Math.max(700, Math.min(840, area.height)),
         minWidth: 1100,
         minHeight: 700,
         fullscreenable: false,
