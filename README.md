@@ -27,9 +27,11 @@
   <img src="./ui/src/assets/scene/jormungandr.webp" alt="Jörmungandr, a arte de fundo da tela de Início do launcher">
 </p>
 
-## Baixar
+## Instalar e jogar
 
-Os instaladores ficam em [oblyvium.com.br/launcher](https://oblyvium.com.br/launcher). Escolha o do seu sistema:
+1. Acesse [oblyvium.com.br/launcher](https://oblyvium.com.br/launcher) e baixe o instalador correspondente ao seu sistema.
+2. Abra o aplicativo e escolha uma conta Microsoft ou o modo offline. Para trocar de conta depois, use o menu de contas.
+3. Clique em **Jogar**. O launcher procura uma versão compatível do Java, prepara o modpack e verifica os arquivos necessários. Acompanhe o andamento em **Downloads**.
 
 | Sistema | Arquivo |
 | --- | --- |
@@ -38,39 +40,56 @@ Os instaladores ficam em [oblyvium.com.br/launcher](https://oblyvium.com.br/laun
 | macOS Apple Silicon | `Oblyvium-Launcher-setup-VERSÃO-arm64.dmg` |
 | Linux x64 | `Oblyvium-Launcher-setup-VERSÃO.AppImage` |
 
-Os instaladores ainda não são assinados, então o Windows e o macOS podem pedir confirmação na primeira vez que você abrir.
+Os instaladores ainda não são assinados. O Windows e o macOS podem pedir confirmação na primeira execução. Confira a origem do arquivo antes de prosseguir.
 
-Depois de instalado, o launcher avisa quando sai uma versão nova e o botão Jogar pede para atualizar. Nada é instalado sem esse clique.
+## Atualizações e arquivos pessoais
 
-## O que ele faz
+Quando há uma nova versão do aplicativo, o botão **Jogar** pede a atualização. A instalação começa depois do clique. O launcher gerencia o Java necessário para o jogo, inclusive o Java 25 para Minecraft 26 em diante.
 
-- Entra com a conta Microsoft ou no modo offline, guarda várias contas e troca entre elas pelo menu.
-- Procura um Java compatível no computador e baixa o certo quando não acha (Java 25 para o Minecraft 26 em diante). Você não precisa ter Java instalado.
-- Confere os arquivos do jogo antes de abrir e baixa de novo o que estiver faltando ou corrompido.
-- Mantém o modpack oficial em dia sem apagar o que você configurou.
-- Mostra as notificações da staff, as novidades de cada versão e o estado do servidor (jogadores, tempo de resposta, versão).
-- Funciona em português, inglês e espanhol.
+O modpack oficial usa uma pasta estável entre versões. O launcher recupera arquivos obrigatórios ausentes ou corrompidos e preserva as configurações pessoais.
 
-### Telas
+## Onde encontrar cada recurso
 
-| Tela | O que tem |
+| Tela | Para que serve |
 | --- | --- |
-| Início | Arte do servidor, botão Jogar, ficha do servidor e notícias |
-| Descobrir | Busca no Modrinth e no CurseForge de mods, resource packs e shaders compatíveis com o modpack oficial |
+| **Início** | Jogar, ler notícias e conferir jogadores, latência e versão do servidor |
+| **Descobrir** | Buscar mods, pacotes de recursos e shaders compatíveis no Modrinth e no CurseForge |
+| **Perfil** | Gerenciar mods opcionais, consultar capturas e `latest.log` ou verificar os arquivos |
+| **Skins** | Visualizar a skin e a capa em 3D e organizar a biblioteca local |
+| **Downloads** | Acompanhar o Java, os arquivos do jogo e a atualização do launcher |
+| **Console** | Filtrar a saída do jogo por nível e localizar o relatório de falha |
+| **Configurações** | Ajustar memória, janela, idioma, contas e atualizações |
 
-O CurseForge passa pelo site (`api.oblyvium.com.br/api/launcher/curseforge/`), que guarda a chave da API. A staff bloqueia projetos na distribuição: `"modrinth": { "blocked": [...] }` aceita slug ou id do Modrinth e `"curseforge": { "blocked": [...] }` aceita id numérico ou slug do CurseForge; um slug bloqueado vale nas duas fontes. Mods cujo autor não libera download por launcher aparecem, mas a instalação manda o jogador para o site do CurseForge.
-| Perfil | Conteúdo instalado, mods opcionais do servidor, capturas, `latest.log` e verificação de arquivos |
-| Skins | Skin e capa da conta Microsoft com prévia 3D e uma biblioteca local de skins |
-| Downloads | Tarefas da sessão: arquivos do jogo, Java e atualização do launcher |
-| Console | Saída do jogo ao vivo com filtro por nível e aviso de falha com o crash report |
-| Configurações | Idioma, memória e janela do jogo, contas, novidades e atualizações |
+A interface está disponível em português, inglês e espanhol. O launcher é exclusivo do Oblyvium e usa o modpack oficial do servidor.
 
-O launcher é exclusivo do Oblyvium: o jogador não cria perfis nem instala outros modpacks. O que a staff bloqueia não aparece na busca e é desligado antes de o jogo abrir.
+### Dúvidas frequentes
 
-## Código aberto
+**O jogo fechou durante a abertura. Onde vejo o erro?**  
+Abra **Console** e consulte o relatório de falha. Em **Perfil**, confira o `latest.log` e a verificação dos arquivos. Se precisar de ajuda, procure a equipe no [Discord](https://discord.gg/oblyvium).
 
-O código do launcher é público para qualquer jogador conferir o que ele faz no computador antes de instalar.
+**Por que um mod abre o site do CurseForge?**  
+Alguns autores exigem que o download seja feito pelo site. Nesses casos, o launcher direciona você para a página do projeto.
 
-## Créditos
+## Executar a partir do código
 
-O Oblyvium Launcher é um fork do [Helios Launcher](https://github.com/dscalzi/HeliosLauncher), de Daniel Scalzi. O [LICENSE.txt](LICENSE.txt) traz a licença MIT do projeto original.
+O aplicativo usa Electron e Node.js 22. A interface em React e TypeScript tem dependências próprias na pasta [ui](ui). Na raiz do repositório, use uma versão atual da série 22 do Node.js e npm.
+
+```sh
+npm ci
+npm run ui:ci
+npm run ui:build
+npm start
+```
+
+| Comando | O que conferir |
+| --- | --- |
+| `npm test` | Testes do launcher com o executor do Node.js |
+| `npm run lint` | Análise estática do código |
+| `npm run ui:dev` | Interface no servidor de desenvolvimento do Vite |
+| `npm run ui:verify` | Build e verificação da interface no Electron |
+
+Para entender a divisão do projeto, comece pelo [processo principal](index.js), pela [interface](ui/src) e pelos [testes](test).
+
+## Créditos e licença
+
+O código é público para que qualquer jogador possa examinar o funcionamento do aplicativo. O Oblyvium Launcher é um fork do [Helios Launcher](https://github.com/dscalzi/HeliosLauncher), de Daniel Scalzi. A [licença MIT](LICENSE.txt) acompanha o projeto original.
