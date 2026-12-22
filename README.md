@@ -64,6 +64,13 @@ A interface está disponível em português, inglês e espanhol. O launcher é e
 
 ### Dúvidas frequentes
 
+**O launcher do Oblyvium é seguro?**  
+O launcher é desenvolvido e mantido pela equipe do Oblyvium e tem [código-fonte aberto no GitHub](https://github.com/OblyviumRP/OblyviumLauncher), permitindo que qualquer pessoa inspecione seu funcionamento. Isso não é uma garantia absoluta de segurança.
+
+Atualmente, os instaladores não possuem assinatura de código. Por isso, o Windows pode exibir um alerta de segurança; esse aviso, por si só, não significa que o programa contém vírus.
+
+Baixe sempre pela [página oficial do Oblyvium](https://oblyvium.com.br/launcher). Se o antivírus acusar uma ameaça ou você tiver dúvidas sobre o arquivo, não prossiga com a instalação: entre em contato com a equipe pelo [suporte oficial](https://discord.gg/oblyvium).
+
 **O jogo fechou durante a abertura. Onde vejo o erro?**  
 Abra **Console** e consulte o relatório de falha. Em **Perfil**, confira o `latest.log` e a verificação dos arquivos. Se precisar de ajuda, procure a equipe no [Discord](https://discord.gg/oblyvium).
 
