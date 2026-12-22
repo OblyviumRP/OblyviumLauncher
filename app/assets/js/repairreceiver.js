@@ -70,6 +70,10 @@ DistributionIndexProcessor.prototype.validate = async function(...args) {
 }
 
 if(require.main === module) {
+    if(process.parentPort != null) {
+        process.send = mensagem => process.parentPort.postMessage(mensagem)
+        process.parentPort.on('message', evento => process.emit('message', evento.data))
+    }
     // helios-core does not export its executor; it reads the receiver name from argv.
     require(path.join(path.dirname(require.resolve('helios-core')), 'dl', 'receivers', 'ReceiverExecutor.js'))
 }

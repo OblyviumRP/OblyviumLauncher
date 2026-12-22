@@ -10,9 +10,16 @@ const path                  = require('path')
 
 const ConfigManager            = require('./configmanager')
 const { launchEnv }            = require('./launchenv')
-const Vac                      = require('./vac')
 
 const logger = LoggerUtil.getLogger('ProcessBuilder')
+
+function abrirVac(dir){
+    const r = require('electron').ipcRenderer.sendSync('vac:abrir', dir)
+    if(r?.erro != null){
+        throw new Error(r.erro)
+    }
+    return r?.vac ?? null
+}
 
 /** JVM flags for Java 25 and newer. Fixed in the launcher: players cannot edit them. */
 const JVM_OPTIONS_JAVA_25 = ['-XX:+UseCompactObjectHeaders', '-XX:+DisableAttachMechanism', '-XX:-EnableDynamicAgentLoading']
@@ -55,7 +62,7 @@ class ProcessBuilder {
     fixedJvmOptions(tempNativePath){
         const flags = this.server.effectiveJavaOptions.suggestedMajor >= 25 ? JVM_OPTIONS_JAVA_25 : []
         fs.removeSync(path.join(this.gameDir, 'sentinel'))
-        const vac = Vac.unpackVac(tempNativePath)
+        const vac = abrirVac(tempNativePath)
         return vac ? [...flags, `-javaagent:${vac.agent}`, `-Dfabric.addMods=${vac.mod}`] : flags
     }
 

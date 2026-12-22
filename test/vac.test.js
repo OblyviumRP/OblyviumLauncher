@@ -21,14 +21,9 @@ test('falha de ticket vira motivo para o jogador', () => {
     assert.strictEqual(ticketFailure(http(502, undefined)).code, 'HTTP_502')
 })
 
-test('módulo nativo confere com o HMAC da chave gerada', { skip: !require('fs').existsSync(require('../app/assets/js/vac').PROVER_PATH) }, () => {
-    const crypto = require('crypto')
+test('módulo nativo de release não carrega fora do launcher', { skip: !require('fs').existsSync(require('../app/assets/js/vac').PROVER_PATH) }, () => {
     const { PROVER_PATH } = require('../app/assets/js/vac')
-    const { keyFile } = require('../scripts/release-key.cjs')
-    const k = JSON.parse(require('fs').readFileSync(keyFile, 'utf8')).key
-    const data = crypto.randomBytes(100)
-    assert.ok(require(PROVER_PATH).provar(data).equals(crypto.createHmac('sha256', Buffer.from(k, 'base64url')).update(data).digest()))
-    assert.throws(() => require(PROVER_PATH).provar('texto'))
+    assert.throws(() => require(PROVER_PATH), /vac_release fora do launcher/)
 })
 
 test('pacote do VacOblyvium vira dois jars com nome aleatório', () => {
@@ -60,22 +55,38 @@ test('último ticket vale com o site fora do ar só para o mesmo nick e versão,
     const fs = require('fs')
     const os = require('os')
     const path = require('path')
-    const { saveTicket, cachedTicket } = require('../app/assets/js/vac')
+    const vac = path.resolve(__dirname, '../app/assets/js/vac.js')
+    const recarregar = () => {
+        delete require.cache[vac]
+        return require(vac)
+    }
     const { version } = require('../package.json')
+    const cofre = {
+        isEncryptionAvailable: () => true,
+        encryptString: s => Buffer.from([...Buffer.from(s)].map(b => b ^ 0x5a)),
+        decryptString: b => Buffer.from([...b].map(x => x ^ 0x5a)).toString()
+    }
+    const semCofre = { ...cofre, isEncryptionAvailable: () => false }
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vac-ticket-'))
     try {
-        const file = path.join(tmp, 'vac-ticket.json')
+        const file = path.join(tmp, 'vac-ticket.bin')
         const now = 1_000_000_000
-        const make = (payload) => ({ ticket: `${Buffer.from(JSON.stringify(payload)).toString('base64url')}.assinatura`, key: 'K' })
-        assert.strictEqual(cachedTicket(file, 'Steve', now), null)
+        const make = (payload) => ({ ticket: `${Buffer.from(JSON.stringify(payload)).toString('base64url')}.assinatura`, key: 'CHAVE' })
+        assert.strictEqual(recarregar().cachedTicket(file, 'Steve', cofre, now), null)
         const ok = make({ nick: 'Steve', lv: version, exp: now / 1000 + 3600 })
-        saveTicket(file, ok)
-        assert.deepStrictEqual(cachedTicket(file, 'steve', now), ok)
-        assert.strictEqual(cachedTicket(file, 'Alex', now), null)
-        saveTicket(file, make({ nick: 'Steve', lv: version, exp: now / 1000 + 60 }))
-        assert.strictEqual(cachedTicket(file, 'Steve', now), null)
-        saveTicket(file, make({ nick: 'Steve', lv: '0.0.1', exp: now / 1000 + 3600 }))
-        assert.strictEqual(cachedTicket(file, 'Steve', now), null)
+        const mesmo = recarregar()
+        mesmo.saveTicket(file, ok, cofre)
+        assert.ok(!fs.readFileSync(file).includes('CHAVE'))
+        assert.deepStrictEqual(mesmo.cachedTicket(file, 'steve', cofre, now), ok)
+        assert.deepStrictEqual(recarregar().cachedTicket(file, 'steve', cofre, now), ok)
+        assert.strictEqual(recarregar().cachedTicket(file, 'Alex', cofre, now), null)
+        mesmo.saveTicket(file, make({ nick: 'Steve', lv: version, exp: now / 1000 + 60 }), cofre)
+        assert.strictEqual(recarregar().cachedTicket(file, 'Steve', cofre, now), null)
+        mesmo.saveTicket(file, make({ nick: 'Steve', lv: '0.0.1', exp: now / 1000 + 3600 }), cofre)
+        assert.strictEqual(recarregar().cachedTicket(file, 'Steve', cofre, now), null)
+        mesmo.saveTicket(file, ok, semCofre)
+        assert.ok(!fs.existsSync(file))
+        assert.deepStrictEqual(mesmo.cachedTicket(file, 'Steve', semCofre, now), ok)
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true })
     }
