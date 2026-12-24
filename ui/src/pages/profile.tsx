@@ -4,7 +4,7 @@ import { Dialog as DialogPrimitive } from 'radix-ui'
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import { backend, type AdditionsInclude, type ContentFile, type ContentType, type PackMod, type ProfileInfo, type ServerInfo } from '@/backend'
+import { backend, type AdditionsInclude, type ContentFile, type ContentType, type PackMod, type ProfileInfo } from '@/backend'
 import { ShareLogButton } from '@/components/shared/share-log-button'
 import { Card, EmptyState } from '@/components/shared/page'
 import { PlayButton } from '@/components/shared/play-button'
@@ -708,30 +708,6 @@ function ShareAdditions({ serverId, profileId }: { serverId: string; profileId: 
   )
 }
 
-/** Os dados técnicos do servidor, que saíram do Início. */
-function ServerCard({ server }: { server: ServerInfo }) {
-  const { data, loading } = useAsync(() => backend().serverStatus(server.id), [server.id])
-  const facts = [
-    [t('Endereço'), server.address ?? '—'],
-    [t('Resposta'), data ? `${data.pingMs} ms` : loading ? '…' : '—'],
-    [t('Renderizador'), server.group],
-    [t('Pacote'), server.version ? `v${server.version}` : '—'],
-  ]
-  return (
-    <Card className="flex flex-col gap-2 p-4">
-      <h3 className="text-sm font-semibold">{t('Servidor')}</h3>
-      <dl>
-        {facts.map(([label, value]) => (
-          <div key={label} className="flex items-baseline justify-between gap-3 border-t border-border py-2 text-xs first:border-t-0">
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd className="min-w-0 break-all text-right font-mono">{value}</dd>
-          </div>
-        ))}
-      </dl>
-    </Card>
-  )
-}
-
 function JavaCard({ serverId, profileId }: { serverId: string; profileId: string }) {
   const ps = backend().profileSettings(serverId, profileId)
 
@@ -959,7 +935,6 @@ export function ProfilePage() {
             <div className="grid items-start gap-3 lg:grid-cols-2">
               <JavaCard key={profile.id} serverId={server.id} profileId={profile.id} />
               <ProfileManage serverId={server.id} profile={profile} />
-              <ServerCard server={server} />
             </div>
           </TabsContent>
         </Tabs>

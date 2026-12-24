@@ -1,5 +1,5 @@
 import { ArrowUp, Download, Loader2, PanelLeftClose, PanelLeftOpen, Play, Plus, Search } from 'lucide-react'
-import { motion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
@@ -13,7 +13,6 @@ import { Kbd } from '@/components/ui/kbd'
 import { Tooltip } from '@/components/ui/tooltip'
 import { footerNav, isActive, mainNav, type NavItem } from '@/config/navigation'
 import { t } from '@/i18n'
-import { activeVariant, groupKey, groupName, serverGroups } from '@/lib/server-groups'
 import { cn } from '@/lib/utils'
 import { canSwitch, runOf, useLauncher, useServer } from '@/store/launcher'
 import { AccountSwitcher } from './account-switcher'
@@ -23,18 +22,20 @@ import { SidebarItemMenu } from './sidebar-item-menu'
 const fold = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 const matches = (name: string, query: string) => fold(name).includes(fold(query.trim()))
 
-/** Página no trilho: o ícone com o nome embaixo. */
-function NavLinkItem({ item, badge }: { item: NavItem; badge?: number }) {
+const fade = { initial: { opacity: 0, x: -4 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: -4 }, transition: { duration: 0.12 } }
+
+function NavLinkItem({ item, collapsed, badge }: { item: NavItem; collapsed: boolean; badge?: number }) {
   const { pathname } = useLocation()
   const active = isActive(item, pathname)
   const Icon = item.icon
-  return (
+  const link = (
     <Link
       to={item.to}
       aria-current={active ? 'page' : undefined}
-      aria-label={badge ? t('{label} · {n} ativos', { label: t(item.label), n: badge }) : undefined}
+      aria-label={collapsed ? t(item.label) : undefined}
       className={cn(
-        'relative flex h-12 flex-col items-center justify-center gap-1 rounded-sm text-2xs leading-none font-medium outline-none transition-colors duration-(--dur-fast)',
+        'relative flex h-9 items-center gap-3 rounded-sm text-sm font-medium outline-none transition-colors duration-(--dur-fast) [@media(pointer:coarse)]:min-h-11',
+        collapsed ? 'justify-center' : 'px-2.5',
         active ? 'text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
       )}
     >
@@ -42,30 +43,38 @@ function NavLinkItem({ item, badge }: { item: NavItem; badge?: number }) {
         // Item ativo: fundo suave e um filete violeta encostado na borda do menu, que desliza entre os itens.
         <>
           <motion.span layoutId="nav-active-bg" className="absolute inset-0 rounded-sm bg-primary-soft/60" transition={{ type: 'spring', stiffness: 520, damping: 40 }} />
-          <motion.span layoutId="nav-active-bar" className="absolute -left-1 inset-y-1.5 w-[3px] rounded-r-sm bg-primary" transition={{ type: 'spring', stiffness: 520, damping: 40 }} />
+          <motion.span layoutId="nav-active-bar" className="absolute -left-2 inset-y-1.5 w-[3px] rounded-r-sm bg-primary" transition={{ type: 'spring', stiffness: 520, damping: 40 }} />
         </>
       )}
       <span className="relative">
         <Icon className={cn('size-[18px]', active && 'text-primary-light')} />
-        {!!badge && <span className="absolute -right-2 -top-1.5 grid size-4 place-items-center rounded-full bg-primary-fill font-mono text-[10px] text-white">{badge}</span>}
+        {collapsed && !!badge && (
+          <span className="absolute -right-2 -top-1.5 grid size-4 place-items-center rounded-full bg-primary-fill font-mono text-[10px] text-white">{badge}</span>
+        )}
       </span>
-      <span className="relative">{t(item.label)}</span>
+      <AnimatePresence initial={false}>
+        {!collapsed && (
+          <motion.span {...fade} className="relative flex flex-1 items-center justify-between">
+            {t(item.label)}
+            {!!badge && <span className="rounded-full bg-primary-fill px-1.5 font-mono text-2xs text-white">{badge}</span>}
+          </motion.span>
+        )}
+      </AnimatePresence>
     </Link>
   )
+  return collapsed ? <Tooltip content={badge ? t('{label} · {n} ativos', { label: t(item.label), n: badge }) : t(item.label)}>{link}</Tooltip> : link
 }
 
-/** Os servidores oficiais, fixos no topo: clique abre o Início dele, ▶ já joga. As versões (Vulkan, Leve) são um item só. */
+/** Os servidores oficiais, fixos no topo: clique abre o perfil, ▶ já joga. Sem criar, remover nem reordenar. */
 function OfficialNav({ collapsed, query = '' }: { collapsed: boolean; query?: string }) {
-  const servers = useLauncher((s) => s.servers)
-  const variants = useLauncher((s) => s.variants)
-  const groups = serverGroups(servers).filter((g) => [groupName(g), ...g.map((x) => x.name)].some((n) => matches(n, query)))
+  const officials = useLauncher(useShallow((s) => s.servers.filter((x) => x.kind === 'official' && matches(x.name, query))))
   const serverId = useLauncher((s) => s.serverId)
   const selectServer = useLauncher((s) => s.selectServer)
   const launchGame = useLauncher((s) => s.launchGame)
   const games = useLauncher((s) => s.games)
   const locked = useLauncher((s) => !canSwitch(s))
   const navigate = useNavigate()
-  if (groups.length === 0) return null
+  if (officials.length === 0) return null
 
   return (
     <div className="flex shrink-0 flex-col gap-0.5">
@@ -74,17 +83,15 @@ function OfficialNav({ collapsed, query = '' }: { collapsed: boolean; query?: st
       ) : (
         <span className="whitespace-nowrap pb-1 pl-2.5 font-mono text-2xs uppercase tracking-wider text-muted-2">{t('Servidores oficiais')}</span>
       )}
-      {groups.map((group) => {
-        const s = activeVariant(group, serverId, variants)
-        const name = groupName(group)
+      {officials.map((s) => {
         const on = s.id === serverId
-        const playing = group.some((x) => x.id in games)
+        const playing = s.id in games
         const btn = (
           <button
             type="button"
             disabled={locked && !on}
             aria-current={on ? 'true' : undefined}
-            aria-label={collapsed ? name : undefined}
+            aria-label={collapsed ? s.name : undefined}
             onClick={() => {
               selectServer(s.id)
               navigate('/')
@@ -101,21 +108,21 @@ function OfficialNav({ collapsed, query = '' }: { collapsed: boolean; query?: st
             </span>
             {!collapsed && (
               <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
-                <span className="truncate">{name}</span>
+                <span className="truncate">{s.name}</span>
                 <span className="truncate font-mono text-2xs text-muted-2">{s.mcVersion}</span>
               </span>
             )}
           </button>
         )
         return (
-          <SidebarItemMenu key={groupKey(s)} server={s} collapsed={collapsed}>
-            {collapsed ? <Tooltip content={name}>{btn}</Tooltip> : btn}
+          <SidebarItemMenu key={s.id} server={s} collapsed={collapsed}>
+            {collapsed ? <Tooltip content={s.name}>{btn}</Tooltip> : btn}
             {!collapsed && (
-              <Tooltip content={t('Jogar {name}', { name })}>
+              <Tooltip content={t('Jogar {name}', { name: s.name })}>
                 <button
                   type="button"
                   disabled={locked || playing}
-                  aria-label={t('Jogar {name}', { name })}
+                  aria-label={t('Jogar {name}', { name: s.name })}
                   onClick={() => {
                     selectServer(s.id)
                     void launchGame()
@@ -305,13 +312,13 @@ export function Sidebar() {
 
   return (
     <>
-      <nav aria-label={t('Navegação principal')} className="flex h-full w-[84px] shrink-0 flex-col items-center gap-1.5 border-r border-border bg-sidebar py-3">
+      <nav aria-label={t('Navegação principal')} className="flex h-full w-16 shrink-0 flex-col items-center gap-1.5 border-r border-border bg-sidebar py-3">
         <Link to="/" className="mb-3 grid size-10 place-items-center rounded-md" aria-label={t('Oblyvium Launcher, início')}>
           <OblyviumMark className="size-7 text-primary-light" />
         </Link>
-        <div className="flex w-full flex-col gap-1 px-1">
+        <div className="flex w-full flex-col gap-1 px-2.5">
           {mainNav.map((item) => (
-            <NavLinkItem key={item.to} item={item} badge={item.to === '/downloads' ? activeTasks : undefined} />
+            <NavLinkItem key={item.to} item={item} collapsed badge={item.to === '/downloads' ? activeTasks : undefined} />
           ))}
         </div>
         <Tooltip content={<span className="flex items-center gap-2">{collapsed ? t('Mostrar biblioteca') : t('Esconder biblioteca')} <Kbd className="border-background/30 bg-transparent text-background">[</Kbd></span>}>
@@ -334,9 +341,9 @@ export function Sidebar() {
         ) : (
           <div className="flex-1" />
         )}
-        <div className="flex w-full flex-col gap-1 px-1">
+        <div className="flex w-full flex-col gap-1 px-2.5">
           {footerNav.map((item) => (
-            <NavLinkItem key={item.to} item={item} />
+            <NavLinkItem key={item.to} item={item} collapsed />
           ))}
         </div>
         <AccountSwitcher collapsed />

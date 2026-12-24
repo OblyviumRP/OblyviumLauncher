@@ -1399,8 +1399,6 @@ export function createElectronBackend(): Backend {
         return null
       }
     },
-    // A 5.x só tem o ping.
-    siteStatus: async () => [],
     async news(): Promise<Article[] | null> {
       return News.fetchNews(distro?.rawDistribution?.rss)
     },

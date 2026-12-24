@@ -135,7 +135,6 @@ fn main() {
             commands::login_microsoft,
             commands::logout,
             commands::server_status,
-            commands::site_status,
             commands::help_link,
             commands::load_news,
             commands::poll_feed,
