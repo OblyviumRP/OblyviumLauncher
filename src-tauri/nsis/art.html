@@ -1,6 +1,6 @@
 <!doctype html>
-<!-- Source of start.jpg, progress.jpg and done.jpg: open with #start, #progress or #done
-     and capture at 508x350, scale 2. The texts are real controls, see hooks.nsh. -->
+<!-- Source of the .jpg files: open with the name after the # (start, progress, done, uninstall,
+     removed) and capture at 508x350, scale 2. The texts are real controls, see hooks.nsh. -->
 <meta charset="utf-8">
 <style>
   body { margin: 0; width: 508px; height: 350px; overflow: hidden; position: relative;
@@ -14,7 +14,11 @@
   .button { top: 282px; width: 211px; height: 42px; border-radius: 9px }
   .secondary { left: 37px; border: 1px solid #2c2740; background: #0a0912 }
   .primary { left: 260px; background: #7c3aed }
-  body:not(.start) .card, body.progress .button, body.done .logo, body:not(.done) .check { display: none }
+  .single { left: 149px; background: #7c3aed }
+  .card, .button, .check { display: none }
+  .start :is(.card, .secondary, .primary), .done :is(.check, .secondary, .primary),
+  .uninstall :is(.secondary, .primary), .removed :is(.check, .single) { display: block }
+  :is(.done, .removed) .logo { display: none }
 </style>
 <div class="badge logo"><svg viewBox="126 122 1002 1002" fill="#fff">
   <path d="M 523 286 C 369 349 240 471 240 625 C 240 760 330 822 433 885 C 486 918 527 953 552 984 L 552 878 C 552 787 511 733 449 698 C 391 666 364 625 364 560 C 364 462 433 361 523 286 Z"/>
@@ -24,5 +28,5 @@
   <path d="M 627 530 C 613 586 577 622 510 644 C 577 664 614 705 627 758 C 640 705 677 664 744 644 C 677 622 641 586 627 530 Z"/>
 </svg></div>
 <div class="badge check"><svg width="66" height="66" fill="none" stroke="#34d399" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 35l9 9 18-21"/></svg></div>
-<div class="card"></div><div class="button secondary"></div><div class="button primary"></div>
+<div class="card"></div><div class="button secondary"></div><div class="button primary"></div><div class="button single"></div>
 <script>document.body.className = location.hash.slice(1)</script>

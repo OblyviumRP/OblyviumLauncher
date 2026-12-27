@@ -1,31 +1,58 @@
 ﻿; Oblyvium installer window. Replaces the look of the Tauri NSIS wizard and keeps
 ; its template: a start page of ours, the normal install page restyled, and a done
-; page of ours. The uninstaller keeps the default pages.
+; page of ours. The uninstaller has the same three steps.
 ;
 ; `installer.nsi` includes this file before its variables and page list, so the
 ; functions live in NSIS_HOOK_PREFINISHPAGE, which runs once all of them exist.
+;
+; NSIS wants uninstaller functions named `un.*`, so the shared ones are in ObShared,
+; inserted twice with ${OB} as the prefix.
 
-Var ObInteractive   ; 1 when the player clicked Instalar, empty on a passive update
+Var ObInteractive   ; 1 when the player clicked Instalar or Desinstalar, empty on a passive update
 Var ObDpi
 Var ObBackground
 Var ObImage
 Var ObFolder
 Var ObButton
+Var ObDialog
+Var ObFocus
 Var ObFontTitle
 Var ObFontText
 Var ObFontSmall
 Var ObFontButton
 
 !define MUI_CUSTOMFUNCTION_GUIINIT ObGuiInit
+!define MUI_CUSTOMFUNCTION_UNGUIINIT un.ObGuiInit
+
+; NSIS writes this text on the Cancel button again when an install stops
+MiscButtonText "" "" "✕" ""
 
 Page custom ObStart ObStartLeave
 
-; The template has no hook to restyle this page, so its macro gets our show function
+; The template has no hook to change these pages, so their macros are replaced
 !macroundef MUI_PAGE_INSTFILES
 !macro MUI_PAGE_INSTFILES
-  !define MUI_PAGE_CUSTOMFUNCTION_SHOW ObInstallShow
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW ObProgressShow
   !insertmacro MUI_PAGE_INIT
   !insertmacro MUI_PAGEDECLARATION_INSTFILES
+!macroend
+
+; Without the template's "Remover dados do programa" check box: it only clears the
+; WebView folder, not the launcher data, and those hold the player's worlds
+!macroundef MUI_UNPAGE_CONFIRM
+!macro MUI_UNPAGE_CONFIRM
+  !insertmacro MUI_UNSET MUI_PAGE_CUSTOMFUNCTION_PRE
+  !insertmacro MUI_UNSET MUI_PAGE_CUSTOMFUNCTION_SHOW
+  !insertmacro MUI_UNSET MUI_PAGE_CUSTOMFUNCTION_LEAVE
+  UninstPage custom un.ObStart un.ObStartLeave
+!macroend
+
+!macroundef MUI_UNPAGE_INSTFILES
+!macro MUI_UNPAGE_INSTFILES
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ObProgressShow
+  !insertmacro MUI_UNPAGE_INIT
+  !insertmacro MUI_PAGEDECLARATION_INSTFILES
+  UninstPage custom un.ObDone
 !macroend
 
 ; Scales a rectangle designed at 96 DPI into $R1..$R4
@@ -75,9 +102,53 @@ Page custom ObStart ObStartLeave
 !macro ObArt name
   !insertmacro ObCreate Bitmap 0 0 508 350 "" $ObBackground
   ${NSD_AddStyle} $ObBackground ${SS_NOTIFY}
-  ${NSD_OnClick} $ObBackground ObDrag
+  ${NSD_OnClick} $ObBackground ${OB}ObDrag
   StrCpy $R6 "$PLUGINSDIR\${name}.jpg"
-  Call ObSetArt
+  Call ${OB}ObSetArt
+!macroend
+
+!macro ObPage
+  nsDialogs::Create 1018
+  Pop $ObDialog
+  SetCtlColors $ObDialog ECECF5 07060D
+!macroend
+
+; Goes after the art and the last control
+!macro ObShowPage
+  StrCpy $ObFocus 0
+  ${NSD_CreateTimer} ${OB}ObFocusTick 100
+  ${NSD_SetFocus} $ObButton
+  nsDialogs::Show
+!macroend
+
+; Sets the error flag when the launcher is open: Windows refuses to write to it
+!macro ObCheckOpen
+  ClearErrors
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    FileOpen $0 "$INSTDIR\${MAINBINARYNAME}.exe" a
+    FileClose $0
+  ${EndIf}
+!macroend
+
+; Closes an open launcher before leaving the page, so the player can refuse or try
+; again there. The passive flag then skips the wizard pages.
+!macro ObConfirmClose
+  !insertmacro ObCheckOpen
+  ${If} ${Errors}
+    MessageBox MB_ICONEXCLAMATION|MB_OKCANCEL "O launcher está aberto. Clique em OK para fechar o launcher e continuar." IDOK +2
+    Abort
+    !insertmacro RestartManager_StartSession $RestartManagerSession
+    !insertmacro RestartManager_RegisterFile $RestartManagerSession "$INSTDIR\${MAINBINARYNAME}.exe"
+    System::Call 'RSTRTMGR::RmShutdown(p $RestartManagerSession, i ${RmForceShutdown}, p 0)'
+    !insertmacro RestartManager_EndSession $RestartManagerSession
+    !insertmacro ObCheckOpen
+    ${If} ${Errors}
+      MessageBox MB_ICONEXCLAMATION "Não foi possível fechar o launcher. Feche o launcher e tente de novo."
+      Abort
+    ${EndIf}
+  ${EndIf}
+  StrCpy $ObInteractive 1
+  StrCpy $PassiveMode 1
 !macroend
 
 ; Same as ObLabel for the install page, which is not an nsDialogs page
@@ -88,14 +159,21 @@ Page custom ObStart ObStartLeave
   SetCtlColors $0 ${color} transparent
 !macroend
 
-!macro NSIS_HOOK_PREFINISHPAGE
-  Page custom ObDone ObDoneLeave
+!macro ObFile name
+  File "/oname=$PLUGINSDIR\${name}.jpg" "${TAURIDIR}\nsis\${name}.jpg"
+!macroend
 
-  Function ObGuiInit
+!macro ObShared
+  Function ${OB}ObGuiInit
     InitPluginsDir
-    File "/oname=$PLUGINSDIR\start.jpg" "${TAURIDIR}\nsis\start.jpg"
-    File "/oname=$PLUGINSDIR\progress.jpg" "${TAURIDIR}\nsis\progress.jpg"
-    File "/oname=$PLUGINSDIR\done.jpg" "${TAURIDIR}\nsis\done.jpg"
+    !insertmacro ObFile progress
+    !if "${OB}" == ""
+      !insertmacro ObFile start
+      !insertmacro ObFile done
+    !else
+      !insertmacro ObFile uninstall
+      !insertmacro ObFile removed
+    !endif
 
     System::Call 'user32::GetDpiForWindow(p $HWNDPARENT) i .r0'
     StrCpy $ObDpi $0
@@ -139,7 +217,7 @@ Page custom ObStart ObStartLeave
 
   ; Draws the JPEG in $R6 on $ObBackground at $R3 x $R4. NSIS alone only reads BMP
   ; and scales it badly, GDI+ comes with Windows. A failure leaves the dark color.
-  Function ObSetArt
+  Function ${OB}ObSetArt
     ${NSD_FreeImage} $ObImage
     System::Call '*(i 1, p 0, i 0, i 0) p .r1'
     System::Call 'gdiplus::GdiplusStartup(*p .r2, p r1, p 0)'
@@ -161,81 +239,42 @@ Page custom ObStart ObStartLeave
     System::Call 'user32::RedrawWindow(p r1, p 0, p 0, i 0x85)'
   FunctionEnd
 
-  Function ObNext
+  Function ${OB}ObNext
     Pop $0
     SendMessage $HWNDPARENT ${WM_COMMAND} 1 0
   FunctionEnd
 
-  Function ObClose
+  Function ${OB}ObClose
     Pop $0
     SendMessage $HWNDPARENT ${WM_CLOSE} 0 0
   FunctionEnd
 
-  Function ObDrag
+  Function ${OB}ObDrag
     Pop $0
     System::Call 'user32::ReleaseCapture()'
     SendMessage $HWNDPARENT 0xA1 2 0 ; WM_NCLBUTTONDOWN on HTCAPTION
   FunctionEnd
 
-  Function ObPickFolder
-    Pop $0
-    nsDialogs::SelectFolderDialog "Onde instalar o Oblyvium?" "$INSTDIR"
-    Pop $0
-    ${If} $0 != error
-      ; Always a folder of our own, even when the player picks a shared one
-      ${GetFileName} "$0" $1
-      ${If} $1 != "${PRODUCTNAME}"
-        StrCpy $0 "$0\${PRODUCTNAME}"
+  ; Links do not erase their focus outline over the art, so a focus change paints all
+  Function ${OB}ObFocusTick
+    System::Call 'user32::GetFocus() p .r0'
+    ${If} $0 <> $ObFocus
+      StrCpy $ObFocus $0
+      System::Call 'user32::RedrawWindow(p $ObDialog, p 0, p 0, i 0x85)'
+    ${EndIf}
+  FunctionEnd
+
+  Function ${OB}ObProgressShow
+    !if "${OB}" == ""
+      ${If} $ObInteractive = 1
+        StrCpy $UpdateMode 0
+        StrCpy $R5 "Instalando o Oblyvium"
+      ${Else}
+        StrCpy $R5 "Atualizando o Oblyvium"
       ${EndIf}
-      StrCpy $INSTDIR $0
-      ${NSD_SetText} $ObFolder $INSTDIR
-    ${EndIf}
-  FunctionEnd
-
-  Function ObStart
-    Call SkipIfPassive
-    nsDialogs::Create 1018
-    Pop $0
-    SetCtlColors $0 ECECF5 07060D
-
-    !insertmacro ObCentered 124 32 $ObFontTitle FFFFFF "Instalar o Oblyvium"
-    !insertmacro ObCentered 162 20 $ObFontText A9A4BC "Versão ${VERSION} · ${MANUFACTURER}"
-
-    !insertmacro ObLabel 53 213 300 16 $ObFontSmall A9A4BC "Pasta" $0
-    !insertmacro ObLabel 53 230 335 20 $ObFontText ECECF5 "$INSTDIR" $ObFolder
-    ${NSD_AddStyle} $ObFolder 0x8000 ; SS_PATHELLIPSIS
-    !insertmacro ObLink 410 222 50 20 $ObFontText C4B5FD "Alterar" ObPickFolder $0
-
-    !insertmacro ObShapeButton 260 340 90 FFFFFF "Instalar" ObNext $ObButton
-    !insertmacro ObShapeButton 37 114 90 C9C5D6 "Cancelar" ObClose $1
-    !insertmacro ObLink 478 12 20 22 $ObFontText C9C5D6 "✕" ObClose $1
-    !insertmacro ObArt start
-    ${NSD_SetFocus} $ObButton
-    nsDialogs::Show
-  FunctionEnd
-
-  Function ObStartLeave
-    ClearErrors
-    CreateDirectory "$INSTDIR"
-    ${If} ${Errors}
-      MessageBox MB_ICONEXCLAMATION "Não dá para instalar nesta pasta. Escolha outra."
-      Abort
-    ${EndIf}
-    ; Both flags together skip the wizard pages and install over an older version
-    ; without uninstalling it. ObInstallShow clears them before the install runs.
-    StrCpy $ObInteractive 1
-    StrCpy $PassiveMode 1
-    StrCpy $UpdateMode 1
-  FunctionEnd
-
-  Function ObInstallShow
-    ${If} $ObInteractive = 1
-      StrCpy $PassiveMode 0
-      StrCpy $UpdateMode 0
-      StrCpy $R5 "Instalando o Oblyvium"
-    ${Else}
-      StrCpy $R5 "Atualizando o Oblyvium"
-    ${EndIf}
+    !else
+      StrCpy $R5 "Desinstalando o Oblyvium"
+    !endif
 
     ShowWindow $mui.InstFilesPage.ShowLogButton ${SW_HIDE}
     ShowWindow $mui.InstFilesPage.Log ${SW_HIDE}
@@ -243,22 +282,24 @@ Page custom ObStart ObStartLeave
     !insertmacro ObRect 0 0 508 350
     System::Call 'user32::MoveWindow(p $mui.InstFilesPage, i 0, i 0, i R3, i R4, i 0)'
 
-    ; What is being installed, or why it stopped. Solid background: the text changes.
-    !insertmacro ObRect 37 246 434 36
+    ; Empty while all goes well, see ObQuiet
+    !insertmacro ObRect 37 250 434 60
     StrCpy $0 $mui.InstFilesPage.Text
     System::Call 'user32::MoveWindow(p r0, i R1, i R2, i R3, i R4, i 0)'
-    SendMessage $0 ${WM_SETFONT} $ObFontSmall 1
+    SendMessage $0 ${WM_SETFONT} $ObFontText 1
     ${NSD_RemoveStyle} $0 0xC ; SS_LEFTNOWORDWRAP
     ${NSD_AddStyle} $0 ${SS_CENTER}
-    SetCtlColors $0 A9A4BC 07060D
+    SetCtlColors $0 ECECF5 07060D
+    ${NSD_SetText} $0 ""
 
-    ; The wizard's own Cancel button: NSIS keeps it disabled while it installs and
-    ; enables it when the install stops, the only way out of this page then
-    !insertmacro ObRect 199 294 110 30
+    ; The wizard's own Cancel button as the X of this page: NSIS keeps it disabled
+    ; while it installs and enables it when the install stops
+    !insertmacro ObRect 470 10 28 26
     GetDlgItem $0 $HWNDPARENT 2
-    System::Call 'uxtheme::SetWindowTheme(p r0, w "DarkMode_Explorer", p 0)'
+    ${NSD_SetText} $0 "✕"
     SendMessage $0 ${WM_SETFONT} $ObFontText 1
     SetCtlColors $0 "" 07060D
+    System::Call 'uxtheme::SetWindowTheme(p r0, w "DarkMode_Explorer", p 0)'
     System::Call 'user32::SetWindowPos(p r0, p 0, i R1, i R2, i R3, i R4, i 0x40)'
 
     ; Progress bars only take colors without the theme
@@ -278,38 +319,127 @@ Page custom ObStart ObStartLeave
     System::Call 'user32::CreateWindowEx(i 0, t "STATIC", t "", i ${WS_CHILD}|${WS_VISIBLE}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i 0, i 0, i R3, i R4, p $mui.InstFilesPage, p 0, p 0, p 0) p .r0'
     StrCpy $ObBackground $0
     StrCpy $R6 "$PLUGINSDIR\progress.jpg"
-    Call ObSetArt
+    Call ${OB}ObSetArt
     ; Paints now: the copy keeps the window too busy to paint, and it would stay white
     ShowWindow $mui.InstFilesPage ${SW_SHOW}
     System::Call 'user32::RedrawWindow(p $mui.InstFilesPage, p 0, p 0, i 0x185)'
   FunctionEnd
+!macroend
 
-  Function ObDone
-    Call SkipIfPassive
+!macro NSIS_HOOK_PREFINISHPAGE
+  Page custom ObDone ObDoneLeave
+
+  !define OB "un."
+  !insertmacro ObShared
+  Function un.ObStart
+    Call un.SkipIfPassive
+    !insertmacro ObPage
+    !insertmacro ObCentered 124 32 $ObFontTitle FFFFFF "Desinstalar o Oblyvium"
+    !insertmacro ObCentered 162 42 $ObFontText A9A4BC "Só o launcher sai do computador. Seus mundos,$\ncapturas e configurações continuam guardados."
+    !insertmacro ObShapeButton 260 329 110 FFFFFF "Desinstalar" un.ObNext $ObButton
+    !insertmacro ObShapeButton 37 114 90 C9C5D6 "Cancelar" un.ObClose $1
+    !insertmacro ObLink 478 12 20 22 $ObFontText C9C5D6 "✕" un.ObClose $1
+    !insertmacro ObArt uninstall
+    !insertmacro ObShowPage
+  FunctionEnd
+
+  Function un.ObStartLeave
+    !insertmacro ObConfirmClose
+  FunctionEnd
+
+  Function un.ObDone
+    ${IfThen} $ObInteractive <> 1 ${|} Abort ${|}
     GetDlgItem $0 $HWNDPARENT 2
     System::Call 'user32::MoveWindow(p r0, i 0, i 0, i 0, i 0, i 0)'
-    nsDialogs::Create 1018
+    !insertmacro ObPage
+    !insertmacro ObCentered 124 32 $ObFontTitle FFFFFF "Oblyvium desinstalado"
+    !insertmacro ObCentered 162 42 $ObFontText A9A4BC "O launcher foi removido deste computador."
+    !insertmacro ObShapeButton 149 230 60 FFFFFF "Fechar" un.ObNext $ObButton
+    !insertmacro ObArt removed
+    !insertmacro ObShowPage
+  FunctionEnd
+  !undef OB
+
+  !define OB ""
+  !insertmacro ObShared
+  Function ObPickFolder
     Pop $0
-    SetCtlColors $0 ECECF5 07060D
+    nsDialogs::SelectFolderDialog "Onde instalar o Oblyvium?" "$INSTDIR"
+    Pop $0
+    ${If} $0 != error
+      ; Always a folder of our own, even when the player picks a shared one
+      ${GetFileName} "$0" $1
+      ${If} $1 != "${PRODUCTNAME}"
+        StrCpy $0 "$0\${PRODUCTNAME}"
+      ${EndIf}
+      StrCpy $INSTDIR $0
+      ${NSD_SetText} $ObFolder $INSTDIR
+    ${EndIf}
+  FunctionEnd
+
+  Function ObStart
+    Call SkipIfPassive
+    !insertmacro ObPage
+
+    !insertmacro ObCentered 124 32 $ObFontTitle FFFFFF "Instalar o Oblyvium"
+    !insertmacro ObCentered 162 20 $ObFontText A9A4BC "Versão ${VERSION} · ${MANUFACTURER}"
+
+    !insertmacro ObLabel 53 213 300 16 $ObFontSmall A9A4BC "Pasta" $0
+    !insertmacro ObLabel 53 230 335 20 $ObFontText ECECF5 "$INSTDIR" $ObFolder
+    ${NSD_AddStyle} $ObFolder 0x8000 ; SS_PATHELLIPSIS
+    !insertmacro ObLink 410 222 50 20 $ObFontText C4B5FD "Alterar" ObPickFolder $0
+
+    !insertmacro ObShapeButton 260 340 90 FFFFFF "Instalar" ObNext $ObButton
+    !insertmacro ObShapeButton 37 114 90 C9C5D6 "Cancelar" ObClose $1
+    !insertmacro ObLink 478 12 20 22 $ObFontText C9C5D6 "✕" ObClose $1
+    !insertmacro ObArt start
+    !insertmacro ObShowPage
+  FunctionEnd
+
+  Function ObStartLeave
+    ClearErrors
+    CreateDirectory "$INSTDIR"
+    ${If} ${Errors}
+      MessageBox MB_ICONEXCLAMATION "Não dá para instalar nesta pasta. Escolha outra."
+      Abort
+    ${EndIf}
+    !insertmacro ObConfirmClose
+    ; Installs over an older version without uninstalling it. ObProgressShow clears it
+    ; before the install runs, so the shortcuts are created.
+    StrCpy $UpdateMode 1
+  FunctionEnd
+
+  Function ObDone
+    ${IfThen} $ObInteractive <> 1 ${|} Abort ${|}
+    GetDlgItem $0 $HWNDPARENT 2
+    System::Call 'user32::MoveWindow(p r0, i 0, i 0, i 0, i 0, i 0)'
+    !insertmacro ObPage
     !insertmacro ObCentered 124 32 $ObFontTitle FFFFFF "Oblyvium instalado"
     !insertmacro ObCentered 162 42 $ObFontText A9A4BC "Tudo pronto. Um atalho foi criado na Área de Trabalho$\ne no Menu Iniciar."
     !insertmacro ObShapeButton 260 310 130 FFFFFF "Abrir o Oblyvium" ObNext $ObButton
     !insertmacro ObShapeButton 37 121 80 C9C5D6 "Fechar" ObClose $1
     !insertmacro ObLink 478 12 20 22 $ObFontText C9C5D6 "✕" ObClose $1
     !insertmacro ObArt done
-    ${NSD_SetFocus} $ObButton
-    nsDialogs::Show
+    !insertmacro ObShowPage
   FunctionEnd
 
   Function ObDoneLeave
     Call RunMainBinary
-    StrCpy $PassiveMode 1 ; skips the wizard's own finish page
   FunctionEnd
 !macroend
 
-!macro NSIS_HOOK_POSTINSTALL
-  ${If} $ObInteractive = 1
-    Call CreateOrUpdateDesktopShortcut
-    SetAutoClose true
-  ${EndIf}
+; Checks first, so the reason of a launcher that does not close still shows under the
+; bar. After that the file names NSIS writes there would only confuse the player.
+!macro ObQuiet
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  DetailPrint ""
+  SetDetailsPrint listonly
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro ObQuiet
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro ObQuiet
 !macroend
