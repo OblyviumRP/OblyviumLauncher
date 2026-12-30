@@ -18,7 +18,7 @@ enum Event {
     Checking,
     Available { version: String },
     Progress { percent: u8 },
-    Ready { version: String },
+    Ready { version: String, restored: bool },
     None,
     Error { message: String },
 }
@@ -91,6 +91,11 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
 /// Procura e emite `checking` e depois `available`, `none` ou `error`. Com a atualização já baixada, não refaz nada.
 async fn check(app: &AppHandle) -> Event {
     let state = app.state::<UpdateState>();
+    if let Some(version) = lock(&state.ready).as_ref().map(|(u, _)| u.version.clone()) {
+        let event = Event::Ready { version, restored: true };
+        send(app, event.clone());
+        return event;
+    }
     if !state.should_check() {
         return Event::None;
     }
@@ -137,7 +142,7 @@ pub async fn check_update_now(app: AppHandle) -> String {
         return "none".into();
     }
     match check(&app).await {
-        Event::Available { .. } => "update",
+        Event::Available { .. } | Event::Ready { .. } => "update",
         Event::Error { .. } => "error",
         _ => "none",
     }
@@ -170,7 +175,7 @@ pub async fn download_update(app: AppHandle, state: tauri::State<'_, UpdateState
             core::log(&app.state::<AppState>().launcher_dir, "INFO", &format!("Atualização {} baixada", update.version));
             let version = update.version.clone();
             *lock(&state.ready) = Some((update, bytes));
-            send(&app, Event::Ready { version });
+            send(&app, Event::Ready { version, restored: false });
         }
         Err(e) => {
             let event = fail(&app, e);
@@ -210,6 +215,7 @@ mod tests {
     fn events_have_the_ui_shape() {
         assert_eq!(serde_json::to_value(Event::Available { version: "6.0.1".into() }).unwrap(), json!({"kind": "available", "version": "6.0.1"}));
         assert_eq!(serde_json::to_value(Event::Progress { percent: 42 }).unwrap(), json!({"kind": "progress", "percent": 42}));
+        assert_eq!(serde_json::to_value(Event::Ready { version: "6".into(), restored: true }).unwrap(), json!({"kind":"ready","version":"6","restored":true}));
         assert_eq!(serde_json::to_value(Event::None).unwrap(), json!({"kind": "none"}));
         assert_eq!(serde_json::to_value(Event::error()).unwrap(), json!({"kind": "error", "message": "Não foi possível verificar atualizações."}));
     }

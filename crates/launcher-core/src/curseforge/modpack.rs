@@ -330,9 +330,14 @@ pub fn pending(data: &Path, id: &str) -> Vec<Missing> {
 /// certa. Quando chega o último, o modpack aparece. Devolve o que ainda falta.
 pub fn take_downloads(data: &Path, id: &str, downloads: &Path) -> Result<Vec<Missing>, MrpackError> {
     let dir = store::dir(data, id)?;
-    let mut left = pending(data, id);
+    let file = dir.join(PENDING);
+    let mut left: Vec<Missing> = match fs::read(&file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io_err)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !dir.join(IMPORTING).exists() && !dir.join(SWITCHING).exists() => return Ok(Vec::new()),
+        Err(e) => return Err(io_err(e)),
+    };
     if left.is_empty() {
-        return Ok(left);
+        return finish_pending(data, id, &dir);
     }
     let game_dir = store::game_dir(data, id)?;
     for entry in fs::read_dir(downloads).map_err(io_err)?.flatten() {
@@ -357,19 +362,23 @@ pub fn take_downloads(data: &Path, id: &str, downloads: &Path) -> Result<Vec<Mis
         }
         left.remove(i);
     }
+    crate::download::write_atomic(&file, &serde_json::to_vec(&left).map_err(io_err)?).map_err(io_err)?;
     if left.is_empty() {
-        let _ = fs::remove_file(dir.join(PENDING));
-        if dir.join(SWITCHING).exists() {
-            switch::drop_old_backup(data, id);
-        }
-        // Instalação ou troca: a marca que existir sai, e o modpack fica pronto para jogar.
-        for mark in [IMPORTING, SWITCHING].map(|m| dir.join(m)).into_iter().filter(|p| p.exists()) {
-            fs::remove_file(mark).map_err(io_err)?;
-        }
-    } else {
-        fs::write(dir.join(PENDING), serde_json::to_vec(&left).map_err(io_err)?).map_err(io_err)?;
+        return finish_pending(data, id, &dir);
     }
     Ok(left)
+}
+
+fn finish_pending(data: &Path, id: &str, dir: &Path) -> Result<Vec<Missing>, MrpackError> {
+    for mark in [IMPORTING, SWITCHING, PENDING] {
+        match fs::remove_file(dir.join(mark)) {
+            Ok(()) if mark == SWITCHING => switch::drop_old_backup(data, id),
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(io_err(e)),
+        }
+    }
+    Ok(Vec::new())
 }
 
 fn algo_name(a: Algo) -> &'static str {
@@ -414,6 +423,10 @@ pub fn pending_installs(data: &Path) -> Vec<(String, String)> {
 
 /// "Cancelar" na tela dos que faltam: na instalação o modpack não é criado; na troca ele volta ao backup.
 pub fn cancel_pending(data: &Path, id: &str) -> Result<(), MrpackError> {
+    cancel_with(data, id, &crate::instance::move_to_trash)
+}
+
+pub(crate) fn cancel_with(data: &Path, id: &str, trash: &dyn Fn(&Path) -> Result<(), String>) -> Result<(), MrpackError> {
     let dir = store::dir(data, id)?;
     // Troca: só restaura se o backup dela ficou pronto; marca vazia é queda antes disso e nada foi mexido.
     match fs::read(dir.join(SWITCHING)) {
@@ -422,18 +435,14 @@ pub fn cancel_pending(data: &Path, id: &str) -> Result<(), MrpackError> {
             let _ = fs::remove_file(dir.join(PENDING));
             return fs::remove_file(dir.join(SWITCHING)).map_err(io_err);
         }
-        Ok(phase) if phase == switch::BACKED_UP => return switch::restore_backup(data, id).map(|_| ()),
+        Ok(phase) if phase == switch::BACKED_UP => return switch::restore_backup_with(data, id, trash).map(|_| ()),
         Ok(_) => return fs::remove_file(dir.join(SWITCHING)).map_err(io_err),
         Err(_) => {}
     }
     if !dir.join(IMPORTING).exists() {
         return Err(MrpackError::NotFound);
     }
-    // Os que o jogador baixou à mão já foram tirados de Downloads: lixeira primeiro, apagar só se ela falhar.
-    if crate::instance::move_to_trash(&dir).is_err() {
-        fs::remove_dir_all(&dir).map_err(io_err)?;
-    }
-    Ok(())
+    trash(&dir).map_err(|e| io_err(format!("Arquivos preservados em {}: {e}", dir.display())))
 }
 
 #[cfg(test)]
@@ -553,6 +562,16 @@ mod tests {
         assert!(pending_installs(data.path()).is_empty());
         assert_eq!(store::list(data.path()).len(), 1, "apareceu");
         assert!(pending(data.path(), &id).is_empty());
+        let dir = store::dir(data.path(), &id).unwrap();
+        fs::write(dir.join(PENDING), b"{").unwrap();
+        assert!(take_downloads(data.path(), &id, downloads.path()).is_err());
+        fs::write(dir.join(PENDING), b"[]").unwrap();
+        fs::create_dir(dir.join(IMPORTING)).unwrap();
+        assert!(take_downloads(data.path(), &id, downloads.path()).is_err());
+        fs::remove_dir(dir.join(IMPORTING)).unwrap();
+        fs::write(dir.join(IMPORTING), b"").unwrap();
+        assert!(take_downloads(data.path(), &id, downloads.path()).unwrap().is_empty());
+        assert_eq!(store::list(data.path()).len(), 1);
     }
 
     #[tokio::test]
@@ -564,7 +583,11 @@ mod tests {
         let (status, progress) = (|_: &str| {}, |_: engine::Progress| {});
         let ev = Events { status: &status, progress: &progress };
         let done = install(&cf, &m, &reqwest::Client::new(), data.path(), "cf:900", None, &AtomicBool::new(false), &ev).await.unwrap();
-        cancel_pending(data.path(), &done.instance.id).unwrap();
+        let id = &done.instance.id;
+        assert!(cancel_with(data.path(), id, &|_| Err("sem lixeira".into())).is_err());
+        let dir = store::dir(data.path(), id).unwrap();
+        assert!(dir.exists());
+        cancel_with(data.path(), id, &|p| fs::rename(p, data.path().join("trash")).map_err(|e| e.to_string())).unwrap();
         assert!(!store::dir(data.path(), &done.instance.id).unwrap().exists());
     }
 

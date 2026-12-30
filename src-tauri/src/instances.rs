@@ -394,12 +394,10 @@ pub async fn update_instance(app: AppHandle, state: State<'_, AppState>, id: Str
     let data = play::data_dir(&state)?;
     let current = store::get(&data, &id).ok_or_else(|| UserErr::new("Não foi possível salvar", "Este modpack foi apagado."))?;
     let patch = store::with_preset(&patch, &current, launcher_core::config::ram::total_memory());
-    let saved = store::update(&data, &id, &patch).map_err(|e| store_err("Não foi possível salvar", e))?;
-    if let Some(spec) = saved.preset.as_deref().filter(|_| patch.get("preset").is_some()).and_then(launcher_core::config::preset::spec) {
-        if let Err(e) = apply_preset_options(&data, &id, &spec) {
-            eprintln!("[modpacks] options.txt do preset não gravado: {e}");
-        }
+    if let Some(spec) = patch.get("preset").and_then(Value::as_str).and_then(launcher_core::config::preset::spec) {
+        apply_preset_options(&data, &id, &spec).map_err(|e| UserErr::new("Não foi possível aplicar a predefinição", e))?;
     }
+    store::update(&data, &id, &patch).map_err(|e| store_err("Não foi possível salvar", e))?;
     view(&app, &state)
 }
 
@@ -411,8 +409,16 @@ fn apply_preset_options(data: &Path, id: &str, spec: &launcher_core::config::pre
         return Ok(());
     }
     let file = game.join("options.txt");
-    let old = fs::read_to_string(&file).unwrap_or_default();
-    launcher_core::download::write_atomic(&file, launcher_core::config::preset::apply_options(&old, spec).as_bytes())
+    write_options(&file, spec)
+}
+
+fn write_options(file: &Path, spec: &launcher_core::config::preset::Spec) -> Result<(), String> {
+    let old = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("options.txt: {e}")),
+    };
+    launcher_core::download::write_atomic(file, launcher_core::config::preset::apply_options(&old, spec).as_bytes())
 }
 
 #[tauri::command]
@@ -493,6 +499,18 @@ pub fn open_instance_path(app: AppHandle, state: State<'_, AppState>, id: String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preset_preserves_unreadable_options() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("options.txt");
+        let spec = launcher_core::config::preset::spec("balanced").unwrap();
+        write_options(&file, &spec).unwrap();
+        assert!(file.is_file());
+        fs::write(&file, [255, 0, 1]).unwrap();
+        assert!(write_options(&file, &spec).is_err());
+        assert_eq!(fs::read(file).unwrap(), [255, 0, 1]);
+    }
+
     use super::*;
     use std::time::Duration;
 

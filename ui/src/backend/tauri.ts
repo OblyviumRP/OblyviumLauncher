@@ -171,12 +171,8 @@ export async function createTauriBackend(): Promise<Backend> {
     return p
   }
   let seq = 0
-  // Contas: mesma regra da visão — falha volta ao último estado confirmado pelo Rust, e só na mudança mais nova.
-  let accSeq = 0
-  let confirmedAccounts = snap.accounts
   const gotAccounts = (a: AccountsView) => {
     snap.accounts = a
-    confirmedAccounts = a
   }
   /** Aplica a mudança na visão na hora e manda o comando; se falhar e for a última mudança, volta a visão. */
   const send = (cmd: string, args: Record<string, unknown>, change?: (v: DistroView) => void) => {
@@ -265,20 +261,9 @@ export async function createTauriBackend(): Promise<Backend> {
 
     accounts: () => snap.accounts.list,
     selectedAccountId: () => snap.accounts.selected,
-    selectAccount(id) {
-      const mine = ++accSeq
-      if (snap.accounts.list.some((a) => a.id === id)) snap.accounts = { ...snap.accounts, selected: id }
-      enqueue(() => invoke<AccountsView>('select_account', { id })).then(
-        (a) => {
-          confirmedAccounts = a
-          if (mine === accSeq) snap.accounts = a
-        },
-        (e) => {
-          // Como send(): volta ao que o Rust confirmou, e só se nada mais novo mexeu nas contas.
-          if (mine === accSeq) snap.accounts = confirmedAccounts
-          fail('select_account')(e)
-        },
-      )
+    async selectAccount(id) {
+      const accounts = await enqueue(() => invoke<AccountsView>('select_account', { id })).catch(rethrow('Não foi possível trocar de conta'))
+      gotAccounts(accounts)
     },
     async validateSelectedAccount() {
       // Na fila: valida a conta que acabou de ser escolhida, não a anterior.
@@ -295,7 +280,6 @@ export async function createTauriBackend(): Promise<Backend> {
         await queue.catch(() => {})
         const r = await invoke<LoginReply | null>('login_microsoft')
         if (!r) return null
-        ++accSeq
         gotAccounts(r.accounts)
         return r.account
       } catch (e) {
@@ -305,7 +289,6 @@ export async function createTauriBackend(): Promise<Backend> {
     async loginOffline(name) {
       try {
         const r = await enqueue(() => invoke<LoginReply>('login_offline', { name }))
-        ++accSeq
         gotAccounts(r.accounts)
         return r.account
       } catch (e) {
@@ -317,7 +300,6 @@ export async function createTauriBackend(): Promise<Backend> {
         await queue.catch(() => {})
         const a = await invoke<AccountsView | null>('logout', { id })
         if (!a) return false
-        ++accSeq
         gotAccounts(a)
         return true
       } catch (e) {

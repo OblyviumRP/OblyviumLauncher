@@ -379,6 +379,10 @@ Page custom ObStart ObStartLeave
 
   Function ObStart
     Call SkipIfPassive
+    Call GetPreviousInstallLocation
+    ${If} $PreviousInstallDir != ""
+      StrCpy $INSTDIR $PreviousInstallDir
+    ${EndIf}
     !insertmacro ObPage
 
     !insertmacro ObCentered 124 32 $ObFontTitle FFFFFF "Instalar o Oblyvium"
@@ -387,7 +391,9 @@ Page custom ObStart ObStartLeave
     !insertmacro ObLabel 53 213 300 16 $ObFontSmall A9A4BC "Pasta" $0
     !insertmacro ObLabel 53 230 335 20 $ObFontText ECECF5 "$INSTDIR" $ObFolder
     ${NSD_AddStyle} $ObFolder 0x8000 ; SS_PATHELLIPSIS
-    !insertmacro ObLink 410 222 50 20 $ObFontText C4B5FD "Alterar" ObPickFolder $0
+    ${If} $PreviousInstallDir == ""
+      !insertmacro ObLink 410 222 50 20 $ObFontText C4B5FD "Alterar" ObPickFolder $0
+    ${EndIf}
 
     !insertmacro ObShapeButton 260 340 90 FFFFFF "Instalar" ObNext $ObButton
     !insertmacro ObShapeButton 37 114 90 C9C5D6 "Cancelar" ObClose $1

@@ -1263,7 +1263,9 @@ mod tests {
         std::fs::remove_file(g.join("mods/a.jar")).unwrap();
         store::update(d, &i.id, &json!({ "source": { "kind": "modrinth", "projectId": "P1", "versionId": "v2", "version": "2.0" } })).unwrap();
         std::fs::write(store::dir(d, &i.id).unwrap().join(SWITCHING), b"backup").unwrap();
-        cfpack::cancel_pending(d, &i.id).unwrap();
+        touch(&g, "mods/manual.jar");
+        cfpack::cancel_with(d, &i.id, &|p| std::fs::rename(p, d.join("trash")).map_err(|e| e.to_string())).unwrap();
+        assert!(d.join("trash/mods/manual.jar").exists());
         assert!(g.join("mods/a.jar").exists());
         assert_eq!(source(d, &i.id)["versionId"], "v1");
         assert!(!store::dir(d, &i.id).unwrap().join(SWITCHING).exists());

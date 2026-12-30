@@ -216,6 +216,7 @@ export const es: Record<string, string> = {
   "Não foi possível carregar a lista de servidores. Verifique a conexão e abra o launcher de novo.": "No se pudo cargar la lista de servidores. Revisa la conexión y vuelve a abrir el launcher.",
   "Não foi possível carregar a skin da conta. Verifique a conexão ou entre de novo.": "No se pudo cargar la skin de la cuenta. Revisa la conexión o vuelve a iniciar sesión.",
   "Não foi possível carregar as notícias agora.": "No se pudieron cargar las noticias ahora.",
+  "Não foi possível trocar de conta": "No se pudo cambiar de cuenta",
   "Não foi possível criar a conta": "No se pudo crear la cuenta",
   "Não foi possível entrar com a Microsoft": "No se pudo entrar con Microsoft",
   "Não foi possível excluir o perfil": "No se pudo eliminar el perfil",

@@ -40,6 +40,7 @@ pub struct PlayState {
     /// O Parar marca; cada abertura ganha o seu.
     cancel: Mutex<Arc<AtomicBool>>,
     java_answer: Mutex<Option<oneshot::Sender<bool>>>,
+    detached: AtomicBool,
     /// Os jogos abertos, pelo alvo: o id do servidor oficial ou do modpack do jogador.
     games: Mutex<HashMap<String, game::Game>>,
     /// A tela de cada jogo aberto, pelo alvo: um reload da janela pega de volta o log e os eventos.
@@ -140,8 +141,12 @@ pub fn open_games(state: State<'_, AppState>) -> Vec<String> {
 #[tauri::command]
 pub fn preparing_target(state: State<'_, AppState>) -> Option<String> {
     // Quem ouvia o canal desta abertura sumiu no reload: a pergunta do Java não teria resposta e prenderia o Jogar.
-    lock(&state.play.java_answer).take();
-    lock(&state.play.preparing).clone()
+    let preparing = lock(&state.play.preparing);
+    if preparing.is_some() {
+        state.play.detached.store(true, SeqCst);
+        lock(&state.play.java_answer).take();
+    }
+    preparing.clone()
 }
 
 /// Passa os eventos do jogo de `target` para o canal novo e devolve o que a tela perdeu. `None`: o jogo já fechou.
@@ -318,6 +323,16 @@ async fn prepare_files(
     Ok((d.clone(), server_id, profile))
 }
 
+fn java_question(play: &PlayState, cancel: &AtomicBool) -> Option<oneshot::Receiver<bool>> {
+    let mut answer = lock(&play.java_answer);
+    if play.detached.load(SeqCst) || cancel.load(SeqCst) {
+        return None;
+    }
+    let (tx, rx) = oneshot::channel();
+    *answer = Some(tx);
+    Some(rx)
+}
+
 /// `ensureJava`: o Java da config, outro do runtime do launcher ou, se o jogador aceitar, um novo.
 async fn ensure_java(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel: &AtomicBool, data: &Path, server: &Server, key: &str) -> Result<bool, UserErr> {
     let current = commands::lock(state).java_executable(key).map(str::to_string);
@@ -332,9 +347,11 @@ async fn ensure_java(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>,
         Found::Current => return Ok(true),
         Found::Other(exec) => exec,
         Found::Missing => {
-            let (tx, rx) = oneshot::channel();
-            *lock(&state.play.java_answer) = Some(tx);
-            send(ev, PlayEvent::AskJava { major: server.java.suggested_major });
+            let Some(rx) = java_question(&state.play, cancel) else { return Ok(false) };
+            if ev.send(PlayEvent::AskJava { major: server.java.suggested_major }).is_err() {
+                lock(&state.play.java_answer).take();
+                return Ok(false);
+            }
             if !rx.await.unwrap_or(false) || cancel.load(SeqCst) {
                 return Ok(false);
             }
@@ -890,7 +907,11 @@ fn begin(state: &AppState, target: Option<&str>) -> Result<Option<Arc<AtomicBool
         return Ok(None);
     }
     lock(&state.play.bg_cancel).store(true, SeqCst);
-    *lock(&state.play.preparing) = target.map(str::to_string);
+    {
+        let mut preparing = lock(&state.play.preparing);
+        state.play.detached.store(false, SeqCst);
+        *preparing = target.map(str::to_string);
+    }
     let cancel = Arc::new(AtomicBool::new(false));
     *lock(&state.play.cancel) = cancel.clone();
     Ok(Some(cancel))
@@ -1071,6 +1092,16 @@ pub async fn vulkan_problem(server_id: String) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reload_before_java_probe_finishes_skips_question() {
+        let play = PlayState::default();
+        let cancel = AtomicBool::new(false);
+        play.detached.store(true, SeqCst);
+        assert!(java_question(&play, &cancel).is_none());
+        play.detached.store(false, SeqCst);
+        assert!(java_question(&play, &cancel).is_some());
+    }
+
     #[test]
     fn a_reloaded_window_gets_the_last_lines_and_whether_the_game_opened() {
         let sent = Arc::new(Mutex::new(0usize));

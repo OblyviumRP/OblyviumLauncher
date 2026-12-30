@@ -226,7 +226,7 @@ export const useLauncher = create<State>()(
           } else if (e.kind === 'ready') {
             set({ update: { state: 'ready', version: e.version } })
             get().patchTask('launcher-update', { status: 'done', progress: 100, detail: t('Pronta para instalar'), finishedAt: Date.now() })
-            Promise.resolve(b.installUpdate()).catch((err) => get().showError(err))
+            if (!e.restored) Promise.resolve(b.installUpdate()).catch((err) => get().showError(err))
           } else if (e.kind === 'error') {
             if (cur.state === 'downloading') get().patchTask('launcher-update', { status: 'error', detail: t('Falha no download'), finishedAt: Date.now() })
             set({ update: { state: 'error', message: e.message } })
@@ -439,10 +439,17 @@ export const useLauncher = create<State>()(
       },
       selectAccount: async (id) => {
         const b = backend()
-        b.selectAccount(id)
+        try {
+          await b.selectAccount(id)
+        } catch (err) {
+          get().refreshAccounts()
+          get().showError(err)
+          return
+        }
         get().refreshAccounts()
         const acc = get().accounts.find((a) => a.id === id)
         const ok = await b.validateSelectedAccount()
+        if (get().accountId !== id) return
         if (!ok) toast.warning(t('A sessão de {name} expirou', { name: acc?.name ?? '' }), { description: t('Entre de novo com a Microsoft para jogar.') })
         else if (acc) toast(t('Conta trocada para {name}', { name: acc.name }))
       },

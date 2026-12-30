@@ -230,7 +230,7 @@ export type UpdateEvent =
   | { kind: 'checking' }
   | { kind: 'available'; version: string }
   | { kind: 'progress'; percent: number }
-  | { kind: 'ready'; version: string }
+  | { kind: 'ready'; version: string; restored?: boolean }
   | { kind: 'none' }
   | { kind: 'error'; message: string }
 
@@ -276,7 +276,7 @@ export interface Backend {
   // Contas
   accounts(): AccountInfo[]
   selectedAccountId(): string | null
-  selectAccount(id: string): void
+  selectAccount(id: string): void | Promise<void>
   validateSelectedAccount(): Promise<boolean>
   loginMicrosoft(): Promise<AccountInfo | null>
   loginOffline(name: string): Promise<AccountInfo>

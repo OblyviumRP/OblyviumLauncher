@@ -1,14 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+const { onUpdate, installUpdate, selectAccount, validateSelectedAccount } = vi.hoisted(() => ({ onUpdate: vi.fn(), installUpdate: vi.fn(), selectAccount: vi.fn(), validateSelectedAccount: vi.fn() }))
 const { verifyFiles, switchModpack, toastSuccess, launch, openGames, reattachGame, prefetchServer, openExternal, helpLink, preparingTarget, selectServer } = vi.hoisted(() => ({ selectServer: vi.fn(), preparingTarget: vi.fn(async (): Promise<string | null> => null), verifyFiles: vi.fn(), switchModpack: vi.fn(), toastSuccess: vi.fn(), launch: vi.fn(), openGames: vi.fn(), reattachGame: vi.fn(), prefetchServer: vi.fn(), openExternal: vi.fn(), helpLink: vi.fn() }))
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: toastSuccess, error: vi.fn(), warning: vi.fn() }) }))
 vi.mock('@/backend', () => ({
   UserError: class extends Error {},
-  backend: () => ({ preparingTarget, selectServer, selectedProfileId: () => 'p', prepareLaunchFailureReport: async () => null, appVersion: '6.0.0', openExternal, helpLink, verifyFiles, switchModpack, launch, openGames, reattachGame, prefetchServer, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null, reloadInstances: async () => [], servers: () => [], selectedServerId: () => null }),
+  backend: () => ({ onUpdate, installUpdate, boot: async () => ({ ok: true }), pendingCrashReport: async () => null, onWindowMaximized: vi.fn(), pollFeed: async () => [], selectAccount, validateSelectedAccount, accounts: () => [], selectedAccountId: () => 'A', preparingTarget, selectServer, selectedProfileId: () => 'p', prepareLaunchFailureReport: async () => null, appVersion: '6.0.0', openExternal, helpLink, verifyFiles, switchModpack, launch, openGames, reattachGame, prefetchServer, profiles: () => [{ id: 'p', name: 'Perfil', icon: 'x', isDefault: false }], listServers: vi.fn().mockResolvedValue({ servers: [] }), checkForUpdateNow: async () => 'none', vulkanProblem: async () => false, memoryWarning: async () => null, reloadInstances: async () => [], servers: () => [], selectedServerId: () => null }),
 }))
 
 const { useLauncher, reattachGames, askForHelp } = await import('./launcher')
+
+it('keeps the confirmed account on save failure', async () => {
+  const showError = vi.spyOn(useLauncher.getState(), 'showError').mockImplementation(() => {})
+  selectAccount.mockRejectedValueOnce(new Error('disk'))
+  await useLauncher.getState().selectAccount('B')
+  expect(useLauncher.getState().accountId).toBe('A')
+  expect(validateSelectedAccount).not.toHaveBeenCalled()
+  expect(showError).toHaveBeenCalled()
+  showError.mockRestore()
+})
 
 describe('verifyFiles', () => {
   beforeEach(() => {
@@ -282,4 +293,20 @@ describe('a refused modpack switch', () => {
     expect(useLauncher.getState().serverId).toBe('velho')
     expect(launch).not.toHaveBeenCalled()
   })
+})
+
+it('restores an update without silently installing it again', async () => {
+  openGames.mockResolvedValue([])
+  vi.stubGlobal('window', { setInterval: vi.fn() })
+  try {
+    await useLauncher.getState().start()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+  const receive = onUpdate.mock.calls[0][0]
+  receive({ kind: 'ready', version: '6.1', restored: true })
+  expect(useLauncher.getState().update).toEqual({ state: 'ready', version: '6.1' })
+  expect(installUpdate).not.toHaveBeenCalled()
+  receive({ kind: 'ready', version: '6.1', restored: false })
+  expect(installUpdate).toHaveBeenCalledTimes(1)
 })

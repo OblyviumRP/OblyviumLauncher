@@ -368,6 +368,9 @@ fn valid_offline_name(name: &str) -> bool {
 #[tauri::command(async)]
 pub fn select_account(state: State<'_, AppState>, id: String) -> Result<AccountsView, String> {
     let c = update(&state, |c| {
+        if c.account(&id).is_none() {
+            return Err("Conta não encontrada.".into());
+        }
         c.select_account(&id);
         Ok(())
     })?;
