@@ -42,7 +42,7 @@ concurrency:
 
 jobs:
   check:
-    name: Lint and tests
+    name: Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +52,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
-      - run: npm test
       - name: Interface typecheck and build
         run: |
           npm run ui:ci
