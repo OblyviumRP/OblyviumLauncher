@@ -112,6 +112,31 @@ pub fn variant_of(v: &str) -> &'static str {
     }
 }
 
+/// O braço Slim tem 3 pixels, então as colunas 54 e 55 (as últimas do braço direito) ficam transparentes.
+/// Na dúvida (64×32, PNG que não abre), é clássico; a pessoa ainda pode trocar na tela.
+pub fn detect_variant(png: &[u8]) -> &'static str {
+    // shortcut: skin Slim com essa sobra pintada sai como clássica, comparar cores se aparecer na prática.
+    match slim_arm(png) {
+        Some(true) => "slim",
+        _ => "classic",
+    }
+}
+
+fn slim_arm(png: &[u8]) -> Option<bool> {
+    validate(png).ok()?;
+    if png_size(png) != Some((64, 64)) {
+        return None;
+    }
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(png::Transformations::ALPHA | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let step = info.color_type.samples();
+    // O alfa é o último byte de cada pixel.
+    Some((20..32).all(|y| (54..56).all(|x| buf[y * info.line_size + x * step + step - 1] == 0)))
+}
+
 /* Serviços do Minecraft */
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -382,6 +407,40 @@ mod tests {
         assert_eq!(validate(&big), Err(SkinError::TooLarge));
         assert_eq!(variant_of("SLIM"), "slim");
         assert_eq!(variant_of("x"), "classic");
+    }
+
+    /// Skin 64×64 opaca, com as colunas 54–55 do braço no alfa pedido.
+    fn skin(color: png::ColorType, arm_alpha: u8) -> Vec<u8> {
+        let arm = |i: usize| (54..56).contains(&(i % 64)) && (20..32).contains(&(i / 64));
+        let mut out = Vec::new();
+        let mut e = png::Encoder::new(&mut out, 64, 64);
+        e.set_color(color);
+        let data: Vec<u8> = match color {
+            png::ColorType::Rgba => (0..64 * 64).flat_map(|i| [9, 9, 9, if arm(i) { arm_alpha } else { 255 }]).collect(),
+            png::ColorType::Indexed => {
+                e.set_palette(vec![9, 9, 9, 0, 0, 0]);
+                e.set_trns(vec![255, arm_alpha]);
+                (0..64 * 64).map(|i| arm(i) as u8).collect()
+            }
+            _ => vec![0; 64 * 64 * 3],
+        };
+        e.write_header().unwrap().write_image_data(&data).unwrap();
+        out
+    }
+
+    #[test]
+    fn detects_the_arm_model_from_the_file() {
+        use png::ColorType::{Indexed, Rgb, Rgba};
+        for color in [Rgba, Indexed] {
+            assert_eq!(detect_variant(&skin(color, 0)), "slim", "{color:?}");
+            assert_eq!(detect_variant(&skin(color, 255)), "classic", "{color:?}");
+        }
+        assert_eq!(detect_variant(&skin(Rgb, 0)), "classic");
+        // Só o cabeçalho, cortado no meio, 64×32 e outro formato: clássico, sem quebrar.
+        assert_eq!(detect_variant(&png(64, 64)), "classic");
+        assert_eq!(detect_variant(&skin(Rgba, 0)[..80]), "classic");
+        assert_eq!(detect_variant(&png(64, 32)), "classic");
+        assert_eq!(detect_variant(b"nope"), "classic");
     }
 
     #[test]

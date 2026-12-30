@@ -122,7 +122,7 @@ pub fn add_skin_from_file(app: AppHandle, state: State<'_, AppState>, title: Str
     let png = fs::read(&file).map_err(|e| UserErr::new(T, e.to_string()))?;
     let base = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let name = base.strip_suffix(".png").unwrap_or(&base);
-    let e = skins::add_to_library(&data, &png, name, "classic").map_err(|e| skin_err(T, e))?;
+    let e = skins::add_to_library(&data, &png, name, skins::detect_variant(&png)).map_err(|e| skin_err(T, e))?;
     library_skin(&data, &e.id).map(Some).map_err(|e| skin_err(T, e))
 }
 

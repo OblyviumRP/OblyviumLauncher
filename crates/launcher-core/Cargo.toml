@@ -19,6 +19,7 @@ flate2 = "1"
 futures-util = "0.3"
 hickory-resolver = "0.26"
 md-5 = "0.10"
+png = "0.18"
 regex = "1.13.2"
 reqwest = { version = "0.13", features = ["form", "json", "multipart", "query"] }
 ring = "0.17"
