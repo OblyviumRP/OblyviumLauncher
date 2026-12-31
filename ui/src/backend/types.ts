@@ -259,6 +259,7 @@ export interface Backend {
   dismissCrashReport(): Promise<void>
   memoryWarning(serverId: string, profileId: string): Promise<{ freeMb: number; needMb: number } | null>
   vulkanProblem(serverId: string): Promise<true | null>
+  oldIntelDriver(serverId: string): Promise<string | null>
   sendCrashReport(draft: CrashDraft, description: string): Promise<void>
   prepareLogReport(serverId: string, profileId: string): Promise<CrashDraft>
   pathForFile(file: File): string

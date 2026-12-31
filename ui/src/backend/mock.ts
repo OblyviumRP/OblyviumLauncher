@@ -310,6 +310,9 @@ export function createMockBackend(): Backend {
     async vulkanProblem() {
       return null
     },
+    async oldIntelDriver() {
+      return new URLSearchParams(location.search).get('driver-intel')
+    },
     async sendCrashReport() {
       await wait(600)
     },

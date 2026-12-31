@@ -45,6 +45,7 @@ const mod = (name: string) => req(path.join(appRoot, 'app', 'assets', 'js', name
 const ConfigManager = mod('configmanager')
 const Memory = mod('memory')
 const Vulkan = mod('vulkan')
+const IntelDriver = mod('inteldriver')
 const AuthManager = mod('authmanager')
 const AuthManagerOffline = req(path.join(appRoot, 'app', 'assets', 'extension', 'offline', 'authmanagerOffline'))
 const { DistroAPI } = mod('distromanager')
@@ -690,6 +691,9 @@ export function createElectronBackend(): Backend {
     async vulkanProblem(serverId: string) {
       if (!serverId.toLowerCase().includes('vulkan')) return null
       return (await Vulkan.vulkanProblem().catch(() => null)) ? true : null
+    },
+    async oldIntelDriver(serverId: string) {
+      return isInst(serverId) ? null : await IntelDriver.oldIntelDriver()
     },
     async sendCrashReport(draft: CrashDraft, description: string) {
       const acc = ConfigManager.getSelectedAccount()
