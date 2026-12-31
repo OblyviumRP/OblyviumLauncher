@@ -40,6 +40,9 @@ export type Notice = {
   feedId?: string
 }
 
+const INTEL_DRIVER_MIN = '10.18.10.5161'
+const INTEL_DRIVER_URL = 'https://www.intel.com/content/www/us/en/download/18606/intel-graphics-driver-for-windows-15-33.html'
+
 export type Ask = { title: string; body: string; confirm: string; cancel?: string; tone?: 'danger'; resolve: (ok: boolean) => void }
 
 type Update =
@@ -397,6 +400,17 @@ export const useLauncher = create<State>()(
             confirm: leve ? t('Trocar para o {leve}', { leve: leve.name }) : t('Entendi'),
           })
           if (go && leve) get().selectServer(leve.id)
+          return
+        }
+        const intel = s.serverId ? await backend().oldIntelDriver(s.serverId).catch(() => null) : null
+        if (intel) {
+          const go = await get().confirm({
+            title: t('Atualize o driver da sua placa de vídeo'),
+            body: t('O driver da Intel deste PC é antigo e o jogo fecha antes de abrir. Você tem a versão {v} e precisa da {min}. Baixe no site da Intel, instale, reinicie o PC e clique em Jogar de novo.', { v: intel, min: INTEL_DRIVER_MIN }),
+            confirm: t('Baixar driver'),
+            cancel: t('Agora não'),
+          })
+          if (go) backend().openExternal(INTEL_DRIVER_URL)
           return
         }
         const low = s.serverId ? await backend().memoryWarning(s.serverId, s.profileId).catch(() => null) : null
