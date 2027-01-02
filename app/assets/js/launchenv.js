@@ -9,12 +9,13 @@ const PRELOAD_ACEITOS = ['libMangoHud', 'libgamemodeauto', 'libgamemode', 'gameo
  * e com o LD_PRELOAD só com as bibliotecas da lista, para nada entrar no jogo por fora do launcher.
  *
  * @param {Object.<string, string>} base O ambiente de partida.
+ * @param {string | null} chaveDoConteudo A chave do conteúdo cifrado, que o OblyviumImprovements lê.
  * @returns {Object.<string, string>} O ambiente do jogo.
  */
-function launchEnv(base = process.env){
+function launchEnv(base = process.env, chaveDoConteudo = null){
     const env = { ...base }
     for(const key of Object.keys(env)){
-        if(/^(JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|LD_AUDIT)$/i.test(key)){
+        if(/^(JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|LD_AUDIT|OBLYVIUM_CONTEUDO_CHAVE)$/i.test(key)){
             delete env[key]
         } else if(key === 'LD_PRELOAD'){
             const aceitas = env[key].split(/[:\s]+/).filter(e => {
@@ -27,6 +28,9 @@ function launchEnv(base = process.env){
                 delete env[key]
             }
         }
+    }
+    if(chaveDoConteudo){
+        env.OBLYVIUM_CONTEUDO_CHAVE = chaveDoConteudo
     }
     return env
 }

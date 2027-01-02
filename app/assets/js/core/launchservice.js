@@ -592,7 +592,7 @@ async function launch(handlers){
 
         Baixador.checkSignal(signal)
         h.onStatus(q('landing.dlAsync.launchingGame'))
-        const pb = new ProcessBuilder(serv, versionData, modLoaderData, account, appVersion(), { gameDir, configKey })
+        const pb = new ProcessBuilder(serv, versionData, modLoaderData, account, appVersion(), { gameDir, configKey, chaveDoConteudo: ticket?.conteudo ?? null })
         const startedAt = Date.now()
         const proc = pb.build()
         proc.stdin.end(ticket ? `${ticket.ticket}\n${ticket.key}\n` : '')

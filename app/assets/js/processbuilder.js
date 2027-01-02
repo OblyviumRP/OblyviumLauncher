@@ -36,6 +36,7 @@ class ProcessBuilder {
     constructor(distroServer, vanillaManifest, modManifest, authUser, launcherVersion, profile = null){
         this.gameDir = profile?.gameDir ?? path.join(ConfigManager.getInstanceDirectory(), distroServer.rawServer.id)
         this.configKey = profile?.configKey ?? distroServer.rawServer.id
+        this.chaveDoConteudo = profile?.chaveDoConteudo ?? null
         this.commonDir = ConfigManager.getCommonDirectory()
         this.server = distroServer
         this.vanillaManifest = vanillaManifest
@@ -101,7 +102,7 @@ class ProcessBuilder {
         }
         const child = child_process.spawn(java, args, {
             cwd: this.gameDir,
-            env: launchEnv(),
+            env: launchEnv(process.env, this.chaveDoConteudo),
             detached: true
         })
 
