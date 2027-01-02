@@ -7,6 +7,15 @@ use serde_json::Value;
 
 const PREFIX: &str = if cfg!(windows) { "dpapi:" } else { "cofre:" };
 
+/// Um segredo solto cifrado pelo sistema. `None` quando o sistema não cifra: quem chama não grava aberto.
+pub fn seal_secret(text: &str) -> Option<String> {
+    sealed(text)
+}
+
+pub fn open_secret(text: &str) -> Option<String> {
+    opened(text.strip_prefix(PREFIX)?)
+}
+
 /// Os três tokens de cada conta Microsoft.
 fn each_token(config: &mut Value, f: impl Fn(&str) -> Option<String>) -> bool {
     let mut all = true;

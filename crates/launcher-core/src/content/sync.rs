@@ -175,6 +175,43 @@ async fn manifest(r: &Remote<'_>, root: &Path, hash: &str) -> Result<Option<Vec<
     Ok(Some(files))
 }
 
+/// Apaga da instância o que os manifestos em uso não citam: arquivos abertos da loja, manifestos velhos e os packs
+/// por servidor de antes do pack da rede. Só nomes que o launcher cria.
+fn remove_open_leftovers(root: &Path, accepted: &[(String, Vec<StoreFile>)]) -> std::io::Result<usize> {
+    let used: HashSet<&str> = accepted.iter().flat_map(|(_, f)| f).map(|f| f.sha256.as_str()).collect();
+    let mut removed = 0;
+    for dir in fs::read_dir(root.join("loja"))? {
+        let dir = dir?;
+        let prefix = dir.file_name().to_string_lossy().into_owned();
+        if prefix.len() != 2 || !dir.file_type()?.is_dir() {
+            continue;
+        }
+        for file in fs::read_dir(dir.path())? {
+            let file = file?;
+            let name = file.file_name().to_string_lossy().into_owned();
+            if is_sha256(&name) && name.starts_with(&prefix) && !used.contains(name.as_str()) {
+                fs::remove_file(file.path())?;
+                removed += 1;
+            }
+        }
+    }
+    for file in fs::read_dir(root.join("manifestos"))? {
+        let file = file?;
+        let name = file.file_name().to_string_lossy().into_owned();
+        let hash = name.strip_suffix(".sig").unwrap_or(&name).strip_suffix(".manifesto").unwrap_or_default();
+        if is_sha256(hash) && !accepted.iter().any(|(h, _)| h == hash) {
+            fs::remove_file(file.path())?;
+        }
+    }
+    for name in ["1-lobby", "2-release"] {
+        let dir = root.join("conteudo").join(name);
+        if dir.is_dir() {
+            fs::remove_dir_all(dir)?;
+        }
+    }
+    Ok(removed)
+}
+
 /// Manifestos em uso (`em-uso.txt` do servidor, cada um conferido pelo hash do nome e pela assinatura) e os
 /// arquivos deles na loja. Grava `em-uso.txt` local com os aceitos. `Ok(false)` se a lista não veio.
 pub async fn sync_store(r: &Remote<'_>, game_dir: &Path, cache: &Mutex<VerifyCache>, ev: &Events<'_>) -> Result<bool, String> {
@@ -184,6 +221,7 @@ pub async fn sync_store(r: &Remote<'_>, game_dir: &Path, cache: &Mutex<VerifyCac
         Err(e) => return r.skipped("loja: lista de manifestos indisponível", &e),
     };
     let mut accepted: Vec<(String, Vec<StoreFile>)> = Vec::new();
+    let total = wanted.len();
     for hash in wanted {
         match manifest(r, &root, &hash).await {
             Ok(Some(files)) => accepted.push((hash, files)),
@@ -207,6 +245,13 @@ pub async fn sync_store(r: &Remote<'_>, game_dir: &Path, cache: &Mutex<VerifyCac
     }
     let hashes: Vec<&str> = accepted.iter().map(|(h, _)| h.as_str()).collect();
     write_atomic(&root.join("em-uso.txt"), lines(&hashes).as_bytes())?;
+    let encrypted = |(_, files): &(String, Vec<StoreFile>)| files.iter().any(|f| f.path == "indice");
+    if total > 0 && accepted.len() == total && accepted.iter().all(encrypted) {
+        match remove_open_leftovers(&root, &accepted) {
+            Ok(n) => eprintln!("[conteúdo] {n} arquivo(s) antigo(s) apagado(s)"),
+            Err(e) => eprintln!("[conteúdo] arquivos antigos não apagados: {e}"),
+        }
+    }
     Ok(true)
 }
 
@@ -399,6 +444,30 @@ mod tests {
         let x = sha("x");
         assert_eq!(srv.requests().iter().filter(|q| q.path.ends_with(&x)).count(), 1);
         assert_eq!(statuses, ["Baixando o conteúdo do Oblyvium"]);
+    }
+
+    #[tokio::test]
+    async fn open_files_leave_only_when_every_manifest_is_encrypted() {
+        let f = fx();
+        let (open, ro) = manifest_routes(&f.store, &manifest_text(&[("x", "modelos/x.obm")]));
+        let (closed, rc) = manifest_routes(&f.store, &manifest_text(&[("y", "indice")]));
+        let game = tempfile::tempdir().unwrap();
+        let root = game.path().join("oblyvium");
+        for (list, x_stays) in [(format!("{closed}\n{open}\n"), true), (format!("{closed}\n"), false)] {
+            let mut routes = vec![Route::new("/em-uso.txt", 200, &list), store_route("x"), store_route("y")];
+            routes.extend(manifest_routes(&f.store, &manifest_text(&[("x", "modelos/x.obm")])).1);
+            routes.extend(manifest_routes(&f.store, &manifest_text(&[("y", "indice")])).1);
+            let srv = serve_routes(routes);
+            fs::create_dir_all(root.join("conteudo/2-release")).unwrap();
+            fs::create_dir_all(root.join("conteudo/rede")).unwrap();
+            assert_eq!(run(Which::Store, &format!("{}/", srv.base), &f.keys, game.path()).await.0, Ok(true));
+            assert!(in_store(game.path(), "y").exists());
+            assert_eq!(in_store(game.path(), "x").exists(), x_stays);
+            assert_eq!(root.join(format!("manifestos/{open}.manifesto.sig")).exists(), x_stays);
+            assert_eq!(root.join("conteudo/2-release").exists(), x_stays);
+            assert!(root.join(format!("manifestos/{closed}.manifesto")).exists() && root.join("conteudo/rede").exists());
+        }
+        assert_eq!((ro.len(), rc.len()), (2, 2));
     }
 
     #[tokio::test]

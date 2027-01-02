@@ -2,6 +2,7 @@
 //! `launch()` do launchservice). O proxy confere o ticket sozinho: o último emitido, guardado em disco, serve para
 //! jogar com o site fora do ar.
 
+use crate::config::vault;
 use base64::alphabet::URL_SAFE;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::DecodePaddingMode;
@@ -31,11 +32,12 @@ pub fn url() -> String {
     std::env::var("OBLYVIUM_TICKET_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| URL.into())
 }
 
-/// Ticket e chave que o mod do VAC lê do stdin do jogo.
+/// Ticket e chave que o mod do VAC lê do stdin do jogo, e a chave do conteúdo cifrado (`OBLYVIUM_CONTEUDO_CHAVE`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Saved {
     pub ticket: String,
     pub key: String,
+    pub content_key: Option<String>,
 }
 
 /// O stdin do jogo: `ticket\nkey\n`, ou nada sem ticket.
@@ -83,10 +85,13 @@ pub fn proof_data(nonce: &str, nick: &str, kind: &str, launcher_version: &str) -
     Some(data)
 }
 
-/// `saveTicket`: só `ticket` e `key`, 0600 fora do Windows. Falha ao gravar só perde a reserva.
+/// `saveTicket`: `ticket`, `key` e a chave do conteúdo cifrada pelo sistema (ou nada dela), 0600 fora do Windows. Falha ao gravar só perde a reserva.
 // shortcut: guarda só o último ticket; com várias contas, só a última que jogou tem reserva (igual à 5.x).
 pub fn save(file: &Path, t: &Saved) {
-    let body = json!({ "ticket": t.ticket, "key": t.key }).to_string();
+    let mut body = json!({ "ticket": t.ticket, "key": t.key });
+    if let Some(sealed) = t.content_key.as_deref().and_then(vault::seal_secret) {
+        body["conteudo"] = sealed.into();
+    }
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -95,7 +100,7 @@ pub fn save(file: &Path, t: &Saved) {
         options.mode(0o600);
     }
     if let Ok(mut f) = options.open(file) {
-        let _ = f.write_all(body.as_bytes());
+        let _ = f.write_all(body.to_string().as_bytes());
     }
 }
 
@@ -111,7 +116,8 @@ pub fn cached(file: &Path, nick: &str, version: &str, now_ms: i64) -> Option<Sav
     if !valid {
         return None;
     }
-    Some(Saved { ticket: ticket.into(), key: saved["key"].as_str()?.into() })
+    let content_key = saved["conteudo"].as_str().and_then(vault::open_secret);
+    Some(Saved { ticket: ticket.into(), key: saved["key"].as_str()?.into(), content_key })
 }
 
 /// Tempo de cada chamada ao site, como o `timeout: 15000` do got (sem nova tentativa).
@@ -176,7 +182,11 @@ pub async fn request(client: &reqwest::Client, url: &str, r: &Request<'_>) -> Re
     }
     let (status, data) = post(client, url, r.launcher_version, &body).await?;
     match (data["ticket"].as_str(), data["key"].as_str()) {
-        (Some(ticket), Some(key)) => Ok(Saved { ticket: ticket.into(), key: key.into() }),
+        (Some(ticket), Some(key)) => Ok(Saved {
+            ticket: ticket.into(),
+            key: key.into(),
+            content_key: data["conteudo"].as_str().filter(|c| !c.is_empty()).map(String::from),
+        }),
         _ => Err(failure(Some(status), None)),
     }
 }
@@ -225,7 +235,7 @@ mod tests {
 
     fn make(nick: &str, lv: &str, exp: i64) -> Saved {
         let payload = json!({ "nick": nick, "lv": lv, "exp": exp }).to_string();
-        Saved { ticket: format!("{}.assinatura", B64.encode(payload)), key: "K".into() }
+        Saved { ticket: format!("{}.assinatura", B64.encode(payload)), key: "K".into(), content_key: None }
     }
 
     #[test]
@@ -255,7 +265,7 @@ mod tests {
 
     #[test]
     fn stdin_has_ticket_and_key_or_nothing() {
-        assert_eq!(stdin(Some(&Saved { ticket: "T".into(), key: "K".into() })), "T\nK\n");
+        assert_eq!(stdin(Some(&Saved { ticket: "T".into(), key: "K".into(), content_key: Some("C".into()) })), "T\nK\n");
         assert_eq!(stdin(None), "");
     }
 
@@ -278,6 +288,32 @@ mod tests {
         assert_eq!(cached(&file, "Steve", "6.0.0", now), None);
         std::fs::write(&file, format!(r#"{{"ticket":"{}"}}"#, make("Steve", "6.0.0", now / 1000 + 3600).ticket)).unwrap();
         assert_eq!(cached(&file, "Steve", "6.0.0", now), None, "sem key não vale");
+    }
+
+    #[test]
+    fn content_key_is_kept_sealed_and_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("vac-ticket.json");
+        let now = 1_000_000_000;
+        let t = Saved { content_key: Some("CHAVE-DO-CONTEUDO".into()), ..make("Steve", "6.0.0", now / 1000 + 3600) };
+        save(&file, &t);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("CHAVE-DO-CONTEUDO"), "{text}");
+        assert_eq!(cached(&file, "Steve", "6.0.0", now), Some(t.clone()));
+        let mut broken: Value = serde_json::from_str(&text).unwrap();
+        broken["conteudo"] = "AAAA".into();
+        std::fs::write(&file, broken.to_string()).unwrap();
+        assert_eq!(cached(&file, "Steve", "6.0.0", now), Some(Saved { content_key: None, ..t }), "chave que não abre não derruba o ticket");
+    }
+
+    #[tokio::test]
+    async fn content_key_comes_with_the_ticket() {
+        let account = offline();
+        let r = Request { account: &account, modpack: None, launcher_version: VERSION, prove: None };
+        let with = serve(&[(PATH, 200, r#"{"data":{"ticket":"T","key":"K","conteudo":"C"}}"#)]);
+        assert_eq!(ask(&with.base, &r).await.unwrap().content_key.as_deref(), Some("C"));
+        let empty = serve(&[(PATH, 200, r#"{"data":{"ticket":"T","key":"K","conteudo":""}}"#)]);
+        assert_eq!(ask(&empty.base, &r).await.unwrap().content_key, None);
     }
 
     #[test]
@@ -315,7 +351,7 @@ mod tests {
         };
         let account = microsoft();
         let r = Request { account: &account, modpack: Some(("oblyviumvulkan", "1.0.115")), launcher_version: VERSION, prove: Some(&prove) };
-        assert_eq!(ask(&srv.base, &r).await.unwrap(), Saved { ticket: "T".into(), key: "K".into() });
+        assert_eq!(ask(&srv.base, &r).await.unwrap(), Saved { ticket: "T".into(), key: "K".into(), content_key: None });
         let reqs = srv.requests();
         assert_eq!(reqs.len(), 2);
         assert_eq!(reqs[0].path, format!("{PATH}/desafio"));

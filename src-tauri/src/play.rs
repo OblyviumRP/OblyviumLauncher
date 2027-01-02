@@ -481,7 +481,7 @@ async fn run(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>, cancel:
         return Ok(false);
     }
     let spawned = game::spawn(
-        &game::Spawn { command: &command, stdin: &ticket::stdin(saved.as_ref()), natives: Some(&natives), player, started_at, modpack: false },
+        &game::Spawn { command: &command, stdin: &ticket::stdin(saved.as_ref()), content_key: saved.as_ref().and_then(|t| t.content_key.as_deref()), natives: Some(&natives), player, started_at, modpack: false },
         official_sink(app, ev, exit_info, &server_id, started_at),
     );
     let g = match spawned {
@@ -720,7 +720,7 @@ async fn run_instance(app: &AppHandle, state: &AppState, ev: &Channel<PlayEvent>
         let _ = std::fs::remove_dir_all(&natives);
         return Ok(false);
     }
-    let spawned = game::spawn(&game::Spawn { command: &command, stdin: "", natives: Some(&natives), player, started_at, modpack: true }, on);
+    let spawned = game::spawn(&game::Spawn { command: &command, stdin: "", content_key: None, natives: Some(&natives), player, started_at, modpack: true }, on);
     let g = match spawned {
         Ok(g) => g,
         Err(e) => {

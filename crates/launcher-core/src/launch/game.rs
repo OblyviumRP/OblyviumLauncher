@@ -65,6 +65,8 @@ pub struct Spawn<'a> {
     pub command: &'a Command,
     /// `ticket::stdin`: o jogo lê o ticket do stdin, que fecha logo depois.
     pub stdin: &'a str,
+    /// Vai em `OBLYVIUM_CONTEUDO_CHAVE`; sem ela a variável não existe no jogo.
+    pub content_key: Option<&'a str>,
     /// Pasta dos nativos desta abertura: apagada quando o jogo fecha.
     pub natives: Option<&'a Path>,
     /// `displayName` da conta, para o "entrou no servidor".
@@ -307,6 +309,9 @@ pub fn spawn(s: &Spawn, on: Sink) -> io::Result<Game> {
             };
         }
     }
+    if let Some(key) = s.content_key {
+        cmd.env(super::CONTENT_KEY_ENV, key);
+    }
     detach(&mut cmd);
     let mut child = cmd.spawn()?;
     // Escrever e fechar, como o `stdin.end` da 5.x; um jogo que já saiu não é erro.
@@ -472,9 +477,9 @@ mod tests {
     /// Lê o stdin até o fim (o segundo `set /p`/`cat` trava se o stdin não fechar), devolve a primeira linha, diz que abriu, escreve no stderr, mostra a pasta e sai com 3. Só comandos
     /// internos: sem console (`DETACHED_PROCESS`), um `more` ou `findstr` aberto pelo cmd espera um console e trava.
     #[cfg(windows)]
-    const RUNS: &str = "set /p A=\nset /p B=\necho %A%\necho [12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.17.2\necho erro 1>&2\ncd\nexit /b 3";
+    const RUNS: &str = "set /p A=\nset /p B=\necho %A%\necho [12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.17.2\necho erro 1>&2\ncd\necho %OBLYVIUM_CONTEUDO_CHAVE%\nexit /b 3";
     #[cfg(unix)]
-    const RUNS: &str = "read A\ncat >/dev/null\necho \"$A\"\necho '[12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.17.2'\necho erro >&2\npwd\nexit 3";
+    const RUNS: &str = "read A\ncat >/dev/null\necho \"$A\"\necho '[12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.17.2'\necho erro >&2\npwd\necho \"$OBLYVIUM_CONTEUDO_CHAVE\"\nexit 3";
     /// Diz que abriu e fica rodando (sem processo filho, para o pipe fechar quando ele morre).
     #[cfg(windows)]
     const WAITS: &str = "echo [12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.17.2\n:loop\ngoto loop";
@@ -489,7 +494,7 @@ mod tests {
         });
         // Dez segundos atrás: o `MIN_LINGER` já passou e o `Started` sai logo.
         let started_at = SystemTime::now() - Duration::from_secs(10);
-        let game = spawn(&Spawn { command, stdin, natives, player: "Steve", started_at, modpack: false }, sink).unwrap();
+        let game = spawn(&Spawn { command, stdin, content_key: Some("CHAVE"), natives, player: "Steve", started_at, modpack: false }, sink).unwrap();
         assert!(game.pid() > 0);
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut events = Vec::new();
@@ -525,6 +530,7 @@ mod tests {
         let out = lines(false);
         assert_eq!(out[..2], ["TICKET", FABRIC]);
         assert!(out[2].ends_with("jogo"), "roda na pasta do jogo: {}", out[2]);
+        assert_eq!(out[3], "CHAVE");
         assert_eq!(lines(true), ["erro"]);
         let pos = |x: &Event| events.iter().position(|e| e == x).unwrap();
         assert!(pos(&Event::Detected) < pos(&Event::Started));
@@ -552,7 +558,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let command = Command { program: tmp.path().join("falta.exe").to_string_lossy().into_owned(), args: Vec::new(), cwd: tmp.path().to_path_buf() };
         let sink: Sink = Arc::new(|_| {});
-        let spawn_at = Spawn { command: &command, stdin: "", natives: None, player: "Steve", started_at: SystemTime::now(), modpack: false };
+        let spawn_at = Spawn { command: &command, stdin: "", content_key: None, natives: None, player: "Steve", started_at: SystemTime::now(), modpack: false };
         assert!(spawn(&spawn_at, sink).is_err());
     }
 }

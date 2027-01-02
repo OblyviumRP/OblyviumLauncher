@@ -128,9 +128,12 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// Variáveis de onde a JVM lê opções extras, mais o `LD_AUDIT`: saem do ambiente do jogo (`launchEnv` da 5.x).
+/// A chave do conteúdo cifrado, que o OblyviumImprovements lê do ambiente do jogo.
+pub const CONTENT_KEY_ENV: &str = "OBLYVIUM_CONTEUDO_CHAVE";
+
+/// Variáveis de onde a JVM lê opções extras, o `LD_AUDIT` e uma chave do conteúdo que não veio do ticket: saem do ambiente do jogo (`launchEnv` da 5.x).
 pub fn blocked_env(key: &str) -> bool {
-    ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "LD_AUDIT"].iter().any(|k| k.eq_ignore_ascii_case(key))
+    ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "LD_AUDIT", CONTENT_KEY_ENV].iter().any(|k| k.eq_ignore_ascii_case(key))
 }
 
 /// Prefixos de biblioteca que ficam no `LD_PRELOAD` do jogo: a lista padrão do `preload-nomes` do Vac.
