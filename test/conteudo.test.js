@@ -1,7 +1,10 @@
 const { test } = require('node:test')
 const assert = require('node:assert')
 const crypto = require('crypto')
-const { assinaturaConfere, lerManifesto, lerRede } = require('../app/assets/js/core/conteudo')
+const fs = require('fs-extra')
+const os = require('os')
+const path = require('path')
+const { limparAbertos, assinaturaConfere, lerManifesto, lerRede } = require('../app/assets/js/core/conteudo')
 
 test('manifesto lido com caminhos e hashes', () => {
     const a = 'a'.repeat(64)
@@ -32,4 +35,17 @@ test('assinatura do pack da rede só confere com a chave da rede', () => {
     const publica = publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
     assert.strictEqual(assinaturaConfere(dados, assinatura, [publica]), true)
     assert.strictEqual(assinaturaConfere(dados, assinatura), false)
+})
+
+test('limpeza apaga só o que os manifestos em uso não citam', async () => {
+    const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'conteudo-'))
+    try {
+        const [a, b, m, v] = ['a', 'b', 'c', 'd'].map(l => l.repeat(64))
+        const arquivos = ['loja/aa/' + a, 'loja/bb/' + b, 'loja/aa/leia.txt', 'manifestos/' + m + '.manifesto', 'manifestos/' + v + '.manifesto', 'manifestos/' + v + '.manifesto.sig', 'conteudo/rede/principal.zip', 'conteudo/2-release/principal.zip', 'plataforma.properties']
+        for(const arquivo of arquivos) fs.outputFileSync(path.join(raiz, arquivo), 'x')
+        assert.strictEqual(await limparAbertos(raiz, [{ hash: m, arquivos: [{ sha256: a, caminho: 'indice' }] }]), 1)
+        assert.deepStrictEqual(arquivos.filter(f => fs.existsSync(path.join(raiz, f))), ['loja/aa/' + a, 'loja/aa/leia.txt', 'manifestos/' + m + '.manifesto', 'conteudo/rede/principal.zip', 'plataforma.properties'])
+    } finally {
+        fs.removeSync(raiz)
+    }
 })

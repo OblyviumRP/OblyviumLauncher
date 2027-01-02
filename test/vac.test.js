@@ -72,6 +72,13 @@ test('último ticket vale com o site fora do ar só para o mesmo nick e versão,
         saveTicket(file, ok)
         assert.deepStrictEqual(cachedTicket(file, 'steve', now), ok)
         assert.strictEqual(cachedTicket(file, 'Alex', now), null)
+        const cofre = { encryptString: s => Buffer.from([...s].reverse().join('')), decryptString: b => [...b.toString()].reverse().join('') }
+        saveTicket(file, { ...ok, conteudo: 'CHAVE' }, cofre)
+        assert.ok(!fs.readFileSync(file, 'utf8').includes('CHAVE'))
+        assert.deepStrictEqual(cachedTicket(file, 'Steve', now, cofre), { ...ok, conteudo: 'CHAVE' })
+        assert.deepStrictEqual(cachedTicket(file, 'Steve', now, null), ok)
+        saveTicket(file, { ...ok, conteudo: 'CHAVE' }, null)
+        assert.deepStrictEqual(cachedTicket(file, 'Steve', now, null), ok)
         saveTicket(file, make({ nick: 'Steve', lv: version, exp: now / 1000 + 60 }))
         assert.strictEqual(cachedTicket(file, 'Steve', now), null)
         saveTicket(file, make({ nick: 'Steve', lv: '0.0.1', exp: now / 1000 + 3600 }))

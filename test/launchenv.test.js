@@ -12,3 +12,8 @@ test('LD_PRELOAD fica só com as bibliotecas aceitas', () => {
     assert.equal(env.LD_PRELOAD, '/usr/lib/libMangoHud.so:libgamemodeauto.so.0:/home/a/.local/share/Steam/ubuntu12_64/gameoverlayrenderer.so')
     assert.equal('LD_PRELOAD' in launchEnv({ LD_PRELOAD: '/home/a/cheat.so' }), false)
 })
+
+test('a chave do conteúdo só entra quando vem do launcher', () => {
+    assert.equal('OBLYVIUM_CONTEUDO_CHAVE' in launchEnv({ OBLYVIUM_CONTEUDO_CHAVE: 'de-fora' }), false)
+    assert.equal(launchEnv({ OBLYVIUM_CONTEUDO_CHAVE: 'de-fora' }, 'certa').OBLYVIUM_CONTEUDO_CHAVE, 'certa')
+})

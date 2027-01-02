@@ -55,21 +55,44 @@ async function requestTicket(account, modpack = null, p = loadProver()){
 
 // O proxy confere o ticket sozinho, sem o site: o último emitido serve para jogar com o site fora do ar.
 // shortcut: guarda só o último ticket; com várias contas, só a última que jogou tem reserva.
-function saveTicket(file, ticket){
+function cofreDoSistema(){
     try {
-        fs.writeFileSync(file, JSON.stringify({ ticket: ticket.ticket, key: ticket.key }), { mode: 0o600 })
+        const { safeStorage } = require('@electron/remote')
+        return safeStorage.isEncryptionAvailable() ? safeStorage : null
+    } catch {
+        return null
+    }
+}
+
+function saveTicket(file, ticket, cofre = cofreDoSistema()){
+    try {
+        const saved = { ticket: ticket.ticket, key: ticket.key }
+        if(ticket.conteudo && cofre != null){
+            saved.conteudo = Buffer.from(cofre.encryptString(ticket.conteudo)).toString('base64')
+        }
+        fs.writeFileSync(file, JSON.stringify(saved), { mode: 0o600 })
     } catch {
         // Sem reserva só se perde a entrada com o site fora do ar.
     }
 }
 
-function cachedTicket(file, nick, now = Date.now()){
+function cachedTicket(file, nick, now = Date.now(), cofre = cofreDoSistema()){
     try {
         const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
         const p = JSON.parse(Buffer.from(saved.ticket.split('.')[0], 'base64url').toString('utf8'))
         // Margem para o jogo abrir antes de vencer; outra versão do launcher traz outro VAC, que o proxy recusa.
         const valid = p.nick.toLowerCase() === nick.toLowerCase() && p.lv === version && p.exp * 1000 > now + TICKET_MARGIN_MS
-        return valid ? saved : null
+        if(!valid){
+            return null
+        }
+        if(saved.conteudo){
+            try {
+                saved.conteudo = cofre.decryptString(Buffer.from(saved.conteudo, 'base64'))
+            } catch {
+                delete saved.conteudo
+            }
+        }
+        return saved
     } catch {
         return null
     }

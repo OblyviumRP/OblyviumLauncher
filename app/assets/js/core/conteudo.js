@@ -75,6 +75,35 @@ function caminhoNaLoja(raiz, hash){
     return path.join(raiz, 'loja', hash.slice(0, 2), hash)
 }
 
+async function limparAbertos(raiz, manifestos){
+    const usados = new Set(manifestos.flatMap(m => m.arquivos.map(a => a.sha256)))
+    const hashes = new Set(manifestos.map(m => m.hash))
+    let apagados = 0
+    const loja = path.join(raiz, 'loja')
+    for(const pasta of await fs.readdir(loja)){
+        if(!/^[0-9a-f]{2}$/.test(pasta)) continue
+        for(const nome of await fs.readdir(path.join(loja, pasta))){
+            if(HASH.test(nome) && !usados.has(nome)){
+                await fs.remove(path.join(loja, pasta, nome))
+                apagados++
+            }
+        }
+    }
+    for(const nome of await fs.readdir(path.join(raiz, 'manifestos'))){
+        const partes = /^([0-9a-f]{64})\.manifesto(\.sig)?$/.exec(nome)
+        if(partes && !hashes.has(partes[1])){
+            await fs.remove(path.join(raiz, 'manifestos', nome))
+        }
+    }
+    const conteudo = path.join(raiz, 'conteudo')
+    for(const nome of await fs.pathExists(conteudo) ? await fs.readdir(conteudo) : []){
+        if(/^\d+-(lobby|release)$/.test(nome)){
+            await fs.remove(path.join(conteudo, nome))
+        }
+    }
+    return apagados
+}
+
 async function sincronizar(gameDir, h, signal){
     const raiz = path.join(gameDir, 'oblyvium')
     let emUso
@@ -141,6 +170,13 @@ async function sincronizar(gameDir, h, signal){
     }
     await Promise.all(Array.from({ length: Math.min(SIMULTANEOS, fila.length) }, trabalhar))
     await fs.outputFile(path.join(raiz, 'em-uso.txt'), manifestos.map(m => m.hash).join('\n') + '\n')
+    if(manifestos.length > 0 && manifestos.length === emUso.length && manifestos.every(m => m.arquivos.some(a => a.caminho === 'indice'))){
+        try {
+            registrar('loja: ' + await limparAbertos(raiz, manifestos) + ' arquivo(s) antigo(s) apagado(s)')
+        } catch(err) {
+            logger.warn('Conteúdo: arquivos antigos não apagados.', err.message)
+        }
+    }
     logger.info('Conteúdo: ' + manifestos.length + ' manifesto(s), ' + faltam.size + ' arquivo(s) baixado(s).')
     registrar('loja: ' + manifestos.length + ' manifesto(s), ' + faltam.size + ' arquivo(s) baixado(s) em ' + raiz)
     return true
@@ -204,4 +240,4 @@ async function sincronizarRede(gameDir, h, signal){
     return true
 }
 
-module.exports = { sincronizar, sincronizarRede, assinaturaConfere, lerManifesto, lerRede }
+module.exports = { limparAbertos, sincronizar, sincronizarRede, assinaturaConfere, lerManifesto, lerRede }
