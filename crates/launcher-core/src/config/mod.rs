@@ -8,7 +8,7 @@ pub mod preset;
 pub mod profiles;
 pub mod ram;
 pub mod settings;
-mod vault;
+pub(crate) mod vault;
 
 #[cfg(test)]
 mod import_tests;
